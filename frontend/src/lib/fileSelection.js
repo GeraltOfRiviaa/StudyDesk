@@ -23,3 +23,9 @@ export function replaceFilePreview(previousUrl, imageFile) {
     if (previousUrl) URL.revokeObjectURL(previousUrl)
     return imageFile ? URL.createObjectURL(imageFile) : null
 }
+
+export function formatFileSize(bytes) {
+    if (bytes < 1024) return `${bytes} B`
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`
+}

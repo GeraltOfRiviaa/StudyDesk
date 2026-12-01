@@ -1,24 +1,28 @@
 import { useEffect, useState } from "react";
 import { api } from "@/api/client";
+import { getFile } from "@/api/filesApi";
 import { useItemModal } from "@/context/ItemsModalContext";
 import { ITEM_TYPES } from "@/lib/itemTypes";
 import { NoteCreateModal } from "@/components/notes/NoteCreateModal";
 import { FileCreateModal } from "@/components/files/FileCreateModal";
+import { FileUpdateModal } from "@/components/files/FileUpdateModal";
 import { UpdateNote } from "@/components/notes/NoteUpdateModal";
 import { TagCreateModal } from "@/components/tags/TagsCreateModal";
 import { UpdateTag } from "@/components/tags/TagsUpdateModal";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
 
-function ItemDetails({ id, collection, label, signal: modalSignal, children }) {
+function ItemDetails({ id, collection, label, signal: modalSignal, loadItem, children }) {
     const [item, setItem] = useState(null);
     const [error, setError] = useState(false);
+    const [attempt, setAttempt] = useState(0);
 
     useEffect(() => {
         const controller = new AbortController();
         const signal = AbortSignal.any([controller.signal, modalSignal]);
 
-        api(`/${collection}/${id}`, { signal })
+        (loadItem ? loadItem(id, { signal }) : api(`/${collection}/${id}`, { signal }))
             .then(data => {
                 if (!signal.aborted) setItem(data);
             })
@@ -29,7 +33,7 @@ function ItemDetails({ id, collection, label, signal: modalSignal, children }) {
             });
 
         return () => controller.abort();
-    }, [collection, id, label, modalSignal]);
+    }, [attempt, collection, id, label, loadItem, modalSignal]);
 
     if (error) {
         const message = `Could not load ${label}`;
@@ -38,6 +42,12 @@ function ItemDetails({ id, collection, label, signal: modalSignal, children }) {
             <>
                 <DialogTitle className="sr-only">{message}</DialogTitle>
                 <p role="alert">{message}</p>
+                {loadItem && (
+                    <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => {
+                        setError(false);
+                        setAttempt(previous => previous + 1);
+                    }}>Retry</Button>
+                )}
             </>
         );
     }
@@ -82,6 +92,16 @@ function ItemModalContent({ activeItem, onClose }) {
             <ItemDetails id={id} collection={noteType.collection} label="note" signal={signal}>
                 {(note, onUpdated) => (
                     <UpdateNote note={note} onClose={onClose} onUpdated={onUpdated} />
+                )}
+            </ItemDetails>
+        );
+    }
+
+    if (type === ITEM_TYPES.file.type && action === "update") {
+        return (
+            <ItemDetails id={id} label="file" signal={signal} loadItem={getFile}>
+                {(file, onUpdated) => (
+                    <FileUpdateModal file={file} onClose={onClose} onUpdated={onUpdated} />
                 )}
             </ItemDetails>
         );

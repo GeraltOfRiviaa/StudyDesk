@@ -1,4 +1,4 @@
-import { api } from "@/api/client"
+import { api, getApiUrl } from "@/api/client"
 
 export async function fetchFiles({
     q, ids, tags, match, sort = "updated_at", order = "desc", limit = 50, cursor, signal,
@@ -36,10 +36,33 @@ export function updateFile(id, metadata, { signal } = {}) {
 }
 
 async function fileContent(id, action, signal) {
-    const response = await api(`/files/${encodeURIComponent(id)}/${action}`, { signal, responseType: "response" })
+    signal?.throwIfAborted()
+    const response = await api(contentPath(id, action), { signal, responseType: "response" })
     const blob = await response.blob()
     signal?.throwIfAborted()
     return blob
+}
+
+function contentPath(id, action) {
+    return `/files/${encodeURIComponent(id)}/${action}`
+}
+
+export function filePreviewUrl(id) {
+    return getApiUrl(contentPath(id, "preview"))
+}
+
+export async function checkPdfPreview(id, { signal } = {}) {
+    signal?.throwIfAborted()
+    const response = await api(contentPath(id, "preview"), {
+        signal, responseType: "response", headers: { Range: "bytes=0-0" },
+    })
+    // The response status already reflects the server's integrity check. Discard its body,
+    // including in deployments where an intermediary ignores the Range header.
+    await response.body?.cancel()
+    signal?.throwIfAborted()
+    if (response.headers.get("Content-Type") !== "application/pdf") {
+        throw new Error("Unexpected PDF preview content type")
+    }
 }
 
 export function fetchFilePreview(id, { signal } = {}) {

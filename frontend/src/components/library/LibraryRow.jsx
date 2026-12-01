@@ -16,7 +16,7 @@ export function LibraryRow({ item, tags, selected, onToggle }) {
     const Icon = itemType?.Icon;
     const itemTags = tags.filter(tag => item.tags?.includes(tag.id));
     const rowTitle = <>
-        {type !== "note" && Icon && <Icon aria-hidden="true" className="size-4 shrink-0" />}
+        {Icon && <Icon aria-hidden="true" className="size-4 shrink-0" />}
         <span className="truncate">{title}</span>
     </>;
 
@@ -36,7 +36,7 @@ export function LibraryRow({ item, tags, selected, onToggle }) {
                         variant="ghost"
                         size="sm"
                         onClick={() => openItem(type, id)}
-                        className="min-w-0 flex-1 truncate text-left hover:underline justify-start"
+                        className="min-w-0 flex-1 truncate text-left justify-start"
                     >
                         {rowTitle}
                     </Button>

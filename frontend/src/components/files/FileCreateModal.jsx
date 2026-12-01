@@ -11,17 +11,11 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/c
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { useFileUpload } from "@/hooks/useFileUpload"
-import { FILE_ACCEPT, getFileSelection, replaceFilePreview, suggestFileTitle } from "@/lib/fileSelection"
+import { FILE_ACCEPT, formatFileSize, getFileSelection, replaceFilePreview, suggestFileTitle } from "@/lib/fileSelection"
 import { toast } from "@/lib/toast"
 import { CreateFileSchema } from "@/schemas"
 
 const REJECTED_UPLOAD_STATUSES = new Set([400, 401, 403, 408, 409, 413, 415, 422, 429])
-
-function formatFileSize(bytes) {
-    if (bytes < 1024) return `${bytes} B`
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`
-}
 
 async function uploadErrorToast(error) {
     const body = error instanceof Response ? await error.clone().json().catch(() => null) : null

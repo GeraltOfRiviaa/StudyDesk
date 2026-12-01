@@ -5,7 +5,7 @@ import { TagSelector } from "@/components/tags/TagSelector";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { useItemModal } from "@/context/ItemsModalContext";
 
-export function ItemRelationsFields({ control, sourceType, sourceId, disabled }) {
+export function ItemRelationsFields({ control, sourceType, sourceId, disabled, linksDisabled, linksStatus }) {
     const id = useId();
     const { activeItem } = useItemModal();
 
@@ -48,8 +48,9 @@ export function ItemRelationsFields({ control, sourceType, sourceId, disabled })
                             onChange={field.onChange}
                             sourceType={sourceType}
                             sourceId={sourceId}
-                            disabled={disabled}
+                            disabled={disabled || linksDisabled}
                         />
+                        {linksStatus}
                         {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
                     </Field>
                 )}

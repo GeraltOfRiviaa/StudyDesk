@@ -1,5 +1,9 @@
 import { api } from "@/api/client";
 
+export function getItemLinks(type, id, { signal } = {}) {
+    return api(`/links/${type}/${encodeURIComponent(id)}`, { signal });
+}
+
 // Links live in their own MongoDB collection, not inside the item document.
 export async function syncItemLinks(sourceType, sourceId, selectedLinks = [], { signal, writeSignal = signal } = {}) {
     const request = (path, options) => {
