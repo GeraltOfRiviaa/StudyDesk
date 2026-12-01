@@ -2,6 +2,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ItemModalRenderer } from "@/components/items/ItemsModalRenderer"
 import { useUser } from "@/context/AuthContext"
+import { ITEM_TYPES } from "@/lib/itemTypes"
 
 import { ItemModalContext } from "@/context/ItemsModalContext"
 
@@ -24,7 +25,7 @@ export function ItemModalProvider({ children }) {
 
     // Reuse the current opening, and let the editor confirm before switching items.
     function openItem(type, id = null, action = "update") {
-        if (session.signal.aborted) return;
+        if (session.signal.aborted || (action === "update" && ITEM_TYPES[type]?.canOpen === false)) return;
         const current = activeScope.current?.item;
         if (
             current?.type === type &&

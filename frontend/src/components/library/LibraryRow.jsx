@@ -15,6 +15,10 @@ export function LibraryRow({ item, tags, selected, onToggle }) {
     const itemType = ITEM_TYPES[type];
     const Icon = itemType?.Icon;
     const itemTags = tags.filter(tag => item.tags?.includes(tag.id));
+    const rowTitle = <>
+        {type !== "note" && Icon && <Icon aria-hidden="true" className="size-4 shrink-0" />}
+        <span className="truncate">{title}</span>
+    </>;
 
     return (
         <div className="grid grid-cols-[minmax(0,1fr)_7rem] md:grid-cols-[minmax(0,1fr)_11rem_7rem] lg:grid-cols-[minmax(0,1fr)_14rem_8rem_8rem] items-center gap-2 px-2 min-h-9 border-b">
@@ -24,16 +28,19 @@ export function LibraryRow({ item, tags, selected, onToggle }) {
                     checked={selected.has(`${type}:${id}`)}
                     onCheckedChange={() => onToggle(type, id)}
                 />
-                <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => openItem(type, id)}
-                    className="min-w-0 flex-1 truncate text-left hover:underline justify-start"
-                >
-                    {type !== "note" && Icon && <Icon aria-hidden="true" />}
-                    <span className="truncate">{title}</span>
-                </Button>
+                {itemType?.canOpen === false ? (
+                    <span className="flex min-w-0 flex-1 items-center gap-2 px-2.5 text-sm">{rowTitle}</span>
+                ) : (
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => openItem(type, id)}
+                        className="min-w-0 flex-1 truncate text-left hover:underline justify-start"
+                    >
+                        {rowTitle}
+                    </Button>
+                )}
             </div>
 
             <div className="flex min-w-0 items-center gap-1 overflow-hidden">

@@ -12,7 +12,7 @@ export function registerSessionVerification({ capture, verify }) {
     }
 }
 
-export async function api(path, { method = "GET", json, body, ...rest } = {}) {
+export async function api(path, { method = "GET", json, body, responseType = "json", ...rest } = {}) {
     const pathname = path.split(/[?#]/, 1)[0].replace(/\/+$/, "")
     // Auth control requests must bypass the observer, especially the status check itself.
     const verification = AUTH_CONTROL_PATHS.has(pathname) ? undefined : sessionVerification
@@ -32,5 +32,6 @@ export async function api(path, { method = "GET", json, body, ...rest } = {}) {
         }
     }
     if (!res.ok) throw res
+    if (responseType === "response") return res
     return res.status === 204 ? null : res.json()
 }

@@ -5,7 +5,7 @@ import { TagSelector } from "@/components/tags/TagSelector";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { useItemModal } from "@/context/ItemsModalContext";
 
-export function ItemRelationsFields({ control, sourceType, sourceId }) {
+export function ItemRelationsFields({ control, sourceType, sourceId, disabled }) {
     const id = useId();
     const { activeItem } = useItemModal();
 
@@ -24,7 +24,7 @@ export function ItemRelationsFields({ control, sourceType, sourceId }) {
                         <FieldDescription id={`${id}-tags-help`} className="sr-only">
                             Choose the tags to attach when you submit.
                         </FieldDescription>
-                        <TagSelector value={field.value ?? []} onChange={field.onChange} modalSignal={activeItem.signal} />
+                        <TagSelector value={field.value ?? []} onChange={field.onChange} modalSignal={activeItem.signal} disabled={disabled} />
                         {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
                     </Field>
                 )}
@@ -48,6 +48,7 @@ export function ItemRelationsFields({ control, sourceType, sourceId }) {
                             onChange={field.onChange}
                             sourceType={sourceType}
                             sourceId={sourceId}
+                            disabled={disabled}
                         />
                         {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
                     </Field>

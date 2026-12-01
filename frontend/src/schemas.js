@@ -1,4 +1,5 @@
 import * as z from "zod"
+import { FILE_TITLE_LIMIT } from "@/lib/fileSelection"
 
 export const UsernameField = z
     .string()
@@ -61,6 +62,14 @@ export const UpdateNoteSchema = z.object({
     title: z.string().min(1, "Title is required").max(150),
     content: NoteContent,
     tags: z.array(z.string())
+})
+
+export const CreateFileSchema = z.object({
+    title: z.string().trim().min(1, "Title is required").refine(
+        title => Array.from(title).length <= FILE_TITLE_LIMIT,
+        "Maximum 150 characters",
+    ),
+    tags: z.array(z.string()).max(100, "Select up to 100 tags."),
 })
 
 

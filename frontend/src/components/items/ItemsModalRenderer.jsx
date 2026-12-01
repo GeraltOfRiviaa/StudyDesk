@@ -3,6 +3,7 @@ import { api } from "@/api/client";
 import { useItemModal } from "@/context/ItemsModalContext";
 import { ITEM_TYPES } from "@/lib/itemTypes";
 import { NoteCreateModal } from "@/components/notes/NoteCreateModal";
+import { FileCreateModal } from "@/components/files/FileCreateModal";
 import { UpdateNote } from "@/components/notes/NoteUpdateModal";
 import { TagCreateModal } from "@/components/tags/TagsCreateModal";
 import { UpdateTag } from "@/components/tags/TagsUpdateModal";
@@ -66,6 +67,10 @@ function ItemModalContent({ activeItem, onClose }) {
 
     if (type === noteType.type && action === "create") {
         return <NoteCreateModal onClose={onClose} />;
+    }
+
+    if (type === ITEM_TYPES.file.type && action === "create") {
+        return <FileCreateModal onClose={onClose} />;
     }
 
     if (type === "tag" && action === "create") {

@@ -21,6 +21,7 @@ export function LinkSelector({
     onChange,
     sourceType = null,
     sourceId = null,
+    disabled = false,
 }) {
     const [query, setQuery] = useState("");
     const [result, setResult] = useState(null);
@@ -32,7 +33,7 @@ export function LinkSelector({
 
     // Search matching items in the database
     useEffect(() => {
-        if (!term) return;
+        if (!term || disabled) return;
         const controller = new AbortController();
         const signal = AbortSignal.any([controller.signal, modalSignal]);
 
@@ -67,7 +68,7 @@ export function LinkSelector({
             controller.abort();
             clearTimeout(timeout);
         };
-    }, [term, sourceType, sourceId, modalSignal]);
+    }, [term, sourceType, sourceId, modalSignal, disabled]);
 
 
     // Exclude items already selected
@@ -80,7 +81,7 @@ export function LinkSelector({
 
 
     function selectLink(item) {
-        if (modalSignal.aborted) return;
+        if (disabled || modalSignal.aborted) return;
         const exists = value.some(link =>
             link.item_id === item.id &&
             link.item_type === item.type
@@ -103,7 +104,7 @@ export function LinkSelector({
 
 
     function removeLink(link) {
-        if (modalSignal.aborted) return;
+        if (disabled || modalSignal.aborted) return;
         onChange(value.filter(item =>
             !(item.item_id === link.item_id &&
                 item.item_type === link.item_type)
@@ -119,9 +120,10 @@ export function LinkSelector({
                     value={query}
                     onValueChange={setQuery}
                     placeholder="Search items to link..."
+                    disabled={disabled}
                 />
 
-                {query.trim() && (
+                {!disabled && query.trim() && (
                     <CommandList>
                         <CommandGroup className="border my-2 rounded-md">
                             {suggestions.map(item => (
@@ -167,13 +169,18 @@ export function LinkSelector({
                             className="flex items-center gap-2"
                         >
                             <Link2 className="size-3"/>
-                            <Button
-                                type="button"
-                                onClick={() => openItem(link.item_type, link.item_id)}
-                                variant="ghost"
-                            >
-                                {link.title}
-                            </Button>
+                            {ITEM_TYPES[link.item_type]?.canOpen === false ? (
+                                <span className="truncate">{link.title}</span>
+                            ) : (
+                                <Button
+                                    type="button"
+                                    onClick={() => openItem(link.item_type, link.item_id)}
+                                    variant="ghost"
+                                    disabled={disabled}
+                                >
+                                    {link.title}
+                                </Button>
+                            )}
 
                             <span className="text-muted-foreground" title={ITEM_TYPES[link.item_type]?.label}>
                                 {link.item_type}
@@ -184,6 +191,7 @@ export function LinkSelector({
                             type="button"
                             onClick={() => removeLink(link)}
                             aria-label={`Remove ${link.title}`}
+                            disabled={disabled}
                         >
                             <X className="size-3" />
                         </button>
