@@ -94,6 +94,9 @@ class PaginationTests(unittest.IsolatedAsyncioTestCase):
                 "tags": tag_ids, "created_at": NOW + timedelta(milliseconds=i % 3),
                 "updated_at": NOW + timedelta(milliseconds=i % 2),
             } for i, (title, tag_ids) in enumerate(specs)]
+            if kind == "file":
+                for row in rows:
+                    row["status"] = "ready"
             self.items.extend({**row, "type": kind} for row in rows)
             await self.db[collection].insert_many([*rows, {
                 **rows[0], "_id": ObjectId(), "user_id": OTHER, "title": "Other owner",
@@ -255,9 +258,9 @@ class PaginationTests(unittest.IsolatedAsyncioTestCase):
     async def test_collection_local_paging_matches_reference(self):
         pipeline = search._library_pipeline
 
-        def reference(*args, limit_branches):
+        def reference(*args, limit_branches, **kwargs):
             self.assertTrue(limit_branches)
-            return pipeline(*args, limit_branches=False)
+            return pipeline(*args, limit_branches=False, **kwargs)
 
         for collections in (list(COLLECTIONS), ["forms", "files", "notes"], ["notes"]):
             for order in ("asc", "desc"):

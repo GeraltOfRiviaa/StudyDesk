@@ -186,3 +186,32 @@ If a section of code would likely require an explanation during the implementati
 Apply these guidelines to both frontend and backend code. When refactoring existing functions, improve their comments where necessary and preserve useful existing programmer notes.
 
 The goal is to make the code understandable without requiring the developer to repeatedly consult external documentation or ask for explanations.
+
+## Implementation Documentation
+
+After completing an implementation checkpoint or a significant feature, provide a documentation-ready Markdown section in addition to the implementation summary.
+
+The documentation is maintained separately by the developer. Do not assume its location or modify documentation files unless explicitly requested.
+
+### Required content
+
+- **Overview:** Explain what was implemented, its purpose and current limitations.
+- **Files:** List relevant created and modified files, their repository-relative paths and responsibilities.
+- **Functions:** List important functions and classes, their locations, responsibilities, callers and when they are used.
+- **Execution flow:** Explain how the components and functions interact from start to finish.
+- **Configuration:** Document introduced settings, default values and resource limits where applicable.
+- **Error handling:** Explain how failures, concurrency and recovery are handled where relevant.
+- **Verification:** Report actual test results, remaining issues and deferred functionality.
+
+### Documentation rules
+
+- Reference actual file paths, function names and line numbers. Use clickable file references whenever possible.
+- Base documentation on the implemented code, not the original plan.
+- Clearly distinguish implemented, planned and deferred functionality.
+- Keep explanations short, simple and descriptive enough for someone with limited full-stack development experience.
+- Focus on important functions and architectural decisions. Omit trivial helpers and unrelated code.
+- Use Markdown tables for file and function references and numbered lists for execution flows.
+- Avoid repeating information already documented in previous checkpoints unless it has changed.
+- Provide the documentation in a format that can be directly appended to an existing feature documentation file.
+
+The goal is to maintain a living technical reference that allows the developer to understand, explain, maintain and extend the project independently.

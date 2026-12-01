@@ -5,7 +5,7 @@ from bson import ObjectId
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-from core.collections import ITEM_COLLECTIONS
+from core.collections import ITEM_COLLECTIONS, visible_item_filter
 from core.links import delete_item_links
 from core.tags import validate_tag_ids
 from database import db
@@ -26,6 +26,7 @@ async def get_item(
     doc = await db[ITEM_COLLECTIONS[item_type]].find_one({
         "_id": ObjectId(item_id),
         "user_id": ObjectId(user_id),
+        **visible_item_filter(item_type),
     })
     if doc is None:
         raise HTTPException(status_code=404, detail=not_found_detail)

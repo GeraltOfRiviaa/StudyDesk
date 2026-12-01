@@ -1,8 +1,11 @@
+import errno
 import logging
 import os
 import re
 import stat
+import sys
 from contextlib import ExitStack
+from hashlib import sha256
 from pathlib import Path
 from shutil import disk_usage
 from tempfile import NamedTemporaryFile
@@ -21,6 +24,10 @@ _MANAGED_PATH = re.compile(rf"[0-9a-f]{{24}}/[0-9a-f]{{24}}\.(?:{_EXTENSION_CHOI
 
 
 class StorageError(RuntimeError):
+    pass
+
+
+class ContentIntegrityError(StorageError):
     pass
 
 
@@ -115,6 +122,62 @@ def resolve_storage_path(root: Path, relative_path: str) -> Path:
         # A valid owner directory or destination may not have been created yet.
         pass
     return target
+
+
+def open_managed_file(
+    root: Path, storage_path: str, user_id: ObjectId, file_id: ObjectId, mime_type: MimeTypesEnum,
+) -> BinaryIO:
+    """Open the expected managed entry for reading. Run in a worker thread."""
+    expected_path = generate_storage_path(user_id, file_id, mime_type)
+    if storage_path != expected_path:
+        raise ContentIntegrityError("Stored path does not match the file identity.")
+    if sys.platform != "linux":
+        raise StorageError("Managed file access requires the Linux runtime.")
+    owner_name, filename = expected_path.split("/", 1)
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = None
+    try:
+        with ExitStack() as directories:
+            root_fd = os.open(_validate_root(root), directory_flags)
+            directories.callback(os.close, root_fd)
+            try:
+                owner_fd = os.open(owner_name, directory_flags, dir_fd=root_fd)
+                directories.callback(os.close, owner_fd)
+                entry = os.stat(filename, dir_fd=owner_fd, follow_symlinks=False)
+                if not stat.S_ISREG(entry.st_mode):
+                    raise ContentIntegrityError("Managed content is not a regular file.")
+                # Nonblocking open avoids waiting on a FIFO swapped in after the entry check.
+                fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=owner_fd)
+            except OSError as error:
+                if error.errno in {errno.ENOENT, errno.ELOOP, errno.ENOTDIR}:
+                    raise ContentIntegrityError("Managed content is missing or has an unsafe path.") from error
+                raise
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ContentIntegrityError("Opened content is not a regular file.")
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        if fd is not None:
+            os.close(fd)
+        raise
+
+
+def verify_file_content(source: BinaryIO, size: int, checksum: str) -> None:
+    """Verify the opened handle before sending any bytes. Run in a worker thread."""
+    if type(size) is not int or size <= 0 or os.fstat(source.fileno()).st_size != size:
+        raise ContentIntegrityError("Managed content size does not match metadata.")
+
+    digest = sha256()
+    remaining = size
+    while remaining:
+        chunk = source.read(min(remaining, 1024 * 1024))
+        if not chunk:
+            raise ContentIntegrityError("Managed content ended before its recorded size.")
+        digest.update(chunk)
+        remaining -= len(chunk)
+    if source.read(1):
+        raise ContentIntegrityError("Managed content exceeds its recorded size.")
+    if digest.hexdigest() != checksum:
+        raise ContentIntegrityError("Managed content checksum does not match metadata.")
 
 
 def available_disk_bytes(root: Path) -> int:

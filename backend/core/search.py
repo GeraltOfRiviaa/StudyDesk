@@ -4,7 +4,7 @@ from typing import Literal
 from bson import ObjectId
 from fastapi import HTTPException
 
-from core.collections import ALLOWED_COLLECTIONS
+from core.collections import ALLOWED_COLLECTIONS, visible_item_filter
 from core.indexes import SIMPLE_COLLATION, TAG_NAME_COLLATION
 from core.pagination import CursorBoundary, cursor_fingerprint, decode_cursor, encode_cursor
 from database import db
@@ -59,13 +59,17 @@ def build_query(
     return query
 
 
-def _collection_pipeline(collection: str, query: dict, before_projection: list[dict]) -> list[dict]:
+def _collection_pipeline(
+    collection: str, query: dict, before_projection: list[dict], extra_fields: tuple[str, ...],
+) -> list[dict]:
+    item_type = ALLOWED_COLLECTIONS[collection]
     return [
-        {"$match": query},
+        {"$match": {**query, **visible_item_filter(item_type)}},
         *before_projection,
         {"$project": {
             "_id": 1, "title": 1, "tags": 1, "created_at": 1, "updated_at": 1,
-            "type": {"$literal": ALLOWED_COLLECTIONS[collection]},
+            "type": {"$literal": item_type},
+            **dict.fromkeys(extra_fields, 1),
         }},
     ]
 
@@ -88,17 +92,18 @@ def _collection_cursor_filter(
 def _library_pipeline(
     collections: list[str], query: dict, boundary: CursorBoundary | None,
     sort: ItemSort, direction: int, count: int, *, limit_branches: bool = False,
+    extra_fields: tuple[str, ...] = (),
 ) -> list[dict]:
     def branch(collection: str) -> list[dict]:
         if not limit_branches:
-            return _collection_pipeline(collection, query, [])
+            return _collection_pipeline(collection, query, [], extra_fields)
         selector = query.copy()
         if boundary is not None:
             selector.update(_collection_cursor_filter(ALLOWED_COLLECTIONS[collection], boundary, sort, direction))
         # At most count rows per type can reach the global top count. Apply the
         # cursor first so each branch can use its existing owner/date index.
         stages = [{"$sort": {sort: direction, "_id": direction}}, {"$limit": count}]
-        return _collection_pipeline(collection, selector, stages)
+        return _collection_pipeline(collection, selector, stages, extra_fields)
 
     pipeline = branch(collections[0])
     for collection in collections[1:]:
@@ -124,6 +129,25 @@ async def filtered_list(
     sort: ItemSort = "updated_at",
     order: Literal["asc", "desc"] = "desc",
 ) -> PaginatedItems:
+    docs, next_cursor = await filtered_item_page(user_id, collections, q, ids, tags, match, limit, cursor, sort, order)
+    return PaginatedItems(items=[to_item(doc) for doc in docs], has_more=next_cursor is not None, next_cursor=next_cursor)
+
+
+async def filtered_item_page(
+    user_id: PyObjectId,
+    collections: list[str] | None = None,
+    q: Title | None = None,
+    ids: list[PyObjectId] | None = None,
+    tags: list[PyObjectId] | None = None,
+    match: TagMatch | None = None,
+    limit: int = 30,
+    cursor: str | None = None,
+    sort: ItemSort = "updated_at",
+    order: Literal["asc", "desc"] = "desc",
+    *,
+    extra_fields: tuple[str, ...] = (),
+) -> tuple[list[dict], str | None]:
+    """Return the projected rows and cursor from the same aggregation."""
     for name in collections or []:
         if name != "all" and name not in ALLOWED_COLLECTIONS:
             raise HTTPException(status_code=400, detail=f"Invalid collection: {name}")
@@ -154,13 +178,14 @@ async def filtered_list(
             item_types={ALLOWED_COLLECTIONS[name] for name in collections},
         )
     if not collections:
-        return PaginatedItems(items=[], has_more=False)
+        return [], None
 
     query = build_query(owner, q, item_ids, tag_ids, match)
     direction = 1 if order == "asc" else -1
     pipeline = _library_pipeline(
         collections, query, boundary, sort, direction, limit + 1,
         limit_branches=sort == "updated_at" and list(query) == ["user_id"],
+        extra_fields=extra_fields,
     )
     collation = TAG_NAME_COLLATION if sort == "title" else SIMPLE_COLLATION
     db_cursor = await db[collections[0]].aggregate(pipeline, collation=collation)
@@ -172,4 +197,4 @@ async def filtered_list(
     if has_more:
         last = docs[-1]
         next_cursor = encode_cursor(CursorBoundary(last[sort], last["_id"], last["type"]), fingerprint)
-    return PaginatedItems(items=[to_item(doc) for doc in docs], has_more=has_more, next_cursor=next_cursor)
+    return docs, next_cursor

@@ -1,7 +1,8 @@
 import asyncio
 import logging
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 from python_multipart.multipart import parse_options_header
@@ -9,9 +10,15 @@ from starlette.datastructures import FormData, UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.requests import ClientDisconnect
 
-from core.files import FileUploadService, finish_on_cancel
-from core.security import get_current_user
-from models.files import FileCreate, FilePublic
+from core.collections import ITEM_COLLECTIONS
+from core.file_content import FileContentResponse
+from core.files import FileUploadService, finish_on_cancel, to_file, update_file_metadata
+from core.items import get_item
+from core.pagination import HAS_MORE_HEADER, NEXT_CURSOR_HEADER
+from core.search import ItemSort, TagMatch, filtered_item_page
+from core.security import get_account_writer, get_current_user
+from models.files import FileCreate, FilePublic, FileUpdate
+from models.types import PyObjectId, Title, TypesEnum
 from models.users import UserPublic
 
 
@@ -104,3 +111,55 @@ async def upload_file(request: Request, user: UserPublic = Depends(get_current_u
             return await service.upload(user, metadata, incoming)
         finally:
             await finish_on_cancel(form.close())
+
+
+@router.get("/", response_model=list[FilePublic], responses={200: {"headers": {
+    HAS_MORE_HEADER: {"description": "Whether another page exists", "schema": {"type": "boolean"}},
+    NEXT_CURSOR_HEADER: {"description": "Cursor for the next page, when available", "schema": {"type": "string"}},
+}}})
+async def list_files(
+    response: Response,
+    q: Annotated[Title | None, Query()] = None,
+    ids: Annotated[list[PyObjectId] | None, Query(max_length=100)] = None,
+    tags: Annotated[list[PyObjectId] | None, Query(max_length=100)] = None,
+    match: TagMatch | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    cursor: str | None = None,
+    sort: ItemSort = "updated_at",
+    order: Literal["asc", "desc"] = "desc",
+    user: UserPublic = Depends(get_current_user),
+) -> list[FilePublic]:
+    docs, next_cursor = await filtered_item_page(
+        user.id, [ITEM_COLLECTIONS[TypesEnum.file]], q, ids, tags, match, limit, cursor, sort, order,
+        extra_fields=("filename", "mime_type", "size"),
+    )
+    response.headers[HAS_MORE_HEADER] = str(next_cursor is not None).lower()
+    if next_cursor is not None:
+        response.headers[NEXT_CURSOR_HEADER] = next_cursor
+    return [to_file(doc) for doc in docs]
+
+
+@router.get("/{file_id}", response_model=FilePublic)
+async def get_file(file_id: PyObjectId, user: UserPublic = Depends(get_current_user)) -> FilePublic:
+    return to_file(await get_item(user.id, TypesEnum.file, file_id, not_found_detail="File not found"))
+
+
+@router.patch("/{file_id}", response_model=FilePublic)
+async def update_file(
+    file_id: PyObjectId, data: FileUpdate, user: UserPublic = Depends(get_account_writer),
+) -> FilePublic:
+    return await update_file_metadata(user.id, file_id, data)
+
+
+@router.get("/{file_id}/preview", response_class=Response)
+async def preview_file(
+    file_id: PyObjectId, request: Request, user: UserPublic = Depends(get_current_user),
+) -> Response:
+    return FileContentResponse(request.app.state.file_settings.root, user, file_id, request.headers, inline=True)
+
+
+@router.get("/{file_id}/download", response_class=Response)
+async def download_file(
+    file_id: PyObjectId, request: Request, user: UserPublic = Depends(get_current_user),
+) -> Response:
+    return FileContentResponse(request.app.state.file_settings.root, user, file_id, request.headers, inline=False)

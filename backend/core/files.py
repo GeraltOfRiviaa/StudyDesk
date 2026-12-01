@@ -13,13 +13,15 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError, WriteError
 from starlette.datastructures import UploadFile
 
+from core.collections import ITEM_COLLECTIONS, visible_item_filter
 from core.file_config import FileSettings
 from core.file_validation import UploadValidationError, ValidatedUpload, inspect_upload
-from core.items import prepare_item_create
+from core.items import prepare_item_create, prepare_item_update
 from core.security import account_writer
 from core.storage import PublicationError, StorageError, available_disk_bytes, generate_storage_path, publish_file
-from models.files import FileCreate, FilePublic, FileStatusEnum
-from models.types import MimeTypesEnum
+from database import db
+from models.files import FileCreate, FilePublic, FileStatusEnum, FileUpdate
+from models.types import MimeTypesEnum, PyObjectId, TypesEnum
 from models.users import UserPublic
 
 
@@ -27,6 +29,21 @@ logger = logging.getLogger(__name__)
 _PENDING = FileStatusEnum.pending.value
 _READY = FileStatusEnum.ready.value
 T = TypeVar("T")
+
+
+def to_file(document: dict) -> FilePublic:
+    return FilePublic.model_validate({**document, "id": document["_id"]})
+
+
+async def update_file_metadata(user_id: PyObjectId, file_id: PyObjectId, data: FileUpdate) -> FilePublic:
+    changes = await prepare_item_update(user_id, data)
+    document = await db[ITEM_COLLECTIONS[TypesEnum.file]].find_one_and_update(
+        {"_id": ObjectId(file_id), "user_id": ObjectId(user_id), **visible_item_filter(TypesEnum.file)},
+        {"$set": changes}, return_document=ReturnDocument.AFTER,
+    )
+    if document is None:
+        raise HTTPException(404, "File not found")
+    return to_file(document)
 
 
 async def finish_on_cancel(operation: Coroutine[Any, Any, T]) -> T:
@@ -94,7 +111,7 @@ class FileUploadService:
         except (PyMongoError, OSError, StorageError):
             logger.exception("Could not complete the file upload")
             raise HTTPException(503, "File storage is temporarily unavailable.") from None
-        return FilePublic.model_validate({**document, "id": document["_id"]})
+        return to_file(document)
 
     async def _publish(self, item: dict, verified: ValidatedUpload, source: BinaryIO) -> dict:
         if self._admission_paused:

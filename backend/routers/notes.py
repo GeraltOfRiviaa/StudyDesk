@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from core.collections import ITEM_COLLECTIONS
 from core.items import delete_item, delete_items, get_item, prepare_item_create, prepare_item_update
 from core.notes import to_note
+from core.pagination import HAS_MORE_HEADER, NEXT_CURSOR_HEADER
 from models.note import NoteCreate, NoteCreated, NoteUpdate, NoteListItem, NotePublic
 from models.users import UserPublic
 from database import db
@@ -15,8 +16,6 @@ from core.search import ItemSort, TagMatch, filtered_list
 
 router = APIRouter(prefix="/notes", tags=["Notes"])
 notes_collection = db[ITEM_COLLECTIONS[TypesEnum.note]]
-HAS_MORE_HEADER = "X-Has-More"
-NEXT_CURSOR_HEADER = "X-Next-Cursor"
 
 
 

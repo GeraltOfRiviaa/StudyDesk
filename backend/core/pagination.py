@@ -10,6 +10,8 @@ from bson import ObjectId
 
 
 MAX_CURSOR_LENGTH = 4096
+HAS_MORE_HEADER = "X-Has-More"
+NEXT_CURSOR_HEADER = "X-Next-Cursor"
 UTC_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 MILLISECOND = timedelta(milliseconds=1)
 

@@ -5,7 +5,7 @@ from bson import ObjectId
 from fastapi import HTTPException
 from pymongo.errors import PyMongoError
 
-from core.collections import ITEM_COLLECTIONS
+from core.collections import ITEM_COLLECTIONS, visible_item_filter
 from core.items import delete_items, owned_items_query, prepare_item_deletion
 from core.links import item_links_query
 from core.tags import validate_tag_ids
@@ -27,7 +27,9 @@ def group_items(items: list[BulkItem]) -> dict[TypesEnum, set[ObjectId]]:
 async def validate_items(user_id: str, grouped: dict[TypesEnum, set[ObjectId]]) -> None:
     for item_type, ids in grouped.items():
         collection = db[ITEM_COLLECTIONS[item_type]]
-        count = await collection.count_documents(owned_items_query(user_id, ids))
+        count = await collection.count_documents({
+            **owned_items_query(user_id, ids), **visible_item_filter(item_type),
+        })
         if count != len(ids):
             raise HTTPException(status_code=404, detail="One or more items not found")
 
@@ -76,7 +78,7 @@ async def _check_tag_capacity(
 ) -> None:
     for item_type, ids in grouped.items():
         collection = db[ITEM_COLLECTIONS[item_type]]
-        query = owned_items_query(user_id, ids)
+        query = {**owned_items_query(user_id, ids), **visible_item_filter(item_type)}
         if await collection.count_documents({**query, "$expr": {"$not": [{"$isArray": "$tags"}]}}):
             raise HTTPException(status_code=409, detail="An item has an invalid tag array")
 
@@ -122,7 +124,7 @@ async def _change_tags(
         writing = True
         for item_type, ids in grouped.items():
             # Skip no-op writes so retries do not advance timestamps or inflate modified counts.
-            query = {**owned_items_query(user_id, ids), "tags": condition}
+            query = {**owned_items_query(user_id, ids), **visible_item_filter(item_type), "tags": condition}
             result = await db[ITEM_COLLECTIONS[item_type]].update_many(query, changes)
             modified += result.modified_count
             matched += len(ids)

@@ -16,7 +16,7 @@ from core.indexes import LINK_PAIR_KEYS
 from core.links import item_links_query, link_exists, normalize_link, to_link
 
 import re
-from core.collections import ITEM_COLLECTIONS
+from core.collections import ITEM_COLLECTIONS, visible_item_filter
 
 
 router = APIRouter(prefix="/links", tags=["Links"])
@@ -91,6 +91,7 @@ async def search_link_items(
                 "$options": "i",
             },
             "_id": {"$nin": excluded_ids},
+            **visible_item_filter(selected_type),
         }
 
         # MongoDB filters, sorts and limits the results
@@ -177,6 +178,7 @@ async def get_item_links(
             {
                 "_id": {"$in": list(ids)},
                 "user_id": ObjectId(user.id),
+                **visible_item_filter(linked_type),
             },
             {"title": 1},
         ).to_list(length=len(ids))
