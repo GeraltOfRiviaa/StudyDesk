@@ -23,7 +23,8 @@ with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:1/?serverSelectio
 
 from core import bulk, file_content, files, items, links, search, security, tags
 from core.file_config import FileSettings
-from core.storage import generate_storage_path
+from core.file_deletion import FileDeletionService
+from core.storage import generate_storage_path, verify_storage
 from models.types import MimeTypesEnum
 from models.users import UserPublic
 from routers import links as link_routes, tags as tag_routes
@@ -93,6 +94,8 @@ class FileReadinessTests(unittest.IsolatedAsyncioTestCase):
         app.include_router(router)
         app.state.jwt_secret = token_hex(32)
         app.state.file_settings = FileSettings(Path(self.enterContext(TemporaryDirectory())).resolve(), 128, 128, 128)
+        root = app.state.file_settings.root
+        app.state.file_deletions = FileDeletionService(self.db, root, verify_storage(root))
         self.auth = auth_header(app)
         self.foreign_auth = auth_header(app, OTHER_ACCOUNT)
         self.client = await self.enterAsyncContext(AsyncClient(
@@ -183,7 +186,8 @@ class FileReadinessTests(unittest.IsolatedAsyncioTestCase):
             ("tags/remove", hidden_target), ("links/remove", hidden_target),
         ):
             self.assertEqual((await post(f"/bulk/{endpoint}", payload)).status_code, 404)
-        self.assertEqual((await post("/bulk/delete", hidden_target)).status_code, 409)
+        skipped = await post("/bulk/delete", hidden_target)
+        self.assertEqual((skipped.status_code, skipped.json()), (200, {"deleted": 0, "skipped": 1}))
         ready_target = {"items": [{"type": "file", "id": str(ready)}]}
         self.assertEqual((await post("/bulk/tags/remove", ready_target)).json(), {"matched": 1, "modified": 1})
         self.assertEqual((await post("/bulk/tags/add", {**ready_target, "tags": [str(TAG)]})).json(), {"matched": 1, "modified": 1})
@@ -322,17 +326,29 @@ class FileContentTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stream_finishes_after_unlink_and_further_access_stops(self):
         chunks = []
+        acknowledged = SimpleNamespace(acknowledged=True, matched_count=1, deleted_count=1)
+
+        async def transition(_selector, update):
+            self.record.update(update["$set"])
+            return acknowledged
+
+        deletions = FileDeletionService({
+            "files": SimpleNamespace(
+                write_concern=acknowledged, update_one=transition, delete_one=AsyncMock(return_value=acknowledged),
+            ),
+            "links": SimpleNamespace(write_concern=acknowledged, delete_many=AsyncMock(return_value=acknowledged)),
+        }, self.root, verify_storage(self.root))
 
         async def send(message):
             if message["type"] == "http.response.start":
                 async with security.account_writer(self.user):
-                    self.record["status"] = "deleting"
-                    self.path.unlink()
+                    await deletions.delete_file(OWNER, self.record)
             else:
                 chunks.append(message["body"])
 
         await asyncio.wait_for(self.serve(send), timeout=3)
         self.assertEqual(b"".join(chunks), CONTENT)
+        self.assertFalse(self.path.exists())
         self.assertTrue(self.handles[0].closed)
         self.assertEqual((await self.get()).status_code, 404)
 

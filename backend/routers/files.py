@@ -2,9 +2,11 @@ import asyncio
 import logging
 from typing import Annotated, Literal
 
+from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
+from pymongo.errors import PyMongoError
 from python_multipart.multipart import parse_options_header
 from starlette.datastructures import FormData, UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
@@ -12,6 +14,7 @@ from starlette.requests import ClientDisconnect
 
 from core.collections import ITEM_COLLECTIONS
 from core.file_content import FileContentResponse
+from core.file_deletion import FileDeletionError, FileDeletionService
 from core.files import FileUploadService, finish_on_cancel, to_file, update_file_metadata
 from core.items import get_item
 from core.pagination import HAS_MORE_HEADER, NEXT_CURSOR_HEADER
@@ -149,6 +152,23 @@ async def update_file(
     file_id: PyObjectId, data: FileUpdate, user: UserPublic = Depends(get_account_writer),
 ) -> FilePublic:
     return await update_file_metadata(user.id, file_id, data)
+
+
+@router.delete("/{file_id}")
+async def delete_file(
+    file_id: PyObjectId, request: Request, user: UserPublic = Depends(get_account_writer),
+):
+    service: FileDeletionService = request.app.state.file_deletions
+    owner = ObjectId(user.id)
+    try:
+        targets = await service.preflight(owner, [ObjectId(file_id)])
+        if not targets:
+            raise HTTPException(404, "File not found")
+        await service.delete_file(owner, targets[0])
+    except (PyMongoError, FileDeletionError):
+        logger.exception("File deletion interrupted for file %s", file_id)
+        raise HTTPException(503, "File deletion was interrupted. Try again to finish.") from None
+    return {"deleted": 1}
 
 
 @router.get("/{file_id}/preview", response_class=Response)

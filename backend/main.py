@@ -17,6 +17,7 @@ from core.auth_config import (
 )
 from core.collections import ITEM_COLLECTIONS
 from core.file_config import load_file_settings
+from core.file_deletion import FileDeletionService
 from core.files import FileUploadService
 from core.indexes import initialize_indexes
 from core.limiter import AuthLimiter
@@ -37,9 +38,10 @@ async def lifespan(app: FastAPI):
     validate_trusted_proxy_config()
     app.state.auth_limiter = AuthLimiter()
     file_settings = load_file_settings()
-    await run_in_threadpool(verify_storage, file_settings.root)
+    storage_identity = await run_in_threadpool(verify_storage, file_settings.root)
     app.state.file_settings = file_settings
     app.state.file_uploads = FileUploadService(file_settings, db[ITEM_COLLECTIONS[TypesEnum.file]])
+    app.state.file_deletions = FileDeletionService(db, file_settings.root, storage_identity)
     # Finish index checks and builds before FastAPI accepts requests.
     await initialize_indexes(db)
     yield

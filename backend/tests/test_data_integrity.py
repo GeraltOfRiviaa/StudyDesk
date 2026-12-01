@@ -203,10 +203,10 @@ class PartialBulkTests(unittest.IsolatedAsyncioTestCase):
             patch.object(bulk.logger, "exception"),
         ):
             with self.assertRaises(HTTPException) as failure:
-                await bulk.bulk_delete(str(OWNER), targets)
+                await bulk.bulk_delete(str(OWNER), targets, file_deletions=None)
             self.assertEqual(failure.exception.detail["deleted"], 0)
             self.assertEqual(failure.exception.detail["completed_items"], [{"type": "note", "id": str(NOTE)}])
-            retry = await bulk.bulk_delete(str(OWNER), [targets[1]])
+            retry = await bulk.bulk_delete(str(OWNER), [targets[1]], file_deletions=None)
             self.assertEqual(retry.model_dump(), {"deleted": 0, "skipped": 1})
 
     async def test_link_removal_reports_no_progress_when_command_is_uncertain(self):

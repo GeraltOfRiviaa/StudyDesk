@@ -4,7 +4,7 @@ import os
 import re
 import stat
 import sys
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 from pathlib import Path
 from shutil import disk_usage
@@ -21,6 +21,7 @@ _APP_DIRECTORY = Path(__file__).resolve().parents[1]
 _EXTENSIONS = {MimeTypesEnum.pdf: "pdf", MimeTypesEnum.png: "png", MimeTypesEnum.jpeg: "jpg"}
 _EXTENSION_CHOICES = "|".join(_EXTENSIONS.values())
 _MANAGED_PATH = re.compile(rf"[0-9a-f]{{24}}/[0-9a-f]{{24}}\.(?:{_EXTENSION_CHOICES})(?:\.tmp)?")
+StorageIdentity = tuple[int, int]
 
 
 class StorageError(RuntimeError):
@@ -61,10 +62,19 @@ def _validate_root(root: Path) -> Path:
     return root
 
 
-def verify_storage(root: Path) -> None:
+def _storage_identity(entry: os.stat_result) -> StorageIdentity:
+    return entry.st_dev, entry.st_ino
+
+
+def verify_storage(root: Path) -> StorageIdentity:
     """Check that the process can use the provisioned root. Run in a worker thread."""
     try:
-        _probe_storage(_validate_root(root))
+        directory = _validate_root(root)
+        identity = _storage_identity(directory.lstat())
+        _probe_storage(directory)
+        if _storage_identity(directory.lstat()) != identity:
+            raise StorageError("FILE_STORAGE_ROOT changed during verification.")
+        return identity
     except OSError as error:
         raise StorageError(f"FILE_STORAGE_ROOT is unusable: {error}") from error
 
@@ -128,9 +138,7 @@ def open_managed_file(
     root: Path, storage_path: str, user_id: ObjectId, file_id: ObjectId, mime_type: MimeTypesEnum,
 ) -> BinaryIO:
     """Open the expected managed entry for reading. Run in a worker thread."""
-    expected_path = generate_storage_path(user_id, file_id, mime_type)
-    if storage_path != expected_path:
-        raise ContentIntegrityError("Stored path does not match the file identity.")
+    expected_path = validate_managed_file_path(storage_path, user_id, file_id, mime_type)
     if sys.platform != "linux":
         raise StorageError("Managed file access requires the Linux runtime.")
     owner_name, filename = expected_path.split("/", 1)
@@ -159,6 +167,83 @@ def open_managed_file(
         if fd is not None:
             os.close(fd)
         raise
+
+
+def validate_managed_file_path(
+    storage_path: str, user_id: ObjectId, file_id: ObjectId, mime_type: MimeTypesEnum,
+) -> str:
+    expected_path = generate_storage_path(user_id, file_id, mime_type)
+    if storage_path != expected_path:
+        raise ContentIntegrityError("Stored path does not match the file identity.")
+    return expected_path
+
+
+@contextmanager
+def _open_verified_root(root: Path, identity: StorageIdentity):
+    if sys.platform != "linux":
+        raise StorageError("Managed file deletion requires the Linux runtime.")
+    fd = os.open(_validate_root(root), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        # A provisioned mount can disappear while leaving an empty directory at its path.
+        if _storage_identity(os.fstat(fd)) != identity:
+            raise StorageError("FILE_STORAGE_ROOT differs from the verified directory.")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def remove_managed_file(root: Path, identity: StorageIdentity, relative_path: str) -> None:
+    """Unlink the final file and its stage under the verified root. Run in a worker thread."""
+    if not _MANAGED_PATH.fullmatch(relative_path) or relative_path.endswith(".tmp"):
+        raise StorageError("Invalid managed deletion path.")
+    owner_name, filename = relative_path.split("/", 1)
+    names = (filename, filename + ".tmp")
+    with _open_verified_root(root, identity) as root_fd:
+        try:
+            owner_fd = os.open(owner_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
+        except FileNotFoundError:
+            os.fsync(root_fd)
+            return
+        try:
+            # Inspect both entries before removing either. The account lock serializes managed writes.
+            present = []
+            for name in names:
+                try:
+                    entry = os.stat(name, dir_fd=owner_fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISREG(entry.st_mode):
+                    raise StorageError("Managed deletion requires regular file entries.")
+                present.append(name)
+            for name in present:
+                try:
+                    os.unlink(name, dir_fd=owner_fd)
+                except FileNotFoundError:
+                    pass
+            # Retry a directory sync even if an earlier attempt already unlinked both names.
+            os.fsync(owner_fd)
+        finally:
+            os.close(owner_fd)
+
+
+def remove_empty_owner_directory(root: Path, identity: StorageIdentity, user_id: ObjectId) -> None:
+    """Remove an empty managed owner directory. Run in a worker thread."""
+    if sys.platform != "linux":
+        return
+    if not isinstance(user_id, ObjectId):
+        raise StorageError("Managed owner directories require a BSON ObjectId.")
+    name = str(user_id)
+    with _open_verified_root(root, identity) as root_fd:
+        try:
+            entry = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+            if not stat.S_ISDIR(entry.st_mode):
+                raise StorageError("Managed owner entry is not a directory.")
+            os.rmdir(name, dir_fd=root_fd)
+        except OSError as error:
+            if error.errno not in {errno.ENOENT, errno.ENOTEMPTY, errno.EEXIST}:
+                raise
+        else:
+            os.fsync(root_fd)
 
 
 def verify_file_content(source: BinaryIO, size: int, checksum: str) -> None:

@@ -9,6 +9,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from pymongo.errors import DuplicateKeyError, PyMongoError
 from database import db
 from core.accounts import delete_account_data
+from core.file_deletion import FileDeletionError
 from core.indexes import SIMPLE_COLLATION
 from core.limiter import limit_by_ip
 from core.security import SESSION_DURATION, hash_password, generate_token, auth_user, get_account_writer, get_current_user, verify_password
@@ -235,8 +236,8 @@ async def delete_account(
         raise HTTPException(status_code=400, detail="Incorrect password.")
 
     try:
-        await delete_account_data(user_id)
-    except PyMongoError:
+        await delete_account_data(user_id, request.app.state.file_deletions, request.app.state.file_uploads)
+    except (PyMongoError, FileDeletionError):
         logger.exception("Account deletion interrupted for user %s", user_id)
         raise HTTPException(
             status_code=503,

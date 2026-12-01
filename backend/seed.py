@@ -170,8 +170,10 @@ async def seed_links(db, uid, notes, now):
 
 
 async def clear_demo_data(db, uid):
+    if await db.files.find_one({'user_id': uid}, {'_id': 1}) is not None:
+        raise SystemExit('Remove the demo account’s Files through managed deletion before resetting it. No data changed.')
     # Deliberately reset the dedicated demo workspace, never another user's data.
-    for collection in ('links', 'containers', 'notes', 'tags', 'files', 'events', 'forms'):
+    for collection in ('links', 'containers', 'notes', 'tags', 'events', 'forms'):
         result = await db[collection].delete_many({'user_id': uid})
         if result.deleted_count:
             print(f'Removed {result.deleted_count} from {collection}')

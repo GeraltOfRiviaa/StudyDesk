@@ -72,7 +72,7 @@ class MemoryUsers:
         self.rows[query["_id"]].update(changes["$set"])
         return SimpleNamespace(matched_count=1)
 
-    async def delete_data(self, user_id):
+    async def delete_data(self, user_id, file_deletions, file_uploads):
         del self.rows[user_id]
 
 
@@ -203,7 +203,8 @@ class AuthenticationTests(unittest.TestCase):
             deleted = client.request("DELETE", "/auth/me", json={"password": "é" * 36})
             self.assertEqual(deleted.status_code, 204)
             self.assertIn("Max-Age=0", deleted.headers["set-cookie"])
-            self.delete_data.assert_awaited_once_with(ACCOUNT_ID)
+            self.delete_data.assert_awaited_once()
+            self.assertEqual(self.delete_data.await_args.args[0], ACCOUNT_ID)
             self.assertEqual(client.get("/auth/user", headers={"Cookie": f"access_token={original_token}"}).status_code, 401)
 
     def test_https_cookie_and_disabled_google(self):

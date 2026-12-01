@@ -69,11 +69,14 @@ class FileUploadService:
         self._upload_slots = CapacityLimiter(settings.upload_concurrency)
         self._validation_slots = CapacityLimiter(settings.validation_concurrency)
         self._upload_lock = asyncio.Lock()
-        self._admission_paused = False
+        self._unconfirmed_reservation_owner: ObjectId | None = None
+
+    def has_unconfirmed_reservation(self, user_id: ObjectId) -> bool:
+        return self._unconfirmed_reservation_owner == user_id
 
     @asynccontextmanager
     async def upload_slot(self):
-        if self._admission_paused:
+        if self._unconfirmed_reservation_owner is not None:
             raise HTTPException(503, "File uploads are paused pending storage reconciliation.")
         try:
             self._upload_slots.acquire_nowait()
@@ -114,7 +117,7 @@ class FileUploadService:
         return to_file(document)
 
     async def _publish(self, item: dict, verified: ValidatedUpload, source: BinaryIO) -> dict:
-        if self._admission_paused:
+        if self._unconfirmed_reservation_owner is not None:
             raise HTTPException(503, "File uploads are paused pending storage reconciliation.")
         if not self._collection.write_concern.acknowledged:
             raise HTTPException(503, "File uploads require acknowledged storage writes.")
@@ -166,7 +169,7 @@ class FileUploadService:
         except PyMongoError:
             reserved = None
         if reserved is None:
-            self._admission_paused = True
+            self._unconfirmed_reservation_owner = pending["user_id"]
             logger.error("File admission paused after an unconfirmed reservation for %s", pending["_id"])
 
     async def _check_capacity(self, user_id: ObjectId, size: int) -> None:
