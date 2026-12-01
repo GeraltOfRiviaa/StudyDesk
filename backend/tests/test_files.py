@@ -168,12 +168,14 @@ class FileStorageLifespanTests(unittest.IsolatedAsyncioTestCase):
             "JWT_SECRET": token_hex(32), "FILE_STORAGE_ROOT": str(self.root),
         }, clear=True))
         self.indexes = self.enterContext(patch("main.initialize_indexes", AsyncMock()))
+        self.recovery = self.enterContext(patch("main.FileRecoveryService.run_startup", AsyncMock()))
 
     async def test_valid_storage_allows_startup_without_file_endpoints(self):
         app = create_app()
         async with app.router.lifespan_context(app):
             self.assertEqual(app.state.file_settings.root, self.root)
             self.indexes.assert_awaited_once()
+            self.recovery.assert_awaited_once()
             self.assertFalse(any(path.startswith(("/files", "/archive")) for path in app.openapi()["paths"]))
 
     async def test_invalid_storage_stops_startup_before_index_setup(self):
@@ -187,3 +189,4 @@ class FileStorageLifespanTests(unittest.IsolatedAsyncioTestCase):
                     async with app.router.lifespan_context(app):
                         self.fail("Invalid file settings must block startup")
         self.indexes.assert_not_awaited()
+        self.recovery.assert_not_awaited()

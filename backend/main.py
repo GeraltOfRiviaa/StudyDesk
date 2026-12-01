@@ -1,4 +1,5 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 from typing import Annotated, Literal
 
 from dotenv import load_dotenv
@@ -18,6 +19,7 @@ from core.auth_config import (
 from core.collections import ITEM_COLLECTIONS
 from core.file_config import load_file_settings
 from core.file_deletion import FileDeletionService
+from core.file_recovery import FileRecoveryService
 from core.files import FileUploadService
 from core.indexes import initialize_indexes
 from core.limiter import AuthLimiter
@@ -40,11 +42,19 @@ async def lifespan(app: FastAPI):
     file_settings = load_file_settings()
     storage_identity = await run_in_threadpool(verify_storage, file_settings.root)
     app.state.file_settings = file_settings
-    app.state.file_uploads = FileUploadService(file_settings, db[ITEM_COLLECTIONS[TypesEnum.file]])
     app.state.file_deletions = FileDeletionService(db, file_settings.root, storage_identity)
     # Finish index checks and builds before FastAPI accepts requests.
     await initialize_indexes(db)
-    yield
+    recovery = FileRecoveryService(db, file_settings, storage_identity, app.state.file_deletions)
+    app.state.file_uploads = FileUploadService(file_settings, db[ITEM_COLLECTIONS[TypesEnum.file]], recovery.state)
+    await recovery.run_startup()
+    task = asyncio.create_task(recovery.run_periodically(), name="file-recovery")
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
 
 
 async def protect_browser_writes(request: Request, call_next):

@@ -15,6 +15,7 @@ from starlette.datastructures import UploadFile
 
 from core.collections import ITEM_COLLECTIONS, visible_item_filter
 from core.file_config import FileSettings
+from core.file_recovery_state import RecoveryStateStore, ReservationGuard
 from core.file_validation import UploadValidationError, ValidatedUpload, inspect_upload
 from core.items import prepare_item_create, prepare_item_update
 from core.security import account_writer
@@ -28,6 +29,7 @@ from models.users import UserPublic
 logger = logging.getLogger(__name__)
 _PENDING = FileStatusEnum.pending.value
 _READY = FileStatusEnum.ready.value
+_RECOVERY_PAUSE_DETAIL = "File uploads are paused while an uncertain reservation is reconciled. Contact an administrator or try again later."
 T = TypeVar("T")
 
 
@@ -63,21 +65,23 @@ async def finish_on_cancel(operation: Coroutine[Any, Any, T]) -> T:
 
 
 class FileUploadService:
-    def __init__(self, settings: FileSettings, collection):
+    def __init__(self, settings: FileSettings, collection, recovery_state: RecoveryStateStore):
         self.settings = settings
         self._collection = collection
         self._upload_slots = CapacityLimiter(settings.upload_concurrency)
         self._validation_slots = CapacityLimiter(settings.validation_concurrency)
         self._upload_lock = asyncio.Lock()
-        self._unconfirmed_reservation_owner: ObjectId | None = None
+        self._recovery_state = recovery_state
+        self._reserving = False
 
     def has_unconfirmed_reservation(self, user_id: ObjectId) -> bool:
-        return self._unconfirmed_reservation_owner == user_id
+        guard = self._recovery_state.reservation
+        return guard is not None and ObjectId(guard.owner_id) == user_id
 
     @asynccontextmanager
     async def upload_slot(self):
-        if self._unconfirmed_reservation_owner is not None:
-            raise HTTPException(503, "File uploads are paused pending storage reconciliation.")
+        if self._recovery_state.reservation is not None and not self._reserving:
+            raise HTTPException(503, _RECOVERY_PAUSE_DETAIL)
         try:
             self._upload_slots.acquire_nowait()
         except WouldBlock:
@@ -117,8 +121,8 @@ class FileUploadService:
         return to_file(document)
 
     async def _publish(self, item: dict, verified: ValidatedUpload, source: BinaryIO) -> dict:
-        if self._unconfirmed_reservation_owner is not None:
-            raise HTTPException(503, "File uploads are paused pending storage reconciliation.")
+        if self._recovery_state.reservation is not None:
+            raise HTTPException(503, _RECOVERY_PAUSE_DETAIL)
         if not self._collection.write_concern.acknowledged:
             raise HTTPException(503, "File uploads require acknowledged storage writes.")
         await self._check_capacity(item["user_id"], verified.size)
@@ -131,7 +135,7 @@ class FileUploadService:
             "size": verified.size, "sha256": verified.sha256,
         }
         pending = {"_id": file_id, "user_id": item["user_id"], "status": _PENDING}
-        await self._reserve(document, pending)
+        await self._reserve(document)
 
         try:
             await run_in_threadpool(publish_file, self.settings.root, storage_path, source, verified.size)
@@ -150,27 +154,34 @@ class FileUploadService:
             raise StorageError("Could not confirm the file publication.")
         return ready
 
-    async def _reserve(self, document: dict, pending: dict) -> None:
+    async def _reserve(self, document: dict) -> None:
+        guard = ReservationGuard(
+            owner_id=document["user_id"], file_id=document["_id"], storage_path=document["storage_path"],
+            mime_type=document["mime_type"], size=document["size"], sha256=document["sha256"],
+        )
+        self._reserving = True
         try:
-            result = await self._collection.insert_one(document)
-        except (DuplicateKeyError, WriteError):
-            raise
-        except PyMongoError:
-            await self._confirm_reservation_or_pause(pending, document["size"])
-            raise
-        if not result.acknowledged:
-            await self._confirm_reservation_or_pause(pending, document["size"])
-            raise StorageError("Could not confirm the file reservation.")
-
-    async def _confirm_reservation_or_pause(self, pending: dict, size: int) -> None:
-        # An absent read cannot rule out a late insert on another MongoDB connection.
-        try:
-            reserved = await self._collection.find_one({**pending, "size": size}, {"_id": 1})
-        except PyMongoError:
-            reserved = None
-        if reserved is None:
-            self._unconfirmed_reservation_owner = pending["user_id"]
-            logger.error("File admission paused after an unconfirmed reservation for %s", pending["_id"])
+            # Persist the intent before dispatch so even an API crash cannot lose the reservation guard.
+            await self._recovery_state.set_reservation(guard)
+            try:
+                result = await self._collection.insert_one(document)
+            except (DuplicateKeyError, WriteError):
+                await self._recovery_state.set_reservation(None)
+                raise
+            except PyMongoError:
+                logger.exception("MongoDB did not confirm the reservation for File %s", guard.file_id)
+                raise HTTPException(503, _RECOVERY_PAUSE_DETAIL) from None
+            if not result.acknowledged:
+                raise HTTPException(503, _RECOVERY_PAUSE_DETAIL)
+            await self._recovery_state.set_reservation(None)
+        finally:
+            self._reserving = False
+            if self._recovery_state.reservation is not None:
+                logger.error(
+                    "Uploads paused for File %s (owner %s). Wait for recovery to resolve it or log a MongoDB "
+                    "process baseline before restarting the paired MongoDB service with its data retained.",
+                    guard.file_id, guard.owner_id,
+                )
 
     async def _check_capacity(self, user_id: ObjectId, size: int) -> None:
         # Count reservations and deleting records until their metadata has actually been removed.

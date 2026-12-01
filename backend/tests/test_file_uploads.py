@@ -15,6 +15,7 @@ from secrets import token_hex
 from tempfile import SpooledTemporaryFile, TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 from bson import ObjectId
 from fastapi import FastAPI, HTTPException, Request
@@ -28,6 +29,8 @@ with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:1/?serverSelectio
 
 from core import files, security
 from core.file_config import FileSettings, load_file_settings
+from core.file_recovery_state import RecoveryStateStore, files_collection_uuid
+from core.storage import verify_storage
 from core.file_validation import UploadValidationError, ValidatedUpload, _validate_image, inspect_upload
 from models.files import FileCreate, FilePublic
 from models.users import UserPublic
@@ -149,7 +152,8 @@ class FileUploadSettingsTests(unittest.TestCase):
 class UploadRequestTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
-        self.service = files.FileUploadService(FileSettings(root, 16, 64, 128, upload_concurrency=1), None)
+        state = RecoveryStateStore(root, verify_storage(root))
+        self.service = files.FileUploadService(FileSettings(root, 16, 64, 128, upload_concurrency=1), None, state)
         app = FastAPI()
         app.include_router(router)
         app.state.file_uploads = self.service
@@ -267,7 +271,9 @@ class UploadPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.data = b"abc"
         self.verified = ValidatedUpload("slide.png", "image/png", 3, hashlib.sha256(self.data).hexdigest())
         self.validate = self.enterContext(patch.object(files, "inspect_upload", return_value=self.verified))
-        self.service = files.FileUploadService(settings, self.collection)
+        self.state = RecoveryStateStore(self.root, verify_storage(self.root))
+        await self.state.bind(uuid4())
+        self.service = files.FileUploadService(settings, self.collection, self.state)
 
     async def mark_ready(self, pending, update, *, return_document):
         document = self.collection.insert_one.await_args.args[0]
@@ -290,13 +296,13 @@ class UploadPublicationTests(unittest.IsolatedAsyncioTestCase):
         await self.assert_upload_error(401)
         self.validate.assert_called_once()
         self.collection.insert_one.assert_not_awaited()
-        self.assertEqual(list(self.root.iterdir()), [])
+        self.assertFalse(any(path.is_dir() for path in self.root.iterdir()))
 
     async def test_disk_headroom_is_checked_before_reserving(self):
         files.available_disk_bytes.return_value -= 1
         await self.assert_upload_error(503)
         self.collection.insert_one.assert_not_awaited()
-        self.assertEqual(list(self.root.iterdir()), [])
+        self.assertFalse(any(path.is_dir() for path in self.root.iterdir()))
 
     async def test_failed_rename_removes_bytes_before_dropping_reservation(self):
         async def check_cleanup(query):
@@ -325,18 +331,27 @@ class UploadPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.root / document["storage_path"]).read_bytes(), self.data)
         self.collection.delete_one.assert_not_awaited()
 
-    async def test_ambiguous_insert_checks_the_reservation_and_pauses_when_unconfirmed(self):
-        self.collection.insert_one.side_effect = AutoReconnect("reservation acknowledgment lost")
-        self.collection.find_one.side_effect = [{"_id": ObjectId()}, None]
+    async def test_reservation_is_durable_before_insert_and_pauses_when_unconfirmed(self):
+        async def lose_acknowledgment(doc):
+            marker = await self.state.read()
+            self.assertTrue(marker.reservation.matches(doc))
+            raise AutoReconnect("reservation acknowledgment lost")
+
+        self.collection.insert_one.side_effect = lose_acknowledgment
         await self.assert_upload_error(503)
-        async with self.service.upload_slot():
-            await self.assert_upload_error(503)
         with self.assertRaisesRegex(HTTPException, "paused"):
             async with self.service.upload_slot():
                 self.fail("Unconfirmed reservation should pause admission")
-        self.assertEqual(self.collection.find_one.await_count, 2)
+        self.assertTrue(self.service.has_unconfirmed_reservation(ObjectId(USER.id)))
+        self.assertIsNotNone((await self.state.read()).reservation)
         self.collection.delete_one.assert_not_awaited()
-        self.assertEqual(list(self.root.iterdir()), [])
+        self.assertFalse(any(path.is_dir() for path in self.root.iterdir()))
+
+    async def test_reservation_guard_failure_stops_before_mongodb_insert(self):
+        with patch("core.file_recovery_state.write_recovery_state", side_effect=OSError("guard write failed")):
+            await self.assert_upload_error(503)
+        self.collection.insert_one.assert_not_awaited()
+        self.assertFalse(any(path.is_dir() for path in self.root.iterdir()))
 
     async def test_cancellation_waits_for_physical_write_and_keeps_both_locks(self):
         started = asyncio.Event()
@@ -415,7 +430,9 @@ class UploadQuotaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         settings = FileSettings(root, size, size * 3, size * 4)
         app = FastAPI()
         app.include_router(router)
-        app.state.file_uploads = files.FileUploadService(settings, db.files)
+        state = RecoveryStateStore(root, verify_storage(root))
+        await state.bind(await files_collection_uuid(db))
+        app.state.file_uploads = files.FileUploadService(settings, db.files, state)
 
         def get_user(request: Request):
             return users[request.headers["x-test-user"]]
@@ -430,7 +447,7 @@ class UploadQuotaIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
             responses = await asyncio.gather(upload(USER), upload(other))
             self.assertEqual(sorted(response.status_code for response in responses), [201, 409])
-            app.state.file_uploads = files.FileUploadService(replace(settings, user_quota=size), db.files)
+            app.state.file_uploads = files.FileUploadService(replace(settings, user_quota=size), db.files, state)
             user_limit = await upload(USER)
             self.assertEqual(user_limit.status_code, 409)
             self.assertIn("Your file storage quota", user_limit.json()["detail"])

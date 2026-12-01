@@ -21,6 +21,10 @@ _APP_DIRECTORY = Path(__file__).resolve().parents[1]
 _EXTENSIONS = {MimeTypesEnum.pdf: "pdf", MimeTypesEnum.png: "png", MimeTypesEnum.jpeg: "jpg"}
 _EXTENSION_CHOICES = "|".join(_EXTENSIONS.values())
 _MANAGED_PATH = re.compile(rf"[0-9a-f]{{24}}/[0-9a-f]{{24}}\.(?:{_EXTENSION_CHOICES})(?:\.tmp)?")
+_OWNER_DIRECTORY = re.compile(r"[0-9a-f]{24}")
+_RECOVERY_STATE = ".studydesk-recovery.json"
+_RECOVERY_STAGE = _RECOVERY_STATE + ".tmp"
+_RECOVERY_STATE_LIMIT = 4096
 StorageIdentity = tuple[int, int]
 
 
@@ -64,6 +68,11 @@ def _validate_root(root: Path) -> Path:
 
 def _storage_identity(entry: os.stat_result) -> StorageIdentity:
     return entry.st_dev, entry.st_ino
+
+
+def inspect_storage_identity(root: Path) -> StorageIdentity:
+    """Check root identity without writing to the volume."""
+    return _storage_identity(_validate_root(root).lstat())
 
 
 def verify_storage(root: Path) -> StorageIdentity:
@@ -181,7 +190,7 @@ def validate_managed_file_path(
 @contextmanager
 def _open_verified_root(root: Path, identity: StorageIdentity):
     if sys.platform != "linux":
-        raise StorageError("Managed file deletion requires the Linux runtime.")
+        raise StorageError("Managed storage operations require the Linux runtime.")
     fd = os.open(_validate_root(root), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         # A provisioned mount can disappear while leaving an empty directory at its path.
@@ -192,12 +201,108 @@ def _open_verified_root(root: Path, identity: StorageIdentity):
         os.close(fd)
 
 
+def check_storage_identity(root: Path, identity: StorageIdentity) -> None:
+    with _open_verified_root(root, identity):
+        pass
+
+
+def read_recovery_state(root: Path, identity: StorageIdentity) -> bytes | None:
+    with _open_verified_root(root, identity) as root_fd:
+        try:
+            fd = os.open(_RECOVERY_STATE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root_fd)
+        except FileNotFoundError:
+            try:
+                os.stat(_RECOVERY_STAGE, dir_fd=root_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                return None
+            raise StorageError("Recovery state is missing but its staging entry remains. Inspect the paired volume.") from None
+        with os.fdopen(fd, "rb") as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                raise StorageError("Recovery state is not a regular file.")
+            data = source.read(_RECOVERY_STATE_LIMIT + 1)
+            if len(data) > _RECOVERY_STATE_LIMIT:
+                raise StorageError("Recovery state is too large.")
+            return data
+
+
+def write_recovery_state(root: Path, identity: StorageIdentity, data: bytes, *, create: bool = False) -> None:
+    with _open_verified_root(root, identity) as root_fd:
+        try:
+            current = os.stat(_RECOVERY_STATE, dir_fd=root_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            if not create:
+                raise StorageError("The paired recovery state disappeared.") from None
+        else:
+            if create or not stat.S_ISREG(current.st_mode):
+                raise StorageError("Refusing to overwrite an existing or unsafe recovery state.")
+
+        # A previous process may have crashed before renaming a staged state update.
+        try:
+            stage = os.stat(_RECOVERY_STAGE, dir_fd=root_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISREG(stage.st_mode):
+                raise StorageError("The recovery state staging entry is unsafe.")
+            os.unlink(_RECOVERY_STAGE, dir_fd=root_fd)
+
+        fd = os.open(_RECOVERY_STAGE, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=root_fd)
+        with os.fdopen(fd, "wb") as destination:
+            destination.write(data)
+            destination.flush()
+            os.fsync(destination.fileno())
+        if create:
+            # Atomic exclusive creation keeps the offline bind from replacing a marker.
+            os.link(_RECOVERY_STAGE, _RECOVERY_STATE, src_dir_fd=root_fd, dst_dir_fd=root_fd, follow_symlinks=False)
+            os.unlink(_RECOVERY_STAGE, dir_fd=root_fd)
+        else:
+            os.replace(_RECOVERY_STAGE, _RECOVERY_STATE, src_dir_fd=root_fd, dst_dir_fd=root_fd)
+        os.fsync(root_fd)
+
+
+def iter_managed_entries(root: Path, identity: StorageIdentity):
+    """Yield canonical paths and whether each entry is safe to remove. Run in a worker thread."""
+    with _open_verified_root(root, identity) as root_fd, os.scandir(root_fd) as owners:
+        for owner in owners:
+            if owner.name in {_RECOVERY_STATE, _RECOVERY_STAGE}:
+                if not owner.is_file(follow_symlinks=False):
+                    logger.warning("Preserving unsafe recovery state entry %r", owner.name)
+                continue
+            if not _OWNER_DIRECTORY.fullmatch(owner.name) or not owner.is_dir(follow_symlinks=False):
+                logger.warning("Preserving unknown or unsafe storage entry %r", owner.name)
+                continue
+            fd = os.open(owner.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
+            try:
+                with os.scandir(fd) as entries:
+                    for entry in entries:
+                        path = f"{owner.name}/{entry.name}"
+                        if not _MANAGED_PATH.fullmatch(path):
+                            logger.warning("Preserving unknown storage entry %r", path)
+                            continue
+                        regular = entry.is_file(follow_symlinks=False)
+                        if not regular:
+                            logger.warning("Preserving unsafe managed storage entry %r", path)
+                        yield path, regular
+            finally:
+                os.close(fd)
+
+
 def remove_managed_file(root: Path, identity: StorageIdentity, relative_path: str) -> None:
     """Unlink the final file and its stage under the verified root. Run in a worker thread."""
     if not _MANAGED_PATH.fullmatch(relative_path) or relative_path.endswith(".tmp"):
         raise StorageError("Invalid managed deletion path.")
     owner_name, filename = relative_path.split("/", 1)
-    names = (filename, filename + ".tmp")
+    _unlink_entries(root, identity, owner_name, (filename, filename + ".tmp"))
+
+
+def remove_managed_entry(root: Path, identity: StorageIdentity, relative_path: str) -> None:
+    if not _MANAGED_PATH.fullmatch(relative_path):
+        raise StorageError("Invalid managed deletion path.")
+    owner_name, filename = relative_path.split("/", 1)
+    _unlink_entries(root, identity, owner_name, (filename,))
+
+
+def _unlink_entries(root: Path, identity: StorageIdentity, owner_name: str, names: tuple[str, ...]) -> None:
     with _open_verified_root(root, identity) as root_fd:
         try:
             owner_fd = os.open(owner_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)

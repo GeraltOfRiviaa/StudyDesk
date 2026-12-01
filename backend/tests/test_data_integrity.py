@@ -58,6 +58,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         app.dependency_overrides[security.get_current_user] = lambda: self.user
         if database is None:
             self.enterContext(patch("main.initialize_indexes", AsyncMock()))
+            self.enterContext(patch("main.FileRecoveryService.run_startup", AsyncMock()))
         else:
             self.enterContext(patch("main.db", database))
         await self.enterAsyncContext(app.router.lifespan_context(app))

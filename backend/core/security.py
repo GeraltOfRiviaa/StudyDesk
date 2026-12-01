@@ -100,10 +100,17 @@ async def get_account_writer(user: UserPublic = Depends(get_current_user)):
 
 @asynccontextmanager
 async def account_writer(user: UserPublic):
-    # Waiters and holders keep a strong local reference. The weak entry expires once they all exit.
-    lock = _account_write_locks.setdefault(user.id, Lock())
-    async with lock:
+    async with account_lock(ObjectId(user.id)):
         # Deletion may have finished while this request waited for the lock.
         if not await users_collection.find_one({"_id": ObjectId(user.id)}, {"_id": 1}):
             raise CREDENTIALS_ERROR
+        yield
+
+
+@asynccontextmanager
+async def account_lock(user_id: ObjectId):
+    """Serialize writes for an owner, including recovery after account deletion."""
+    # Waiters and holders keep a strong local reference. The weak entry expires once they all exit.
+    lock = _account_write_locks.setdefault(str(user_id), Lock())
+    async with lock:
         yield

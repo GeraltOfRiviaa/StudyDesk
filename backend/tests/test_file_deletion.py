@@ -9,6 +9,7 @@ from secrets import token_hex
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
 
 import bcrypt
 from bson import ObjectId
@@ -22,6 +23,7 @@ from main import create_app
 from core import accounts, bulk, file_deletion, items, links, security
 from core.file_config import FileSettings
 from core.file_deletion import FileDeletionError, FileDeletionService
+from core.file_recovery_state import RecoveryStateStore
 from core.files import FileUploadService
 from core.limiter import AuthLimiter
 from core.storage import StorageError, remove_managed_file, verify_storage
@@ -157,8 +159,11 @@ class FileDeletionIntegrationTests(unittest.IsolatedAsyncioTestCase):
             await self.db.users.insert_one({**account, "password_hash": password_hash})
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.settings = FileSettings(self.root, 128, 128, 256, disk_headroom=1)
-        self.deletions = FileDeletionService(self.db, self.root, verify_storage(self.root))
-        self.uploads = FileUploadService(self.settings, self.db.files)
+        identity = verify_storage(self.root)
+        self.deletions = FileDeletionService(self.db, self.root, identity)
+        self.state = RecoveryStateStore(self.root, identity)
+        await self.state.bind(uuid4())
+        self.uploads = FileUploadService(self.settings, self.db.files, self.state)
         app = create_app()
         app.include_router(router)
         app.state.jwt_secret = token_hex(32)
@@ -261,7 +266,9 @@ class FileDeletionIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((self.root / failed["storage_path"]).exists())
 
         size = len(CONTENT)
-        quota = FileUploadService(replace(self.settings, max_size=size, user_quota=2 * size, global_quota=2 * size), self.db.files)
+        quota = FileUploadService(
+            replace(self.settings, max_size=size, user_quota=2 * size, global_quota=2 * size), self.db.files, self.state,
+        )
         with self.assertRaises(HTTPException) as full:
             await quota._check_capacity(OTHER, size)
         self.assertEqual(full.exception.status_code, 409)
@@ -305,11 +312,11 @@ class FileDeletionIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((self.root / foreign["storage_path"]).exists())
 
     async def test_unconfirmed_upload_blocks_only_the_affected_account(self):
-        database = SimpleNamespace(insert_one=AsyncMock(side_effect=AutoReconnect()), find_one=AsyncMock(return_value=None))
-        pending = {"_id": ObjectId(), "user_id": OWNER, "status": "pending", "size": 1}
+        database = SimpleNamespace(insert_one=AsyncMock(side_effect=AutoReconnect()))
+        pending = {**file_doc(), "status": "pending"}
         with patch.object(self.uploads, "_collection", database), patch("core.files.logger.error"):
-            with self.assertRaises(AutoReconnect):
-                await self.uploads._reserve(pending, pending)
+            with self.assertRaisesRegex(HTTPException, "paused"):
+                await self.uploads._reserve(pending)
         self.assertEqual((await self.delete_account(OWNER)).status_code, 503)
         self.assertEqual((await self.delete_account(OTHER)).status_code, 204)
         self.assertIsNotNone(await self.db.users.find_one({"_id": OWNER}))

@@ -79,6 +79,7 @@ class MemoryUsers:
 class AuthenticationTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch("main.initialize_indexes", AsyncMock()))
+        self.enterContext(patch("main.FileRecoveryService.run_startup", AsyncMock()))
         self.settings = self.enterContext(patch.dict(os.environ, {
             "JWT_SECRET": SECRET,
             "FRONTEND_ORIGINS": ORIGIN,

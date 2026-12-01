@@ -16,6 +16,7 @@ from models.types import MimeTypesEnum, TypesEnum
 
 logger = logging.getLogger(__name__)
 _PUBLIC_STATUSES = (FileStatusEnum.ready, FileStatusEnum.deleting)
+_RECOVERY_STATUSES = (FileStatusEnum.pending, FileStatusEnum.deleting)
 _DELETION_FIELDS = {"_id": 1, "storage_path": 1, "mime_type": 1}
 _ACCOUNT_BATCH_SIZE = 100
 
@@ -52,20 +53,31 @@ class FileDeletionService:
 
     async def delete_file(self, user_id: ObjectId, target: dict, *, public: bool = True) -> None:
         # If the request is cancelled, keep its account lock until the dispatched cleanup settles.
-        await finish_on_cancel(self._cleanup(user_id, target, public=public))
+        statuses = _PUBLIC_STATUSES if public else ()
+        await finish_on_cancel(self._cleanup(user_id, target, statuses=statuses))
 
-    async def _cleanup(self, user_id: ObjectId, target: dict, *, public: bool) -> None:
+    async def recover_file(self, user_id: ObjectId, target: dict) -> bool:
+        return await finish_on_cancel(self._cleanup(user_id, target, statuses=_RECOVERY_STATUSES, allow_changed=True))
+
+    async def _cleanup(
+        self, user_id: ObjectId, target: dict, *, statuses: tuple[FileStatusEnum, ...], allow_changed: bool = False,
+    ) -> bool:
         storage_path = self._managed_path(user_id, target)
         if not (self._files.write_concern.acknowledged and self._links.write_concern.acknowledged):
             raise FileDeletionError("File cleanup requires acknowledged writes.")
 
         owned = {"user_id": user_id, "_id": target["_id"], "storage_path": storage_path, "mime_type": target["mime_type"]}
-        selector = {**owned, **file_status_filter(*_PUBLIC_STATUSES)} if public else owned
+        selector = {**owned, **file_status_filter(*statuses)} if statuses else owned
         deleting = await self._files.update_one(selector, {"$set": {
             "status": FileStatusEnum.deleting.value, "updated_at": datetime.now(timezone.utc),
         }})
         # An uncertain or unmatched update cannot authorize removing links or bytes.
-        if not deleting.acknowledged or deleting.matched_count != 1:
+        if not deleting.acknowledged:
+            raise FileDeletionError("Could not confirm the transition to deleting.")
+        if not deleting.matched_count and allow_changed:
+            # A late publication can win the pending-to-ready race on the MongoDB server.
+            return False
+        if deleting.matched_count != 1:
             raise FileDeletionError("Could not confirm the transition to deleting.")
 
         links = await self._links.delete_many(item_links_query(str(user_id), TypesEnum.file, [target["_id"]]))
@@ -80,6 +92,7 @@ class FileDeletionService:
         removed = await self._files.delete_one({**owned, **file_status_filter(FileStatusEnum.deleting)})
         if not removed.acknowledged or removed.deleted_count != 1:
             raise FileDeletionError("Could not confirm file metadata removal.")
+        return True
 
     async def delete_owned_files(self, user_id: ObjectId) -> None:
         while True:
