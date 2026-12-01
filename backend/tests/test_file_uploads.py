@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from bson import ObjectId
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import HTTPException, Request
 from httpx import ASGITransport, AsyncClient
 from pymongo import AsyncMongoClient
 from pymongo.errors import AutoReconnect
@@ -34,7 +34,6 @@ from core.storage import verify_storage
 from core.file_validation import UploadValidationError, ValidatedUpload, _validate_image, inspect_upload
 from models.files import FileCreate, FilePublic
 from models.users import UserPublic
-from routers.files import router
 
 
 NOW = datetime.now(timezone.utc)
@@ -154,15 +153,16 @@ class UploadRequestTests(unittest.IsolatedAsyncioTestCase):
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
         state = RecoveryStateStore(root, verify_storage(root))
         self.service = files.FileUploadService(FileSettings(root, 16, 64, 128, upload_concurrency=1), None, state)
-        app = FastAPI()
-        app.include_router(router)
+        app = create_app()
         app.state.file_uploads = self.service
         app.state.jwt_secret = token_hex(32)
         account = {"_id": ObjectId(USER.id), "email": USER.email, "username": USER.username, "created_at": NOW}
         self.enterContext(patch.object(security, "users_collection", SimpleNamespace(find_one=AsyncMock(return_value=account))))
         token = security.generate_token(account, app.state.jwt_secret)
         self.auth = {"cookie": f"access_token={token}"}
-        self.client = await self.enterAsyncContext(AsyncClient(transport=ASGITransport(app=app), base_url="http://test"))
+        self.client = await self.enterAsyncContext(AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test", headers={"X-StudyDesk-Request": "1"},
+        ))
         self.public = FilePublic(
             id=ObjectId(), title=METADATA.title, filename="slides.png", mime_type="image/png", size=16,
             created_at=NOW, updated_at=NOW,
@@ -178,8 +178,13 @@ class UploadRequestTests(unittest.IsolatedAsyncioTestCase):
         self.fail("Request body was read before admission")
         yield b""
 
-    async def test_authentication_and_upload_slots_precede_any_body_read(self):
+    async def test_csrf_authentication_and_upload_slots_precede_any_body_read(self):
         headers = {"content-type": "multipart/form-data; boundary=test"}
+        blocked = await self.client.post(
+            "/files/", headers={**headers, **self.auth, "Origin": "https://untrusted.example.invalid"},
+            content=self.unreadable_body(),
+        )
+        self.assertEqual(blocked.status_code, 403)
         anonymous = await self.client.post("/files/", headers=headers, content=self.unreadable_body())
         self.assertEqual(anonymous.status_code, 401)
         async with self.service.upload_slot():
@@ -248,14 +253,11 @@ class UploadRequestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(duplicate.status_code, 422)
         self.upload.assert_not_awaited()
 
-    def test_active_app_has_no_upload_route(self):
-        self.assertNotIn("/files/", create_app().openapi()["paths"])
-
-
 @unittest.skipUnless(sys.platform == "linux", "Managed publication runs in Linux Docker")
 class UploadPublicationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve() / "uploads"
+        self.root.mkdir()
         settings = FileSettings(self.root, 16, 64, 128, validation_concurrency=1)
         self.collection = SimpleNamespace(
             write_concern=SimpleNamespace(acknowledged=True),
@@ -303,6 +305,40 @@ class UploadPublicationTests(unittest.IsolatedAsyncioTestCase):
         await self.assert_upload_error(503)
         self.collection.insert_one.assert_not_awaited()
         self.assertFalse(any(path.is_dir() for path in self.root.iterdir()))
+
+    async def test_replaced_storage_after_reservation_keeps_pending_metadata(self):
+        reserve = self.service._reserve
+
+        async def reserve_then_replace(document):
+            await reserve(document)
+            self.root.rename(self.root.with_name("detached"))
+            self.root.mkdir()
+
+        with patch.object(self.service, "_reserve", side_effect=reserve_then_replace):
+            await self.assert_upload_error(503)
+        self.collection.insert_one.assert_awaited_once()
+        self.assertEqual(self.collection.insert_one.await_args.args[0]["status"], "pending")
+        self.collection.delete_one.assert_not_awaited()
+        self.collection.find_one_and_update.assert_not_awaited()
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    async def test_replaced_storage_after_publication_keeps_pending_metadata(self):
+        publish = files.publish_file
+        detached = self.root.with_name("detached")
+
+        def publish_then_replace(*args):
+            publish(*args)
+            self.root.rename(detached)
+            self.root.mkdir()
+
+        with patch.object(files, "publish_file", side_effect=publish_then_replace):
+            await self.assert_upload_error(503)
+        document = self.collection.insert_one.await_args.args[0]
+        self.assertEqual(document["status"], "pending")
+        self.collection.delete_one.assert_not_awaited()
+        self.collection.find_one_and_update.assert_not_awaited()
+        self.assertEqual((detached / document["storage_path"]).read_bytes(), self.data)
+        self.assertEqual(list(self.root.iterdir()), [])
 
     async def test_failed_rename_removes_bytes_before_dropping_reservation(self):
         async def check_cleanup(query):
@@ -428,8 +464,7 @@ class UploadQuotaIntegrationTests(unittest.IsolatedAsyncioTestCase):
         accounts = SimpleNamespace(find_one=AsyncMock(return_value={"_id": ObjectId(USER.id)}))
         self.enterContext(patch.object(security, "users_collection", accounts))
         settings = FileSettings(root, size, size * 3, size * 4)
-        app = FastAPI()
-        app.include_router(router)
+        app = create_app()
         state = RecoveryStateStore(root, verify_storage(root))
         await state.bind(await files_collection_uuid(db))
         app.state.file_uploads = files.FileUploadService(settings, db.files, state)
@@ -438,7 +473,9 @@ class UploadQuotaIntegrationTests(unittest.IsolatedAsyncioTestCase):
             return users[request.headers["x-test-user"]]
 
         app.dependency_overrides[security.get_current_user] = get_user
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test", headers={"X-StudyDesk-Request": "1"},
+        ) as client:
             async def upload(user):
                 return await client.post(
                     "/files/", headers={"x-test-user": user.id}, files={"file": ("slide.PNG", data, "text/plain")},

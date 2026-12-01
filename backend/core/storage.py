@@ -7,7 +7,6 @@ import sys
 from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 from pathlib import Path
-from shutil import disk_usage
 from tempfile import NamedTemporaryFile
 from typing import BinaryIO
 
@@ -144,19 +143,15 @@ def resolve_storage_path(root: Path, relative_path: str) -> Path:
 
 
 def open_managed_file(
-    root: Path, storage_path: str, user_id: ObjectId, file_id: ObjectId, mime_type: MimeTypesEnum,
+    root: Path, identity: StorageIdentity, storage_path: str, user_id: ObjectId, file_id: ObjectId, mime_type: MimeTypesEnum,
 ) -> BinaryIO:
     """Open the expected managed entry for reading. Run in a worker thread."""
     expected_path = validate_managed_file_path(storage_path, user_id, file_id, mime_type)
-    if sys.platform != "linux":
-        raise StorageError("Managed file access requires the Linux runtime.")
     owner_name, filename = expected_path.split("/", 1)
-    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     fd = None
     try:
-        with ExitStack() as directories:
-            root_fd = os.open(_validate_root(root), directory_flags)
-            directories.callback(os.close, root_fd)
+        with _open_verified_root(root, identity) as root_fd, ExitStack() as directories:
+            directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
             try:
                 owner_fd = os.open(owner_name, directory_flags, dir_fd=root_fd)
                 directories.callback(os.close, owner_fd)
@@ -370,21 +365,21 @@ def verify_file_content(source: BinaryIO, size: int, checksum: str) -> None:
         raise ContentIntegrityError("Managed content checksum does not match metadata.")
 
 
-def available_disk_bytes(root: Path) -> int:
-    return disk_usage(_validate_root(root)).free
+def available_disk_bytes(root: Path, identity: StorageIdentity) -> int:
+    with _open_verified_root(root, identity) as root_fd:
+        usage = os.fstatvfs(root_fd)
+        return usage.f_bavail * usage.f_frsize
 
 
-def publish_file(root: Path, relative_path: str, source: BinaryIO, size: int) -> None:
+def publish_file(root: Path, identity: StorageIdentity, relative_path: str, source: BinaryIO, size: int) -> None:
     """Stage and rename an upload on Linux. Run in a worker thread."""
     if not _MANAGED_PATH.fullmatch(relative_path) or relative_path.endswith(".tmp"):
         raise StorageError("Invalid managed destination.")
     owner_name, filename = relative_path.split("/", 1)
 
     # Keep directory descriptors open so a renamed path cannot redirect the write or cleanup.
-    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    with ExitStack() as directories:
-        root_fd = os.open(_validate_root(root), directory_flags)
-        directories.callback(os.close, root_fd)
+    with _open_verified_root(root, identity) as root_fd, ExitStack() as directories:
+        directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
         try:
             os.mkdir(owner_name, mode=0o700, dir_fd=root_fd)
         except FileExistsError:

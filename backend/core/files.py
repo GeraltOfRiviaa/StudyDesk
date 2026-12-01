@@ -19,7 +19,7 @@ from core.file_recovery_state import RecoveryStateStore, ReservationGuard
 from core.file_validation import UploadValidationError, ValidatedUpload, inspect_upload
 from core.items import prepare_item_create, prepare_item_update
 from core.security import account_writer
-from core.storage import PublicationError, StorageError, available_disk_bytes, generate_storage_path, publish_file
+from core.storage import PublicationError, StorageError, available_disk_bytes, check_storage_identity, generate_storage_path, publish_file
 from database import db
 from models.files import FileCreate, FilePublic, FileStatusEnum, FileUpdate
 from models.types import MimeTypesEnum, PyObjectId, TypesEnum
@@ -138,13 +138,18 @@ class FileUploadService:
         await self._reserve(document)
 
         try:
-            await run_in_threadpool(publish_file, self.settings.root, storage_path, source, verified.size)
+            await run_in_threadpool(
+                publish_file, self.settings.root, self._recovery_state.identity, storage_path, source, verified.size,
+            )
         except PublicationError as error:
             if error.artifacts_removed:
                 # The reservation can only be removed after its managed bytes are gone.
                 await self._collection.delete_one(pending)
             raise
 
+        # A detached directory can accept writes through its open descriptor. Keep the
+        # reservation pending if the verified volume is no longer at its configured path.
+        await run_in_threadpool(check_storage_identity, self.settings.root, self._recovery_state.identity)
         # Any failure after this dispatch can leave a ready record. Reconciliation owns cleanup.
         ready = await self._collection.find_one_and_update(
             pending, {"$set": {"status": _READY, "updated_at": datetime.now(timezone.utc)}},
@@ -199,6 +204,6 @@ class FileUploadService:
             raise HTTPException(409, "Your file storage quota would be exceeded.")
         if usage["global_size"] + size > self.settings.global_quota:
             raise HTTPException(409, "The global file storage quota would be exceeded.")
-        free_space = await run_in_threadpool(available_disk_bytes, self.settings.root)
+        free_space = await run_in_threadpool(available_disk_bytes, self.settings.root, self._recovery_state.identity)
         if free_space - size < self.settings.disk_headroom:
             raise HTTPException(503, "Insufficient disk space for the upload.")

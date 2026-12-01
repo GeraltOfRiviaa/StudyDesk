@@ -15,13 +15,14 @@ from starlette.types import Receive, Scope, Send
 from core.files import finish_on_cancel
 from core.items import get_item
 from core.security import account_writer
-from core.storage import ContentIntegrityError, StorageError, open_managed_file, verify_file_content
+from core.storage import ContentIntegrityError, StorageError, StorageIdentity, open_managed_file, verify_file_content
 from models.types import MimeTypesEnum, PyObjectId, TypesEnum
 from models.users import UserPublic
 
 
 logger = logging.getLogger(__name__)
 _PRIVATE_HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+_PDF_PREVIEW_HEADERS = {"Content-Security-Policy": "frame-ancestors 'none'", "X-Frame-Options": "DENY"}
 _BYTE_RANGE = re.compile(r"bytes=([0-9]*)-([0-9]*)", re.IGNORECASE)
 _STREAM_CHUNK_SIZE = 64 * 1024
 
@@ -77,9 +78,12 @@ async def _stream_chunks(source: BinaryIO, remaining: int, file_id: PyObjectId):
 
 
 class FileContentResponse(Response):
-    def __init__(self, root: Path, user: UserPublic, file_id: PyObjectId, headers: Headers, *, inline: bool):
+    def __init__(
+        self, root: Path, identity: StorageIdentity, user: UserPublic, file_id: PyObjectId, headers: Headers, *, inline: bool,
+    ):
         super().__init__()
         self._root = root
+        self._storage_identity = identity
         self._user = user
         self._file_id = file_id
         self._request_headers = headers
@@ -92,7 +96,8 @@ class FileContentResponse(Response):
             nonlocal source
             # Assign inside the joined task so cancellation cannot discard an opened handle.
             source = await run_in_threadpool(
-                open_managed_file, self._root, doc.get("storage_path"), doc["user_id"], doc["_id"], mime_type,
+                open_managed_file, self._root, self._storage_identity, doc.get("storage_path"), doc["user_id"],
+                doc["_id"], mime_type,
             )
 
         try:
@@ -106,10 +111,6 @@ class FileContentResponse(Response):
                     filename = doc.get("filename")
                     if not isinstance(filename, str) or not filename:
                         raise ContentIntegrityError("Stored filename is invalid.")
-                    # Files V1 still requires inline PDFs. Resolve delivery isolation and viewer
-                    # compatibility before final integration. Downloads already serve PDF bytes.
-                    if self._inline and mime_type == MimeTypesEnum.pdf:
-                        raise _content_error(415, "pdf_preview_unavailable", "PDF preview is unavailable. Download the file instead.")
                     await finish_on_cancel(open_content(doc, mime_type))
 
                 # The descriptor keeps the opened file alive after Linux unlink. Hashing and
@@ -131,6 +132,9 @@ class FileContentResponse(Response):
                 **_PRIVATE_HEADERS, "Accept-Ranges": "bytes", "Content-Length": str(length),
                 "Content-Disposition": _disposition(filename, inline=self._inline),
             }
+            if self._inline and mime_type == MimeTypesEnum.pdf:
+                # Require top-level navigation. PDF execution isolation comes from the native viewer.
+                headers.update(_PDF_PREVIEW_HEADERS)
             if selected is not None:
                 headers["Content-Range"] = f"bytes {start}-{end}/{size}"
             stream = StreamingResponse(

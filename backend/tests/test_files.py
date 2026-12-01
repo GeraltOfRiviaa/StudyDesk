@@ -1,3 +1,4 @@
+import asyncio
 import os
 import unittest
 from datetime import datetime, timezone
@@ -170,13 +171,43 @@ class FileStorageLifespanTests(unittest.IsolatedAsyncioTestCase):
         self.indexes = self.enterContext(patch("main.initialize_indexes", AsyncMock()))
         self.recovery = self.enterContext(patch("main.FileRecoveryService.run_startup", AsyncMock()))
 
-    async def test_valid_storage_allows_startup_without_file_endpoints(self):
+    async def test_startup_waits_for_reconciliation_and_files_are_in_openapi(self):
         app = create_app()
-        async with app.router.lifespan_context(app):
-            self.assertEqual(app.state.file_settings.root, self.root)
+        started = asyncio.Event()
+        finish = asyncio.Event()
+
+        async def reconcile():
             self.indexes.assert_awaited_once()
-            self.recovery.assert_awaited_once()
-            self.assertFalse(any(path.startswith(("/files", "/archive")) for path in app.openapi()["paths"]))
+            started.set()
+            await finish.wait()
+
+        async def run_lifespan():
+            async with app.router.lifespan_context(app):
+                self.assertEqual(app.state.file_settings.root, self.root)
+
+        self.recovery.side_effect = reconcile
+        startup = asyncio.create_task(run_lifespan())
+        try:
+            await asyncio.wait_for(started.wait(), timeout=3)
+            self.assertFalse(startup.done())
+        finally:
+            finish.set()
+            await asyncio.wait_for(startup, timeout=3)
+
+        paths = app.openapi()["paths"]
+        self.assertEqual({path: set(operations) for path, operations in paths.items() if path.startswith("/files")}, {
+            "/files/": {"get", "post"},
+            "/files/{file_id}": {"get", "patch", "delete"},
+            "/files/{file_id}/preview": {"get"},
+            "/files/{file_id}/download": {"get"},
+        })
+        self.assertFalse(any(path.startswith("/archive") for path in paths))
+        body = paths["/files/"]["post"]["requestBody"]
+        self.assertTrue(body["required"])
+        schema = body["content"]["multipart/form-data"]["schema"]
+        self.assertEqual(set(schema["required"]), {"file", "metadata"})
+        self.assertEqual(schema["properties"]["file"], {"type": "string", "format": "binary"})
+        self.assertEqual(schema["properties"]["metadata"]["type"], "string")
 
     async def test_invalid_storage_stops_startup_before_index_setup(self):
         for overrides, message in (

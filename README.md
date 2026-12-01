@@ -67,12 +67,19 @@ MongoDB data is kept in the `studydesk` volume. File storage uses a separate `st
 | `FILE_VALIDATION_TIMEOUT_SECONDS` | `10` seconds per validation process |
 | `FILE_VALIDATION_MEMORY_BYTES` | `536870912` bytes (512 MiB) of address space per validation process |
 | `FILE_DISK_HEADROOM_BYTES` | `104857600` bytes (100 MiB) of free space after an upload |
+| `FILE_RECOVERY_INTERVAL_SECONDS` | `300` seconds between recovery batches |
+| `FILE_RECOVERY_BATCH_SIZE` | `100` records per recovery batch |
 
 Compose mounts the uploads volume at `/data/uploads` and sets the API's storage root to match. Watch syncs backend code to `/app`. To use a custom root with Compose, change both the volume target and the API's `FILE_STORAGE_ROOT`. Set size and quota overrides in `.env.local` and recreate the API container. The limits must be positive integers and satisfy `FILE_MAX_SIZE <= FILE_USER_QUOTA <= FILE_GLOBAL_QUOTA`.
 
 For a direct backend launch, provision an existing absolute storage directory outside the application tree and set `FILE_STORAGE_ROOT` to it. Startup verifies that the API can write and read a temporary file there. The deployment must mount the persistent volume at the configured path.
 
-The upload handler is exercised through backend tests in Linux Docker. Public registration follows readiness filtering, deletion integration, and recovery. Publication assumes one API worker with exclusive write access to the managed volume. Set upload and validation limits in `.env.local` and recreate the API after changing them. Allow RAM for the API, the incoming upload spools, and up to `FILE_VALIDATION_CONCURRENCY` validation processes. Multipart requests have a hard 11 MiB limit including the file and envelope.
+The Files API starts serving requests after startup reconciliation checks the MongoDB and uploads pair. Use one Linux Docker API worker with exclusive write access to the managed volume. Stop the API before replacing or restoring the paired database and volume. Restore both from the same coordinated backup. Matching collection UUIDs establish identity only. Allow RAM for the API, the incoming upload spools, and up to `FILE_VALIDATION_CONCURRENCY` validation processes. Multipart requests have a hard 11 MiB limit including the file and envelope.
+
+### Files API
+
+- `POST /files/` accepts a multipart binary `file` (PDF, PNG, or JPEG) and a text `metadata` field containing JSON, such as `{"title":"Slides"}`. `GET /files/` lists ready Files. `GET`, `PATCH`, and `DELETE` on `/files/{id}` read, edit title or tags, and delete an owned File.
+- `GET /files/{id}/preview` streams images and PDFs inline. Open PDFs directly in a new tab on the authenticated API origin. The response restricts framing. PDF preview security relies on isolation provided by the native browser viewer. Use `GET /files/{id}/download` for an attachment when the browser cannot preview PDFs. Both routes support single byte ranges.
 
 ### Authentication settings
 
@@ -191,7 +198,7 @@ b2C8Rr6hs
 
 ## Project status
 
-The app currently supports password authentication, the Library, Notes, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. Files, Events, Forms, Dashboard containers, and Google sign-in are planned. The [audit reconciliation](docs/technical-audit-reconciliation.md) records the status of Checkpoints 1–6. The [progress journal](docs/progress.md) and design examples below describe the broader project.
+The app currently supports password authentication, the Library, Notes, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. The Files API is active. The dedicated Files UI, Events, Forms, Dashboard containers, and Google sign-in are planned. The [audit reconciliation](docs/technical-audit-reconciliation.md) records the status of Checkpoints 1–6. The [progress journal](docs/progress.md) and design examples below describe the broader project.
 
 
 

@@ -213,7 +213,8 @@ class FileRecoveryService:
 
     def _verify_ready_file(self, row: dict) -> None:
         with open_managed_file(
-            self.state.root, row.get("storage_path"), row.get("user_id"), row["_id"], MimeTypesEnum(row.get("mime_type")),
+            self.state.root, self.state.identity, row.get("storage_path"), row.get("user_id"), row["_id"],
+            MimeTypesEnum(row.get("mime_type")),
         ) as source:
             verify_file_content(source, row.get("size"), row.get("sha256"))
 

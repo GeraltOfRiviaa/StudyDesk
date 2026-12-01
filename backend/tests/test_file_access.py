@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from bson import ObjectId, Regex
-from fastapi import FastAPI, HTTPException
+from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
 from pymongo import AsyncMongoClient
 from starlette.datastructures import Headers
@@ -28,7 +28,7 @@ from core.storage import generate_storage_path, verify_storage
 from models.types import MimeTypesEnum
 from models.users import UserPublic
 from routers import links as link_routes, tags as tag_routes
-from routers.files import router
+from test_file_uploads import pdf
 
 
 NOW = datetime.now(timezone.utc) - timedelta(minutes=1)
@@ -91,11 +91,11 @@ class FileReadinessTests(unittest.IsolatedAsyncioTestCase):
         })
 
         app = create_app()
-        app.include_router(router)
         app.state.jwt_secret = token_hex(32)
         app.state.file_settings = FileSettings(Path(self.enterContext(TemporaryDirectory())).resolve(), 128, 128, 128)
         root = app.state.file_settings.root
-        app.state.file_deletions = FileDeletionService(self.db, root, verify_storage(root))
+        app.state.file_storage_identity = verify_storage(root)
+        app.state.file_deletions = FileDeletionService(self.db, root, app.state.file_storage_identity)
         self.auth = auth_header(app)
         self.foreign_auth = auth_header(app, OTHER_ACCOUNT)
         self.client = await self.enterAsyncContext(AsyncClient(
@@ -144,6 +144,7 @@ class FileReadinessTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, 404, status_doc)
         for headers, target in ((self.foreign_auth, path), (self.auth, f"/files/{self.hidden[0]['_id']}")):
             self.assertEqual((await self.client.patch(target, headers=headers, json={"title": "Blocked"})).status_code, 404)
+            self.assertEqual((await self.client.get(target + "/preview", headers=headers)).status_code, 404)
             self.assertEqual((await self.client.get(target + "/download", headers=headers)).status_code, 404)
         self.assertEqual((await self.client.patch(path, headers=self.auth, json={"tags": [str(FOREIGN_TAG)]})).status_code, 400)
         self.assertEqual((await self.client.patch(path, headers=self.auth, json={"size": 1})).status_code, 422)
@@ -214,7 +215,9 @@ class FileReadinessTests(unittest.IsolatedAsyncioTestCase):
 @unittest.skipUnless(sys.platform == "linux", "Managed descriptors are tested in Linux Docker")
 class FileContentTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve() / "uploads"
+        self.root.mkdir()
+        self.identity = verify_storage(self.root)
         self.record = file_doc()
         self.path = self.root / self.record["storage_path"]
         self.path.parent.mkdir()
@@ -232,10 +235,10 @@ class FileContentTests(unittest.IsolatedAsyncioTestCase):
             return source
 
         self.opener = self.enterContext(patch.object(file_content, "open_managed_file", side_effect=capture_open))
-        app = FastAPI()
-        app.include_router(router)
+        app = create_app()
         app.state.jwt_secret = token_hex(32)
         app.state.file_settings = FileSettings(self.root, 128, 128, 128)
+        app.state.file_storage_identity = self.identity
         self.auth = auth_header(app)
         self.client = await self.enterAsyncContext(AsyncClient(transport=ASGITransport(app=app), base_url="http://test"))
 
@@ -307,19 +310,40 @@ class FileContentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.json()["detail"]["code"], code)
         self.assertNotIn("content-range", response.headers)
 
-    async def test_pdf_preview_has_temporary_fallback_and_pdf_download_is_available(self):
+    async def test_pdf_preview_serves_verified_bytes_and_ranges_with_framing_restrictions(self):
+        data = pdf()
         self.record = file_doc(mime=PDF, filename="slides.pdf")
-        (self.root / self.record["storage_path"]).write_bytes(CONTENT)
+        self.record.update(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+        (self.root / self.record["storage_path"]).write_bytes(data)
         preview = await self.get("preview")
-        self.assertEqual(preview.status_code, 415)
-        self.assertEqual(preview.json()["detail"]["code"], "pdf_preview_unavailable")
-        self.opener.assert_not_called()
+        self.assertEqual((preview.status_code, preview.content), (200, data))
+        partial = await self.get("preview", headers={"Range": "bytes=0-4"})
+        self.assertEqual((partial.status_code, partial.content), (206, b"%PDF-"))
+        self.assertEqual(partial.headers["content-range"], f"bytes 0-4/{len(data)}")
+        for response in (preview, partial):
+            self.assertEqual(response.headers["content-type"], "application/pdf")
+            self.assertEqual(response.headers["content-disposition"], 'inline; filename="slides.pdf"')
+            self.assertEqual(response.headers["content-security-policy"], "frame-ancestors 'none'")
+            self.assertEqual(response.headers["x-frame-options"], "DENY")
+            self.assertEqual(response.headers["cache-control"], "private, no-store")
+            self.assertEqual(response.headers["x-content-type-options"], "nosniff")
+            self.assertEqual(response.headers["accept-ranges"], "bytes")
         download = await self.get()
-        self.assertEqual((download.status_code, download.content), (200, CONTENT))
+        self.assertEqual((download.status_code, download.content), (200, data))
         self.assertEqual(download.headers["content-type"], "application/pdf")
+        self.assertEqual(download.headers["content-disposition"], 'attachment; filename="slides.pdf"')
+
+    async def test_replaced_storage_is_unavailable_even_when_the_bytes_match(self):
+        self.root.rename(self.root.with_name("detached"))
+        self.path.parent.mkdir(parents=True)
+        self.path.write_bytes(CONTENT)
+        await self.assert_content_error(503, "file_storage_unavailable")
+        self.assertEqual(self.handles, [])
 
     def content_response(self):
-        return file_content.FileContentResponse(self.root, self.user, str(self.record["_id"]), Headers(), inline=False)
+        return file_content.FileContentResponse(
+            self.root, self.identity, self.user, str(self.record["_id"]), Headers(), inline=False,
+        )
 
     async def serve(self, send):
         await self.content_response()({"type": "http", "asgi": {"spec_version": "2.4"}}, AsyncMock(), send)

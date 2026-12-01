@@ -149,8 +149,12 @@ class FileRecoveryTests(unittest.IsolatedAsyncioTestCase):
         other_db = self.db.client[f"studydesk_recovery_other_{ObjectId()}"]
         self.addAsyncCleanup(self.db.client.drop_database, other_db.name)
         await other_db.create_collection("files")
-        with self.assertRaisesRegex(StorageError, "do not match"):
-            await self.new_service(db=other_db, root=unmarked).run_startup()
+        env = {"JWT_SECRET": token_hex(32), "FILE_STORAGE_ROOT": str(unmarked)}
+        with patch.dict(os.environ, env, clear=True), patch("main.db", other_db):
+            app = create_app()
+            with self.assertRaisesRegex(StorageError, "do not match"):
+                async with app.router.lifespan_context(app):
+                    self.fail("A mismatched store must block application startup")
         self.assertTrue(orphan.exists())
 
     async def test_root_replacement_stops_recovery_before_touching_metadata(self):
@@ -286,7 +290,6 @@ class FileRecoveryTests(unittest.IsolatedAsyncioTestCase):
             await lifespan.__aenter__()
             shutdown = None
             try:
-                self.assertFalse(any(path.startswith("/files") for path in app.openapi()["paths"]))
                 row = await self.add_file()
                 await asyncio.wait_for(started.wait(), timeout=5)
                 shutdown = asyncio.create_task(lifespan.__aexit__(None, None, None))

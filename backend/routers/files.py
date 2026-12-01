@@ -93,7 +93,16 @@ async def _read_form(request: Request, service: FileUploadService) -> FormData:
         raise HTTPException(503, "Upload storage is temporarily unavailable.") from None
 
 
-@router.post("/", status_code=201, response_model=FilePublic)
+@router.post("/", status_code=201, response_model=FilePublic, openapi_extra={
+    "requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
+        "type": "object",
+        "required": ["file", "metadata"],
+        "properties": {
+            "file": {"type": "string", "format": "binary"},
+            "metadata": {"type": "string", "description": 'JSON text with title and optional tags, e.g. {"title":"Slides"}.'},
+        },
+    }}}},
+})
 async def upload_file(request: Request, user: UserPublic = Depends(get_current_user)) -> FilePublic:
     # A declarative Form or File parameter would let FastAPI parse before authenticating.
     service: FileUploadService = request.app.state.file_uploads
@@ -175,11 +184,17 @@ async def delete_file(
 async def preview_file(
     file_id: PyObjectId, request: Request, user: UserPublic = Depends(get_current_user),
 ) -> Response:
-    return FileContentResponse(request.app.state.file_settings.root, user, file_id, request.headers, inline=True)
+    return FileContentResponse(
+        request.app.state.file_settings.root, request.app.state.file_storage_identity,
+        user, file_id, request.headers, inline=True,
+    )
 
 
 @router.get("/{file_id}/download", response_class=Response)
 async def download_file(
     file_id: PyObjectId, request: Request, user: UserPublic = Depends(get_current_user),
 ) -> Response:
-    return FileContentResponse(request.app.state.file_settings.root, user, file_id, request.headers, inline=False)
+    return FileContentResponse(
+        request.app.state.file_settings.root, request.app.state.file_storage_identity,
+        user, file_id, request.headers, inline=False,
+    )

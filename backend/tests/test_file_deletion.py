@@ -29,7 +29,6 @@ from core.limiter import AuthLimiter
 from core.storage import StorageError, remove_managed_file, verify_storage
 from models.types import TypesEnum
 from routers import files as file_routes, users
-from routers.files import router
 from seed import clear_demo_data
 
 
@@ -165,7 +164,6 @@ class FileDeletionIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.state.bind(uuid4())
         self.uploads = FileUploadService(self.settings, self.db.files, self.state)
         app = create_app()
-        app.include_router(router)
         app.state.jwt_secret = token_hex(32)
         app.state.auth_limiter = AuthLimiter()
         app.state.auth_cookie_secure = False

@@ -30,7 +30,7 @@ from database import db
 from models.users import UserPublic
 from models.types import PyObjectId, Title, PaginatedItems, TypesEnum
 from core.security import get_current_user
-from routers import users, notes, tags, links, bulk
+from routers import users, notes, tags, links, bulk, files
 
 
 @asynccontextmanager
@@ -42,6 +42,7 @@ async def lifespan(app: FastAPI):
     file_settings = load_file_settings()
     storage_identity = await run_in_threadpool(verify_storage, file_settings.root)
     app.state.file_settings = file_settings
+    app.state.file_storage_identity = storage_identity
     app.state.file_deletions = FileDeletionService(db, file_settings.root, storage_identity)
     # Finish index checks and builds before FastAPI accepts requests.
     await initialize_indexes(db)
@@ -120,6 +121,7 @@ def create_app() -> FastAPI:
     app.include_router(tags.router)
     app.include_router(links.router)
     app.include_router(bulk.router)
+    app.include_router(files.router)
     app.get("/library", response_model=PaginatedItems)(get_items)
 
     app.middleware("http")(protect_browser_writes)
