@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from core.security import get_account_writer
 from models.users import UserPublic
@@ -28,9 +28,10 @@ router = APIRouter(
 @router.post("/delete", response_model=BulkDeleteResult)
 async def delete_selected_items(
     data: BulkRequest,
+    request: Request,
     user: UserPublic = Depends(get_account_writer),
 ):
-    return await bulk_delete(user.id, data.items)
+    return await bulk_delete(user.id, data.items, file_deletions=request.app.state.file_deletions)
 
 
 @router.post(

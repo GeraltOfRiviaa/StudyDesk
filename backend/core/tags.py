@@ -10,7 +10,7 @@ from pymongo.errors import PyMongoError
 
 from models.tag import PaginatedTags, TagPublic
 from database import db
-from core.collections import ITEM_COLLECTIONS
+from core.collections import ALLOWED_COLLECTIONS, ITEM_COLLECTIONS, visible_item_filter
 from core.indexes import SIMPLE_COLLATION, TAG_NAME_COLLATION
 from core.pagination import CursorBoundary, cursor_fingerprint, decode_cursor, encode_cursor
 
@@ -132,7 +132,8 @@ async def count_usage(
     for collection, field in TAG_REFS:
         count = await db[collection].count_documents({
             "user_id": uid,
-            field: {"$in": tids}
+            field: {"$in": tids},
+            **visible_item_filter(ALLOWED_COLLECTIONS.get(collection)),
         })
 
         result[collection] = count
@@ -160,7 +161,7 @@ async def delete_tags(user_id: str, tag_ids: Sequence[str], *, confirm: bool) ->
 
         stage = "cleanup"
         now = datetime.now(timezone.utc)
-        # Only documents still referencing these tags are touched, including on retry.
+        # Clean references at every lifecycle status, including items hidden from usage counts.
         for collection, field in TAG_REFS:
             await db[collection].update_many(
                 {"user_id": uid, field: {"$in": ids}},

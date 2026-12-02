@@ -4,6 +4,7 @@ import unittest
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from secrets import token_hex
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -47,6 +48,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             "FRONTEND_ORIGINS": ORIGIN,
             "AUTH_COOKIE_SECURE": "false",
             "FORWARDED_ALLOW_IPS": "",
+            "FILE_STORAGE_ROOT": os.path.realpath(self.enterContext(TemporaryDirectory())),
         }))
         self.user = UserPublic(id=OWNER, email="owner@example.com", username="owner", created_at=NOW)
         self.enterContext(patch.object(
@@ -56,6 +58,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         app.dependency_overrides[security.get_current_user] = lambda: self.user
         if database is None:
             self.enterContext(patch("main.initialize_indexes", AsyncMock()))
+            self.enterContext(patch("main.FileRecoveryService.run_startup", AsyncMock()))
         else:
             self.enterContext(patch("main.db", database))
         await self.enterAsyncContext(app.router.lifespan_context(app))
@@ -201,10 +204,10 @@ class PartialBulkTests(unittest.IsolatedAsyncioTestCase):
             patch.object(bulk.logger, "exception"),
         ):
             with self.assertRaises(HTTPException) as failure:
-                await bulk.bulk_delete(str(OWNER), targets)
+                await bulk.bulk_delete(str(OWNER), targets, file_deletions=None)
             self.assertEqual(failure.exception.detail["deleted"], 0)
             self.assertEqual(failure.exception.detail["completed_items"], [{"type": "note", "id": str(NOTE)}])
-            retry = await bulk.bulk_delete(str(OWNER), [targets[1]])
+            retry = await bulk.bulk_delete(str(OWNER), [targets[1]], file_deletions=None)
             self.assertEqual(retry.model_dump(), {"deleted": 0, "skipped": 1})
 
     async def test_link_removal_reports_no_progress_when_command_is_uncertain(self):

@@ -3,6 +3,7 @@ import unittest
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
 from secrets import token_hex
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -71,18 +72,20 @@ class MemoryUsers:
         self.rows[query["_id"]].update(changes["$set"])
         return SimpleNamespace(matched_count=1)
 
-    async def delete_data(self, user_id):
+    async def delete_data(self, user_id, file_deletions, file_uploads):
         del self.rows[user_id]
 
 
 class AuthenticationTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch("main.initialize_indexes", AsyncMock()))
+        self.enterContext(patch("main.FileRecoveryService.run_startup", AsyncMock()))
         self.settings = self.enterContext(patch.dict(os.environ, {
             "JWT_SECRET": SECRET,
             "FRONTEND_ORIGINS": ORIGIN,
             "AUTH_COOKIE_SECURE": "false",
             "FORWARDED_ALLOW_IPS": "",
+            "FILE_STORAGE_ROOT": os.path.realpath(self.enterContext(TemporaryDirectory())),
         }))
         self.store = MemoryUsers()
         self.enterContext(patch.object(users, "users_collection", self.store))
@@ -201,7 +204,8 @@ class AuthenticationTests(unittest.TestCase):
             deleted = client.request("DELETE", "/auth/me", json={"password": "é" * 36})
             self.assertEqual(deleted.status_code, 204)
             self.assertIn("Max-Age=0", deleted.headers["set-cookie"])
-            self.delete_data.assert_awaited_once_with(ACCOUNT_ID)
+            self.delete_data.assert_awaited_once()
+            self.assertEqual(self.delete_data.await_args.args[0], ACCOUNT_ID)
             self.assertEqual(client.get("/auth/user", headers={"Cookie": f"access_token={original_token}"}).status_code, 401)
 
     def test_https_cookie_and_disabled_google(self):

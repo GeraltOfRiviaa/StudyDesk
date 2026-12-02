@@ -5,7 +5,7 @@ from bson import ObjectId
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-from core.collections import ITEM_COLLECTIONS
+from core.collections import ITEM_COLLECTIONS, visible_item_filter
 from core.links import delete_item_links
 from core.tags import validate_tag_ids
 from database import db
@@ -26,6 +26,7 @@ async def get_item(
     doc = await db[ITEM_COLLECTIONS[item_type]].find_one({
         "_id": ObjectId(item_id),
         "user_id": ObjectId(user_id),
+        **visible_item_filter(item_type),
     })
     if doc is None:
         raise HTTPException(status_code=404, detail=not_found_detail)
@@ -65,18 +66,13 @@ async def prepare_item_update(user_id: PyObjectId, data: BaseModel) -> dict:
 async def prepare_item_deletion(
     user_id: PyObjectId, item_type: TypesEnum, item_ids: Collection[ObjectId]
 ) -> set[ObjectId]:
-    projection = {"_id": 1}
     if item_type == TypesEnum.file:
-        projection["storage_path"] = 1
+        raise HTTPException(status_code=409, detail="File deletion requires managed cleanup.")
 
     docs = await db[ITEM_COLLECTIONS[item_type]].find(
-        owned_items_query(user_id, item_ids), projection
+        owned_items_query(user_id, item_ids), {"_id": 1}
     ).to_list()
     owned_ids = {doc["_id"] for doc in docs}
-
-    # TODO: Delete the physical file before removing its metadata once storage is implemented.
-    if item_type == TypesEnum.file and any(doc.get("storage_path") for doc in docs):
-        raise HTTPException(status_code=409, detail="Files with a storage path cannot be deleted yet.")
 
     if item_type == TypesEnum.form and owned_ids:
         # A response may have its own user_id. Check existence through the owned form IDs.
@@ -98,8 +94,8 @@ async def delete_items(
     preflighted: bool = False,
 ) -> int:
     ids = {ObjectId(item_id) for item_id in item_ids}
-    # Bulk deletion passes owned IDs after checking every group's dependencies.
-    if ids and not preflighted:
+    # Keep the managed File guard even when a caller claims to have already preflighted its IDs.
+    if item_type == TypesEnum.file or (ids and not preflighted):
         ids = await prepare_item_deletion(user_id, item_type, ids)
     if not ids:
         return 0

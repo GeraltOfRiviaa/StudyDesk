@@ -3,7 +3,7 @@ import { DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { LinkBadge } from "@/components/links/LinkTagBadge";
 import { TagBadge } from "@/components/tags/TagBadge";
 
-export function ItemModalHeader({ title, tags, links, titleClassName, children }) {
+export function ItemModalHeader({ title, tags, links, titleClassName, badgesClassName, children }) {
     return (
         <DialogHeader className="shrink-0 gap-0 pb-3">
             <div className="flex items-start justify-between gap-2 pr-8">
@@ -14,7 +14,7 @@ export function ItemModalHeader({ title, tags, links, titleClassName, children }
             </div>
 
             {(tags || links) && (
-                <div className="flex flex-col gap-1">
+                <div className={cn("flex flex-col gap-1", badgesClassName)}>
                     <div className="flex flex-wrap gap-1">
                         {tags?.map(tag => <TagBadge key={tag.id} tag={tag} />)}
                     </div>

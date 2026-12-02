@@ -1,0 +1,239 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
+import { useForm, useWatch } from "react-hook-form"
+import { zodResolver } from "@hookform/resolvers/zod"
+import { Download, ExternalLink, FileText } from "lucide-react"
+import { filePreviewUrl } from "@/api/filesApi"
+import { getItemLinks } from "@/api/linkApi"
+import { FileImageViewer } from "@/components/files/FileImageViewer"
+import { ItemModalFooter } from "@/components/items/shared/ItemModalFooter"
+import { ItemModalHeader } from "@/components/items/shared/ItemModalHeader"
+import { ItemModalLayout } from "@/components/items/shared/ItemModalLayout"
+import { ItemRelationsFields } from "@/components/items/shared/ItemRelationsFields"
+import { Button } from "@/components/ui/button"
+import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { Spinner } from "@/components/ui/spinner"
+import { useItemModal } from "@/context/ItemsModalContext"
+import { fileContentMessages, useFileContent } from "@/hooks/useFileContent"
+import { useFileManagement } from "@/hooks/useFileManagement"
+import { useTagLookup } from "@/hooks/useTagLookup"
+import { formatFileSize } from "@/lib/fileSelection"
+import { toast } from "@/lib/toast"
+import { CreateFileSchema } from "@/schemas"
+
+const formats = { "application/pdf": "PDF", "image/png": "PNG", "image/jpeg": "JPEG" }
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" })
+const linkKey = link => `${link.item_type}:${link.item_id}`
+
+function FilePreview({ file, content, disabled }) {
+    const { preview, downloading, download, retry, imageFailed } = content
+    const canOpen = preview.status === "ready"
+    const canDownload = canOpen || preview.status === "temporary"
+    const isPdf = file.mime_type === "application/pdf"
+    const message = fileContentMessages[preview.status]
+
+    return (
+        <section aria-label="File preview" className="space-y-3">
+            <div className="grid min-h-32 place-items-center rounded-lg border bg-muted/40 p-3">
+                {canOpen && !isPdf ? (
+                    <img src={preview.url} alt={file.filename} onError={imageFailed} className="max-h-56 w-full object-contain" />
+                ) : (
+                    <div className="flex flex-col items-center gap-2 text-center text-sm text-muted-foreground">
+                        {preview.status === "loading" ? <Spinner aria-label="Checking file content" /> : <FileText className="size-8" aria-hidden="true" />}
+                        {message && <p role="status">{message}</p>}
+                        {isPdf && canOpen && <p>PDF document</p>}
+                        {preview.status === "temporary" && (
+                            <Button type="button" variant="outline" size="sm" onClick={retry} disabled={disabled || downloading}>Retry preview</Button>
+                        )}
+                    </div>
+                )}
+            </div>
+            <div className="flex flex-wrap gap-2">
+                {canOpen && !isPdf ? (
+                    <FileImageViewer url={preview.url} filename={file.filename} onDownload={download} downloading={downloading} disabled={disabled} />
+                ) : canOpen && !disabled ? (
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        nativeButton={false}
+                        render={<a href={filePreviewUrl(file.id)} target="_blank" rel="noopener noreferrer" />}
+                    >
+                        <ExternalLink aria-hidden="true" />
+                        Open preview
+                    </Button>
+                ) : (
+                    <Button type="button" variant="outline" size="sm" disabled>Open preview</Button>
+                )}
+                <Button type="button" variant="outline" size="sm" onClick={download} disabled={!canDownload || downloading || disabled}>
+                    {downloading ? <Spinner aria-hidden="true" /> : <Download aria-hidden="true" />}
+                    Download
+                </Button>
+            </div>
+        </section>
+    )
+}
+
+export function FileUpdateModal({ file, onUpdated, onClose }) {
+    const id = useId()
+    const { registerNavigationGuard } = useItemModal()
+    const { signal, isWorking, saving, deleting, save, remove } = useFileManagement(file.id)
+    const content = useFileContent(file, signal)
+    const [linksStatus, setLinksStatus] = useState("loading")
+    const [linkAttempt, setLinkAttempt] = useState(0)
+    const allowClose = useRef(false)
+    const working = saving || deleting
+    const { register, control, handleSubmit, resetField, setValue, getValues, formState } = useForm({
+        resolver: zodResolver(CreateFileSchema),
+        defaultValues: { title: file.title, tags: file.tags, links: [] },
+    })
+    const { dirtyFields, isDirty, errors } = formState
+    const selectedTags = useWatch({ control, name: "tags" }) ?? []
+    const selectedLinks = useWatch({ control, name: "links" }) ?? []
+    const tags = useTagLookup(selectedTags)
+
+    useLayoutEffect(() => registerNavigationGuard(() =>
+        !isWorking() && (allowClose.current || !isDirty || window.confirm("Discard unsaved changes to this file?"))
+    ), [registerNavigationGuard, isWorking, isDirty])
+
+    useEffect(() => {
+        const controller = new AbortController()
+        const readSignal = AbortSignal.any([controller.signal, signal])
+        getItemLinks("file", file.id, { signal: readSignal })
+            .then(links => {
+                if (readSignal.aborted) return
+                // Reset only the link field so a late load cannot replace edited title or tags.
+                resetField("links", { defaultValue: links })
+                setLinksStatus("ready")
+            })
+            .catch(() => {
+                if (!readSignal.aborted) setLinksStatus("error")
+            })
+        return () => controller.abort()
+    }, [file.id, linkAttempt, resetField, signal])
+
+    function reconcile(result, draft, keep) {
+        if (result.file) {
+            onUpdated(result.file)
+            for (const field of ["title", "tags"]) {
+                resetField(field, { defaultValue: result.file[field] })
+                if (keep[field]) setValue(field, draft[field], { shouldDirty: true })
+            }
+        }
+        if (result.links) {
+            resetField("links", { defaultValue: result.links })
+            setLinksStatus("ready")
+            const confirmed = new Set(result.links.map(linkKey))
+            if (keep.links && (confirmed.size !== draft.links.length || draft.links.some(link => !confirmed.has(linkKey(link))))) {
+                setValue("links", draft.links, { shouldDirty: true })
+            }
+        }
+    }
+
+    async function onSubmit(fields) {
+        if (signal.aborted || isWorking()) return
+        const metadata = {}
+        if (dirtyFields.title) metadata.title = fields.title
+        if (dirtyFields.tags) metadata.tags = fields.tags
+        const draft = getValues()
+        const links = linksStatus === "ready" && dirtyFields.links ? draft.links : undefined
+        if (!Object.keys(metadata).length && links === undefined) return
+
+        try {
+            const result = await save({ metadata: Object.keys(metadata).length ? metadata : undefined, links })
+            if (!result || signal.aborted) return
+            if (result.saved) {
+                if (result.file) onUpdated(result.file)
+                toast.add({ title: "File updated", type: "success" })
+                allowClose.current = true
+                onClose()
+                return
+            }
+
+            reconcile(result, draft, {
+                title: !result.metadataSaved && dirtyFields.title,
+                tags: !result.metadataSaved && dirtyFields.tags,
+                links: dirtyFields.links,
+            })
+            toast.add({
+                title: result.metadataSaved ? "File details saved, but some links may not have been saved"
+                    : result.stage === "links" ? "Could not confirm all link changes" : "Could not confirm file update",
+                description: "Review the remaining changes before saving again.",
+                type: "error",
+            })
+        } catch {
+            if (!signal.aborted) toast.add({ title: "Could not confirm file update", type: "error" })
+        }
+    }
+
+    async function onDelete() {
+        if (signal.aborted || isWorking() || !window.confirm(`Delete “${file.filename}”?`)) return
+        const draft = getValues()
+        const keep = { ...dirtyFields }
+        try {
+            const result = await remove()
+            if (!result || signal.aborted) return
+            if (!result.deleted) {
+                reconcile(result, draft, keep)
+                return
+            }
+            allowClose.current = true
+            onClose()
+        } catch {
+            // Session teardown stops further reads or feedback. The delete helper handles failures.
+        }
+    }
+
+    return (
+        <form onSubmit={event => handleSubmit(onSubmit)(event)} className="flex min-h-0 flex-1 flex-col" aria-busy={working}>
+            <ItemModalLayout
+                header={<ItemModalHeader
+                    title={file.title}
+                    tags={tags}
+                    links={selectedLinks}
+                    titleClassName="text-2xl"
+                    badgesClassName="max-h-[min(6rem,18dvh)] overflow-y-auto"
+                />}
+                footer={<ItemModalFooter
+                    submitLabel={saving ? "Saving…" : "Save changes"}
+                    submitDisabled={working || !isDirty}
+                    onDelete={onDelete}
+                    deleteDisabled={working}
+                    onCancel={onClose}
+                    cancelDisabled={working}
+                />}
+            >
+                <FieldGroup>
+            
+                    <Field data-invalid={!!errors.title}>
+                        <FieldLabel htmlFor={`${id}-title`} className="text-lg">Title</FieldLabel>
+                        <Input {...register("title")} id={`${id}-title`} aria-invalid={!!errors.title} disabled={working} />
+                        {errors.title && <FieldError errors={[errors.title]} />}
+                    </Field>
+                    <FilePreview file={file} content={content} disabled={working} />
+                    <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+                        <div className="min-w-0"><dt className="text-muted-foreground">Original filename</dt><dd className="wrap-anywhere">{file.filename}</dd></div>
+                        <div><dt className="text-muted-foreground">Uploaded</dt><dd><time dateTime={file.created_at}>{dateFormat.format(new Date(file.created_at))}</time></dd></div>
+                        <div><dt className="text-muted-foreground">Size</dt><dd>{formatFileSize(file.size)}</dd></div>
+                        <div><dt className="text-muted-foreground">Format</dt><dd>{formats[file.mime_type]}</dd></div>
+                    </dl>
+                </FieldGroup>
+                <ItemRelationsFields
+                        control={control}
+                        sourceType="file"
+                        sourceId={file.id}
+                        disabled={working}
+                        linksDisabled={linksStatus !== "ready"}
+                        linksStatus={linksStatus === "loading" ? "Loading links…" : linksStatus === "error" && (
+                            <div className="flex flex-wrap items-center gap-2">
+                                <span role="alert">Could not load links.</span>
+                                <Button type="button" variant="outline" size="sm" disabled={working} onClick={() => {
+                                    setLinksStatus("loading")
+                                    setLinkAttempt(previous => previous + 1)
+                                }}>Retry links</Button>
+                            </div>
+                        )}
+                    />
+            </ItemModalLayout>
+        </form>
+    )
+}

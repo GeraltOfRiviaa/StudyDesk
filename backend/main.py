@@ -1,8 +1,10 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 from typing import Annotated, Literal
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Depends, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -14,15 +16,21 @@ from core.auth_config import (
     url_origin,
     validate_trusted_proxy_config,
 )
+from core.collections import ITEM_COLLECTIONS
+from core.file_config import load_file_settings
+from core.file_deletion import FileDeletionService
+from core.file_recovery import FileRecoveryService
+from core.files import FileUploadService
 from core.indexes import initialize_indexes
 from core.limiter import AuthLimiter
-from core.pagination import InvalidCursor
+from core.pagination import HAS_MORE_HEADER, NEXT_CURSOR_HEADER, InvalidCursor
 from core.search import ItemSort, TagMatch, filtered_list
+from core.storage import verify_storage
 from database import db
 from models.users import UserPublic
-from models.types import PyObjectId, Title, PaginatedItems
+from models.types import PyObjectId, Title, PaginatedItems, TypesEnum
 from core.security import get_current_user
-from routers import users, notes, tags, links, bulk
+from routers import users, notes, tags, links, bulk, files
 
 
 @asynccontextmanager
@@ -31,9 +39,23 @@ async def lifespan(app: FastAPI):
     app.state.auth_cookie_secure = load_secure_cookie_flag()
     validate_trusted_proxy_config()
     app.state.auth_limiter = AuthLimiter()
+    file_settings = load_file_settings()
+    storage_identity = await run_in_threadpool(verify_storage, file_settings.root)
+    app.state.file_settings = file_settings
+    app.state.file_storage_identity = storage_identity
+    app.state.file_deletions = FileDeletionService(db, file_settings.root, storage_identity)
     # Finish index checks and builds before FastAPI accepts requests.
     await initialize_indexes(db)
-    yield
+    recovery = FileRecoveryService(db, file_settings, storage_identity, app.state.file_deletions)
+    app.state.file_uploads = FileUploadService(file_settings, db[ITEM_COLLECTIONS[TypesEnum.file]], recovery.state)
+    await recovery.run_startup()
+    task = asyncio.create_task(recovery.run_periodically(), name="file-recovery")
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
 
 
 async def protect_browser_writes(request: Request, call_next):
@@ -99,6 +121,7 @@ def create_app() -> FastAPI:
     app.include_router(tags.router)
     app.include_router(links.router)
     app.include_router(bulk.router)
+    app.include_router(files.router)
     app.get("/library", response_model=PaginatedItems)(get_items)
 
     app.middleware("http")(protect_browser_writes)
@@ -109,7 +132,7 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["Authorization", "Content-Type", CSRF_REQUEST_HEADER],
-        expose_headers=["Retry-After", notes.HAS_MORE_HEADER, notes.NEXT_CURSOR_HEADER],
+        expose_headers=["Retry-After", HAS_MORE_HEADER, NEXT_CURSOR_HEADER],
     )
     return app
 

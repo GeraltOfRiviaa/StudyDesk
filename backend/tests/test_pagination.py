@@ -4,6 +4,7 @@ import os
 import unittest
 from datetime import datetime, timedelta, timezone
 from secrets import token_hex
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from bson import ObjectId
@@ -65,6 +66,7 @@ class PaginationTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.dict(os.environ, {
             "JWT_SECRET": token_hex(32), "FRONTEND_ORIGINS": "http://localhost:5173",
             "AUTH_COOKIE_SECURE": "false", "FORWARDED_ALLOW_IPS": "",
+            "FILE_STORAGE_ROOT": os.path.realpath(self.enterContext(TemporaryDirectory())),
         }))
         self.enterContext(patch("main.db", self.db))
         self.enterContext(patch.object(search, "db", self.db))
@@ -92,6 +94,9 @@ class PaginationTests(unittest.IsolatedAsyncioTestCase):
                 "tags": tag_ids, "created_at": NOW + timedelta(milliseconds=i % 3),
                 "updated_at": NOW + timedelta(milliseconds=i % 2),
             } for i, (title, tag_ids) in enumerate(specs)]
+            if kind == "file":
+                for row in rows:
+                    row["status"] = "ready"
             self.items.extend({**row, "type": kind} for row in rows)
             await self.db[collection].insert_many([*rows, {
                 **rows[0], "_id": ObjectId(), "user_id": OTHER, "title": "Other owner",
@@ -253,9 +258,9 @@ class PaginationTests(unittest.IsolatedAsyncioTestCase):
     async def test_collection_local_paging_matches_reference(self):
         pipeline = search._library_pipeline
 
-        def reference(*args, limit_branches):
+        def reference(*args, limit_branches, **kwargs):
             self.assertTrue(limit_branches)
-            return pipeline(*args, limit_branches=False)
+            return pipeline(*args, limit_branches=False, **kwargs)
 
         for collections in (list(COLLECTIONS), ["forms", "files", "notes"], ["notes"]):
             for order in ("asc", "desc"):

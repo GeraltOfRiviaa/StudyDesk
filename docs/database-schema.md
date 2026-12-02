@@ -11,7 +11,7 @@ This document transcribes the MongoDB database design diagram. It is a design re
 | `archive` | `files` |
 | `master_tags` | `tags` |
 
-The diagram's container types are `note`, `archive`, `calendar`, and `form`. The current item and planned container models use `note`, `file`, `event`, and `form`. Users, notes, tags, and links have implemented API workflows. The remaining collections have baseline indexes for planned features.
+The diagram's container types are `note`, `archive`, `calendar`, and `form`. The current item and planned container models use `note`, `file`, `event`, and `form`. Users, notes, files, tags, and links have implemented API workflows. Collections for planned features have baseline indexes.
 
 ## Collections
 
@@ -47,15 +47,17 @@ Accounts use password authentication. Google sign-in handlers are deferred.
 | `_id` | ObjectId | Primary key |
 | `user_id` | ObjectId | References users |
 | `title` | string | Display title |
-| `filename` | string | File name |
-| `storage_path` | string | Stored file location |
+| `filename` | string | Original file name. Duplicate names are allowed. |
+| `storage_path` | string | Internal relative path generated as `{user_id}/{file_id}.{extension}`. |
 | `mime_type` | string | MIME type |
-| `size` | int | File size |
-| `sha256` | str | Checksum |
-| `status` | str | Status of the file |
+| `size` | int | File size in bytes |
+| `sha256` | string | Exactly 64 lowercase hexadecimal characters. Duplicate hashes are allowed and the field is unindexed. |
+| `status` | string | `pending`, `ready`, or `deleting` |
 | `tags` | ObjectId[] | References tags |
 | `created_at` | date | Creation date |
 | `updated_at` | date | Last update |
+
+Only `title` and `tags` are user-editable. Public file models omit `storage_path`, `sha256`, and `status`.
 
 ### events
 
@@ -230,7 +232,7 @@ The FastAPI lifespan initializes these 17 secondary indexes on nine collections.
 | `form_responses` | `form_responses_owner_form_created` | `user_id: 1, form_id: 1, created_at: -1` | Planned owner/form response history and owner-scoped cleanup |
 | `form_responses` | `form_responses_form` | `form_id: 1` | Form dependency checks and cleanup by form ID, which is outside the owner prefix |
 
-Only the two user identity indexes and the canonical link pair index are unique. Startup creates missing collections as empty, indexed collections. Files, events, forms, containers and form responses receive the baseline indexes before their dedicated features are implemented.
+Only the two user identity indexes and the canonical link pair index are unique. Startup creates missing collections as empty, indexed collections. Events, forms, containers, and form responses receive baseline indexes ahead of their dedicated features.
 
 MongoDB indexes the individual values of each `tags` or `filter_tags` array. These multikey indexes can narrow membership queries. Multi-tag and exact-array filters may still require fetching and checking documents. For owner-only Library reads sorted by `updated_at`, each collection applies the cursor and limits its sorted results to one page plus one row. The final global sort after `$unionWith` merges the candidates in date, type, and ID order.
 
@@ -249,7 +251,7 @@ The following rules supplement the diagram; they are not claims that future feat
 - Links are bidirectional. Remove links referencing deleted items on either side.
 - Deleting a form must also remove its associated response documents. Embedded questions and options disappear with the form itself.
 - Form editing and test-taking must use appropriate separate response models/projections. Never expose correct answers in test-taking responses.
-- Deleting a file must also account for physical storage cleanup once implemented.
+- Individual, bulk, and account deletion use the shared file deletion service to remove the stored binary, associated links, and metadata. Recovery retries interrupted deletions.
 - Event reminders are embedded in the diagram; any future external scheduled jobs will require separate cleanup.
 - Deleting a tag must remove its references from item tags and container filter_tags.
 - Account deletion must cover all owned collections and future external storage.

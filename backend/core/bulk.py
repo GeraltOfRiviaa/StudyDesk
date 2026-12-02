@@ -5,7 +5,8 @@ from bson import ObjectId
 from fastapi import HTTPException
 from pymongo.errors import PyMongoError
 
-from core.collections import ITEM_COLLECTIONS
+from core.collections import ITEM_COLLECTIONS, visible_item_filter
+from core.file_deletion import FileDeletionError, FileDeletionService
 from core.items import delete_items, owned_items_query, prepare_item_deletion
 from core.links import item_links_query
 from core.tags import validate_tag_ids
@@ -27,7 +28,9 @@ def group_items(items: list[BulkItem]) -> dict[TypesEnum, set[ObjectId]]:
 async def validate_items(user_id: str, grouped: dict[TypesEnum, set[ObjectId]]) -> None:
     for item_type, ids in grouped.items():
         collection = db[ITEM_COLLECTIONS[item_type]]
-        count = await collection.count_documents(owned_items_query(user_id, ids))
+        count = await collection.count_documents({
+            **owned_items_query(user_id, ids), **visible_item_filter(item_type),
+        })
         if count != len(ids):
             raise HTTPException(status_code=404, detail="One or more items not found")
 
@@ -47,23 +50,37 @@ def _bulk_failure(
     return HTTPException(status_code=503, detail={"message": message, "completed_items": completed, **counts})
 
 
-async def bulk_delete(user_id: PyObjectId, items: list[BulkItem]) -> BulkDeleteResult:
+async def bulk_delete(
+    user_id: PyObjectId, items: list[BulkItem], *, file_deletions: FileDeletionService,
+) -> BulkDeleteResult:
     grouped = group_items(items)
+    owner = ObjectId(user_id)
     deleted = 0
     completed = []
     writing = False
     try:
         # Check all groups before writing so a dependency conflict leaves the batch intact.
         owned_groups = {}
+        prepared_files = []
         for item_type, ids in grouped.items():
-            owned_groups[item_type] = await prepare_item_deletion(user_id, item_type, ids)
+            if item_type == TypesEnum.file:
+                prepared_files = await file_deletions.preflight(owner, ids)
+            else:
+                owned_groups[item_type] = await prepare_item_deletion(user_id, item_type, ids)
 
         writing = True
-        for item_type, ids in owned_groups.items():
-            deleted += await delete_items(user_id, item_type, ids, preflighted=True)
+        for item_type, ids in grouped.items():
+            if item_type == TypesEnum.file:
+                # Only confirmed File removals count as completed, even when a later File fails.
+                for target in prepared_files:
+                    await file_deletions.delete_file(owner, target)
+                    deleted += 1
+                    completed.append({"type": item_type.value, "id": str(target["_id"])})
+                continue
+            deleted += await delete_items(user_id, item_type, owned_groups[item_type], preflighted=True)
             # Already unavailable IDs are resolved too, but only acknowledged deletions count as changes.
-            completed.extend(_completed_targets(item_type, grouped[item_type]))
-    except PyMongoError:
+            completed.extend(_completed_targets(item_type, ids))
+    except (PyMongoError, FileDeletionError):
         raise _bulk_failure("deletion", user_id, completed, writing, deleted=deleted) from None
 
     # An unavailable ID looks the same whether it is missing or belongs to another user.
@@ -76,7 +93,7 @@ async def _check_tag_capacity(
 ) -> None:
     for item_type, ids in grouped.items():
         collection = db[ITEM_COLLECTIONS[item_type]]
-        query = owned_items_query(user_id, ids)
+        query = {**owned_items_query(user_id, ids), **visible_item_filter(item_type)}
         if await collection.count_documents({**query, "$expr": {"$not": [{"$isArray": "$tags"}]}}):
             raise HTTPException(status_code=409, detail="An item has an invalid tag array")
 
@@ -122,7 +139,7 @@ async def _change_tags(
         writing = True
         for item_type, ids in grouped.items():
             # Skip no-op writes so retries do not advance timestamps or inflate modified counts.
-            query = {**owned_items_query(user_id, ids), "tags": condition}
+            query = {**owned_items_query(user_id, ids), **visible_item_filter(item_type), "tags": condition}
             result = await db[ITEM_COLLECTIONS[item_type]].update_many(query, changes)
             modified += result.modified_count
             matched += len(ids)

@@ -4,6 +4,10 @@ const apiBase = normalizeApiBase(import.meta.env.VITE_API_URL) || LOCAL_API_URL
 const AUTH_CONTROL_PATHS = new Set(["/auth/login", "/auth/register", "/auth/logout", "/auth/user"])
 let sessionVerification
 
+export function getApiUrl(path) {
+    return apiBase + path
+}
+
 export function registerSessionVerification({ capture, verify }) {
     const registration = { capture, verify }
     sessionVerification = registration
@@ -12,12 +16,12 @@ export function registerSessionVerification({ capture, verify }) {
     }
 }
 
-export async function api(path, { method = "GET", json, body, ...rest } = {}) {
+export async function api(path, { method = "GET", json, body, responseType = "json", ...rest } = {}) {
     const pathname = path.split(/[?#]/, 1)[0].replace(/\/+$/, "")
     // Auth control requests must bypass the observer, especially the status check itself.
     const verification = AUTH_CONTROL_PATHS.has(pathname) ? undefined : sessionVerification
     const scope = verification?.capture()
-    const res = await fetch(apiBase + path, {
+    const res = await fetch(getApiUrl(path), {
         method,
         credentials: "include",
         headers: json ? { "Content-Type": "application/json" } : undefined,
@@ -32,5 +36,6 @@ export async function api(path, { method = "GET", json, body, ...rest } = {}) {
         }
     }
     if (!res.ok) throw res
+    if (responseType === "response") return res
     return res.status === 204 ? null : res.json()
 }

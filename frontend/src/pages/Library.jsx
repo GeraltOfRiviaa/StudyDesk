@@ -19,10 +19,10 @@ import { useTagLookup } from "@/hooks/useTagLookup"
 import { ITEM_TYPES } from "@/lib/itemTypes"
 import { refreshAccountQueries } from "@/lib/accountQueries"
 
-const itemCreateOptions = Object.values(ITEM_TYPES).map(({ type, label }) => ({
+const itemCreateOptions = Object.values(ITEM_TYPES).map(({ type, label, canCreate }) => ({
     type,
     label,
-    disabled: type !== ITEM_TYPES.note.type,
+    disabled: !canCreate,
 }))
 
 const tagCreateOptions = [{ type: "tag", label: "Tag" }]

@@ -43,7 +43,7 @@ Watch handles changes automatically:
 ```
 docker compose -f docker-compose.dev.yml down
 ```
-Data is kept in the `studydesk` volume. Use `down -v` to delete it.
+MongoDB data is kept in the `studydesk` volume. File storage uses a separate `studydesk_uploads` volume. `down -v` deletes both volumes.
 
 ### Services
 | Service  | URL                                    |
@@ -52,6 +52,36 @@ Data is kept in the `studydesk` volume. Use `down -v` to delete it.
 | API      | http://localhost:8000                  |
 | API docs | http://localhost:8000/docs             |
 | MongoDB  | `mongodb://localhost:27018` (Compass)  |
+
+### File storage settings
+
+| Setting | Default |
+|---------|---------|
+| `FILE_STORAGE_ROOT` | `/data/uploads` |
+| `FILE_MAX_SIZE` | `10485760` bytes (10 MiB) |
+| `FILE_USER_QUOTA` | `524288000` bytes (500 MiB) |
+| `FILE_GLOBAL_QUOTA` | `4294967296` bytes (4 GiB) |
+| `FILE_UPLOAD_CONCURRENCY` | `4` in-flight uploads per worker |
+| `FILE_VALIDATION_CONCURRENCY` | `2` validation processes per worker |
+| `FILE_UPLOAD_READ_TIMEOUT_SECONDS` | `60` seconds to receive the request |
+| `FILE_VALIDATION_TIMEOUT_SECONDS` | `10` seconds per validation process |
+| `FILE_VALIDATION_MEMORY_BYTES` | `536870912` bytes (512 MiB) of address space per validation process |
+| `FILE_DISK_HEADROOM_BYTES` | `104857600` bytes (100 MiB) of free space after an upload |
+| `FILE_RECOVERY_INTERVAL_SECONDS` | `300` seconds between recovery batches |
+| `FILE_RECOVERY_BATCH_SIZE` | `100` records per recovery batch |
+
+Compose mounts the uploads volume at `/data/uploads` and sets the API's storage root to match. Watch syncs backend code to `/app`. To use a custom root with Compose, change both the volume target and the API's `FILE_STORAGE_ROOT`. Set size and quota overrides in `.env.local` and recreate the API container. The limits must be positive integers and satisfy `FILE_MAX_SIZE <= FILE_USER_QUOTA <= FILE_GLOBAL_QUOTA`.
+
+For a direct backend launch, provision an existing absolute storage directory outside the application tree and set `FILE_STORAGE_ROOT` to it. Startup verifies that the API can write and read a temporary file there. The deployment must mount the persistent volume at the configured path.
+
+The Files API starts serving requests after startup reconciliation checks the MongoDB and uploads pair. Use one Linux Docker API worker with exclusive write access to the managed volume. Stop the API before replacing or restoring the paired database and volume. Restore both from the same coordinated backup. Matching collection UUIDs establish identity only. Allow RAM for the API, the incoming upload spools, and up to `FILE_VALIDATION_CONCURRENCY` validation processes. Multipart requests have a hard 11 MiB limit including the file and envelope.
+
+### Files API
+
+Files V1 supports uploads, previews, downloads, title and tag edits, links, and deletion. It currently supports PDF, PNG, and JPEG. Binary replacement, public sharing, additional formats, antivirus scanning, and multi-process operation are outside V1.
+
+- `POST /files/` accepts a multipart binary `file` (PDF, PNG, or JPEG) and a text `metadata` field containing JSON, such as `{"title":"Slides"}`. `GET /files/` lists ready Files. `GET`, `PATCH`, and `DELETE` on `/files/{id}` read, edit title or tags, and delete an owned File.
+- `GET /files/{id}/preview` streams images and PDFs inline. Open PDFs directly in a new tab on the authenticated API origin. The response restricts framing. PDF preview security relies on isolation provided by the native browser viewer. Use `GET /files/{id}/download` for an attachment when the browser cannot preview PDFs. Both routes support single byte ranges.
 
 ### Authentication settings
 
@@ -95,7 +125,7 @@ From `backend`, with `requirements.txt` installed, run:
 python -m unittest discover -s tests -v
 ```
 
-The authentication and unit fixtures run in memory. Set `STUDYDESK_INTEGRITY_MONGO_PORT` to a disposable instance’s published loopback port to enable the database integration tests as well.
+The authentication and unit fixtures run in memory. For the full suite, run the tests in a Python 3.12 Linux container and set `STUDYDESK_INTEGRITY_MONGO_PORT` to the disposable MongoDB port reachable at `127.0.0.1` from the test process. Use a port such as `27179`. Several test fixtures reject `27017` and `27018` to guard against using an existing database.
 
 ### Data integrity and retries
 
@@ -170,7 +200,7 @@ b2C8Rr6hs
 
 ## Project status
 
-The app currently supports password authentication, the Library, Notes, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. Files, Events, Forms, Dashboard containers, and Google sign-in are planned. The [audit reconciliation](docs/technical-audit-reconciliation.md) records the status of Checkpoints 1–6. The [progress journal](docs/progress.md) and design examples below describe the broader project.
+The app currently supports password authentication, the Library, Notes, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. The Files API is active. The dedicated Files UI, Events, Forms, Dashboard containers, and Google sign-in are planned. The [audit reconciliation](docs/technical-audit-reconciliation.md) records the status of Checkpoints 1–6. The [progress journal](docs/progress.md) and design examples below describe the broader project.
 
 
 
@@ -207,7 +237,7 @@ A **modular dashboard web app** where students add different containers of one i
 ##  Note
 Notes are markdown documents editable directly in the app
 ## Archive
-Archive is the file manager widget for storing files and connecting them to notes. Supported files will be JPEG, PNG, PDF for now
+Files are available in the Library, where you can upload JPEG, PNG, and PDF files and link them to notes. Dashboard file containers are planned.
 ## Calendar
 Basic calendar where you can create events as in Google Calendar with the ability to repeat events and adding reminders ahead of time.
 ## Form
