@@ -78,6 +78,8 @@ The Files API starts serving requests after startup reconciliation checks the Mo
 
 ### Files API
 
+Files V1 supports uploads, previews, downloads, title and tag edits, links, and deletion. It currently supports PDF, PNG, and JPEG. Binary replacement, public sharing, additional formats, antivirus scanning, and multi-process operation are outside V1.
+
 - `POST /files/` accepts a multipart binary `file` (PDF, PNG, or JPEG) and a text `metadata` field containing JSON, such as `{"title":"Slides"}`. `GET /files/` lists ready Files. `GET`, `PATCH`, and `DELETE` on `/files/{id}` read, edit title or tags, and delete an owned File.
 - `GET /files/{id}/preview` streams images and PDFs inline. Open PDFs directly in a new tab on the authenticated API origin. The response restricts framing. PDF preview security relies on isolation provided by the native browser viewer. Use `GET /files/{id}/download` for an attachment when the browser cannot preview PDFs. Both routes support single byte ranges.
 
@@ -123,7 +125,7 @@ From `backend`, with `requirements.txt` installed, run:
 python -m unittest discover -s tests -v
 ```
 
-The authentication and unit fixtures run in memory. Set `STUDYDESK_INTEGRITY_MONGO_PORT` to a disposable instance’s published loopback port to enable the database integration tests as well.
+The authentication and unit fixtures run in memory. For the full suite, run the tests in a Python 3.12 Linux container and set `STUDYDESK_INTEGRITY_MONGO_PORT` to the disposable MongoDB port reachable at `127.0.0.1` from the test process. Use a port such as `27179`. Several test fixtures reject `27017` and `27018` to guard against using an existing database.
 
 ### Data integrity and retries
 
@@ -235,7 +237,7 @@ A **modular dashboard web app** where students add different containers of one i
 ##  Note
 Notes are markdown documents editable directly in the app
 ## Archive
-Archive is the file manager widget for storing files and connecting them to notes. Supported files will be JPEG, PNG, PDF for now
+Files are available in the Library, where you can upload JPEG, PNG, and PDF files and link them to notes. Dashboard file containers are planned.
 ## Calendar
 Basic calendar where you can create events as in Google Calendar with the ability to repeat events and adding reminders ahead of time.
 ## Form
