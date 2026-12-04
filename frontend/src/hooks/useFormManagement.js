@@ -3,27 +3,29 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { createForm, deleteForm, getForm, updateForm } from "@/api/formsApi"
 import { getItemLinks, syncItemLinks } from "@/api/linkApi"
 import { useUser } from "@/context/AuthContext"
+import { useItemModal } from "@/context/ItemsModalContext"
 import { useModalWork } from "@/hooks/useModalWork"
 
 const mutationOptions = { retry: false, networkMode: "always" }
-const formKey = (userId, id, part) => ["forms", userId, id, part]
+export const formKey = (userId, id, part) => ["forms", userId, id, part]
 const getFormLinks = (id, options) => getItemLinks("form", id, options)
 
-function useFormQuery(id, part, load) {
+function useFormQuery(id, part, load, viewSignal) {
     const { session } = useUser()
-    const { signal: modalSignal } = useModalWork()
+    const { activeItem } = useItemModal()
+    const scope = viewSignal ?? activeItem?.signal ?? session.signal
     return useQuery({
         queryKey: formKey(session.userId, id, part),
-        queryFn: ({ signal }) => load(id, { signal: AbortSignal.any([signal, modalSignal]) }),
+        queryFn: ({ signal }) => load(id, { signal: AbortSignal.any([signal, session.signal, scope]) }),
         retry: false,
         refetchOnMount: "always",
-        // The editor is the only consumer. Reopening it should read changes made elsewhere in the Library.
+        // Opening an editor should read changes made elsewhere in the Library.
         gcTime: 0,
     })
 }
 
-export function useFormDetail(id) {
-    return useFormQuery(id, "detail", getForm)
+export function useFormDetail(id, { signal, load = getForm } = {}) {
+    return useFormQuery(id, "detail", load, signal)
 }
 
 export function useFormLinks(id) {

@@ -1,3 +1,4 @@
+import { useCallback, useRef } from 'react'
 import { Navigate, Outlet } from 'react-router-dom'
 import { Navbar } from './components/Navbar'
 import { Toaster } from "@/components/ui/toast"
@@ -8,6 +9,11 @@ import { Button } from "@/components/ui/button"
 
 const Layout = () => {
   const { user, session, loading, accountDeleted, verificationFailed, refreshUser } = useUser()
+  const logoutGuard = useRef(null)
+  const registerLogoutGuard = useCallback(guard => {
+    logoutGuard.current = guard
+    return () => { if (logoutGuard.current === guard) logoutGuard.current = null }
+  }, [])
 
   if (loading) return <div className="h-screen grid place-items-center w-screen">Loading...</div>
   if (!user || !session) {
@@ -24,9 +30,9 @@ const Layout = () => {
     <ThemeProvider defaultTheme="dark" storageKey="vite-ui-theme">
       <ItemModalProvider key={session.version}>
         <div className="flex flex-col h-dvh gap-2 p-2 overflow-hidden">
-          <Navbar />
+          <Navbar canLogout={() => logoutGuard.current?.() ?? true} />
           <main className="flex-1 min-h-0">
-            <Outlet />
+            <Outlet context={registerLogoutGuard} />
           </main>
           <Toaster />
         </div>

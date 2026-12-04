@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from "react"
+import { useLocation, useNavigate } from "react-router-dom"
 import { useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { FormMetadataFields } from "@/components/forms/FormMetadataFields"
@@ -21,6 +22,8 @@ const metadataFields = {
 
 function FormEditor({ detail, linkDraft, onClose }) {
     const form = detail.data
+    const location = useLocation()
+    const navigate = useNavigate()
     const futureActionsId = useId()
     const { registerNavigationGuard } = useItemModal()
     const { signal, isWorking, saving, deleting, save, remove } = useFormManagement(form.id)
@@ -78,6 +81,14 @@ function FormEditor({ detail, linkDraft, onClose }) {
         toast.add({ title: message, type: "success" })
         allowClose.current = true
         onClose()
+    }
+
+    function openBuilder() {
+        if (onClose()) {
+            navigate(`/forms/${encodeURIComponent(form.id)}/questions`, {
+                state: { librarySearch: location.pathname === "/library" ? location.search : "" },
+            })
+        }
     }
 
     async function onSubmit(fields) {
@@ -196,13 +207,16 @@ function FormEditor({ detail, linkDraft, onClose }) {
                     />
                     <div className="space-y-2">
                         <div className="flex flex-wrap gap-2">
-                            {["Build questions", "Take test", "View results"].map(label => (
+                            <Button type="button" size="sm" variant="outline" disabled={working || !!review} onClick={openBuilder}>
+                                Build questions
+                            </Button>
+                            {["Take test", "View results"].map(label => (
                                 <Button key={label} type="button" size="sm" variant="outline" disabled aria-describedby={futureActionsId}>
                                     {label}
                                 </Button>
                             ))}
                         </div>
-                        <p id={futureActionsId} className="text-sm text-muted-foreground">These actions are coming in a later update.</p>
+                        <p id={futureActionsId} className="text-sm text-muted-foreground">Test taking and results are coming in later updates.</p>
                     </div>
                 </FieldGroup>
             </ItemModalLayout>

@@ -15,9 +15,10 @@ import { toast } from "@/lib/toast"
 import {ModeToggle} from '@/components/ThemeToggle'
 
 
-function Navbar() {
+function Navbar({ canLogout }) {
     const { user, loading, session, logout } = useUser()
     async function handleLogout() {
+        if (canLogout?.() === false) return
         try {
             await logout(session)
         } catch {

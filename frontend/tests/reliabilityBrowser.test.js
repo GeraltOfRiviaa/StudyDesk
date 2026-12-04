@@ -8,6 +8,7 @@ import process from "node:process"
 import { test } from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
 import { createServer } from "vite"
+import { sameQuestions } from "../src/lib/questionBuilder.js"
 
 const executable = process.env.STUDYDESK_TEST_CHROME
 const stamp = "2026-01-01T00:00:00Z"
@@ -100,6 +101,10 @@ function makeFixture() {
         }
         if (route === "/links/items") return send([{ id: id(1002), title: "Fixture link", type: "note" }])
         if (route.startsWith("/links/")) return send([])
+        if (route.startsWith("/tags/")) {
+            const tag = fixture.tags.find(tag => route === "/tags/" + tag.id)
+            if (tag) return send({ ...tag, usage: { total: 0, by_collection: {} } })
+        }
         return send({ detail: "Unknown fixture path" }, 404)
     }
     return fixture
@@ -339,6 +344,13 @@ test("shared pickers, modal cancellation, and authentication transitions in Chro
         await waitFor(() => evaluate(() => new URLSearchParams(location.search).getAll("tags").length === 2), "keyboard selection")
         await close()
 
+        await click('[role="switch"]')
+        await clickText("button", "Topic 0")
+        await waitFor(() => text('[data-slot="dialog-title"]', "Edit Tag"), "tag detail modal")
+        await clickText('[role=dialog] button', "Cancel")
+        await waitFor(async () => !(await dialogs()), "tag modal closed")
+        await click('[role="switch"]')
+
         await click('[aria-label="Add item"]')
         await clickText("[role=menuitem]", "Note")
         await waitFor(dialogs, "note creation modal")
@@ -473,6 +485,270 @@ test("shared pickers, modal cancellation, and authentication transitions in Chro
     })
 })
 
+test("question builder protects drafts and reconciles versioned saves in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
+    timeout: 90_000,
+}, async () => {
+    const fixture = makeFixture()
+    fixture.authStatus = 401
+    const formId = id(2058)
+    const formPath = "/forms/" + formId
+    let form = { id: formId, title: "Builder quiz", type: "form", tags: [], questions: [], questions_version: 1, created_at: stamp, updated_at: stamp }
+    let formReads = 0, failReadback = false, commitWithError = false, resultCount = 2
+    const puts = []
+    let holdWrite = false, releaseWrite
+
+    function middleware(req, res, next) {
+        const url = new URL(req.url, "http://fixture")
+        if (!url.pathname.startsWith("/fixture-api/")) return next()
+        const route = url.pathname.slice("/fixture-api".length)
+        const send = (payload, status = 200) => {
+            if (res.destroyed) return
+            res.writeHead(status, { "Content-Type": "application/json" })
+            res.end(JSON.stringify(payload))
+        }
+        if (route === "/library") return send({ items: [form], has_more: false })
+        if (route === formPath) {
+            formReads++
+            return failReadback ? send({ detail: "Read failed" }, 503) : send(form)
+        }
+        if (route !== formPath + "/questions") return fixture.middleware(req, res, next)
+        let body = ""
+        req.on("data", chunk => { body += chunk })
+        req.on("end", () => {
+            const input = JSON.parse(body)
+            puts.push(input)
+            if (input.expected_questions_version !== form.questions_version) {
+                return send({ detail: { questions_version: form.questions_version } }, 409)
+            }
+            if (!sameQuestions(form.questions, input.questions)) {
+                if (resultCount && !input.confirm) return send({ detail: { confirmation_required: true, result_count: resultCount } }, 409)
+                resultCount = 0
+                form = { ...form, questions: input.questions.map(question => ({ ...question, created_at: stamp, updated_at: stamp })),
+                    questions_version: form.questions_version + 1 }
+            }
+            const respond = () => commitWithError ? send({ detail: "Cleanup unavailable" }, 503) : send(form)
+            if (holdWrite) releaseWrite = respond
+            else respond()
+        })
+    }
+
+    await withReliabilityBrowser(middleware, async ({ command, evaluate }, libraryUrl) => {
+        const builderPath = formPath + "/questions"
+        const go = path => command("Page.navigate", { url: new URL(path, libraryUrl).href })
+        const at = pathname => evaluate(pathname => location.pathname === pathname, pathname)
+        const text = (selector, value) => evaluate((selector, value) =>
+            [...document.querySelectorAll(selector)].some(element => element.textContent.trim() === value), selector, value)
+        const click = (selector, label) => waitFor(() => evaluate((selector, label) => {
+            const element = [...document.querySelectorAll(selector)].find(el =>
+                (label === undefined || label === null || el.textContent.trim() === label) && !el.matches(":disabled"))
+            if (!element) return false
+            element.click()
+            return true
+        }, selector, label), `click ${label ?? selector}`)
+        const modal = title => waitFor(() => text('[data-slot="dialog-title"]', title), title)
+        const closed = () => waitFor(() => evaluate(() => !document.querySelector('[data-slot="dialog-content"]')), "dialog closed")
+        const fill = (selector, value) => waitFor(() => evaluate((selector, value) => {
+            const field = document.querySelector(selector)
+            if (!field || field.matches(":disabled")) return false
+            const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+            Object.getOwnPropertyDescriptor(proto, "value").set.call(field, value)
+            field.dispatchEvent(new Event("input", { bubbles: true }))
+            return true
+        }, selector, value), selector)
+        const questionTitle = "main fieldset > label input"
+        const answer = index => `main fieldset fieldset > div:nth-of-type(${index}) input[data-slot=input]`
+        const choose = type => evaluate(type => {
+            const select = document.querySelector("main select")
+            select.value = type
+            select.dispatchEvent(new Event("change", { bubbles: true }))
+        }, type)
+        const draftTitle = () => evaluate(selector => document.querySelector(selector)?.value, questionTitle)
+        const save = () => click("main button", "Save questions")
+        const build = () => click('[role=dialog] button', "Build questions")
+        const builderReady = () => waitFor(() => text("main button", "Add question"), "builder loaded")
+        const unloadIsBlocked = () => evaluate(() =>
+            !window.dispatchEvent(new Event("beforeunload", { cancelable: true })))
+        const signup = () => waitFor(() => at("/register"), "public register route")
+
+        await go(builderPath)
+        await waitFor(() => at("/login"), "guest builder redirect")
+        assert.equal(formReads, 0)
+        await click("button", "Register")
+        await signup()
+        await go("/settings/change/password")
+        await waitFor(() => at("/login"), "guest change-password redirect")
+
+        fixture.authStatus = 200
+        await go("/library?q=Builder")
+        await click('button[aria-label="Open form Builder quiz"]')
+        await modal("Builder quiz")
+        await fill('[role=dialog] input[name=title]', "Unsaved metadata")
+        await evaluate(() => {
+            window.confirm = message => {
+                window.confirmMessage = message
+                return !!window.acceptDiscard
+            }
+        })
+        await build()
+        await waitFor(() => evaluate(() => !!window.confirmMessage), "dirty metadata guard")
+        assert.equal(await at("/library"), true)
+        assert.equal(await evaluate(() => document.querySelector('[role=dialog] input[name=title]').value), "Unsaved metadata")
+        await evaluate(() => { window.acceptDiscard = true })
+        await build()
+        await closed()
+        await builderReady()
+        assert.equal(await at(builderPath), true)
+        assert.equal(await unloadIsBlocked(), false)
+
+        await click("main button", "Add question")
+        await save()
+        await waitFor(() => text("[role=alert]", "Enter a question title from 1 to 300 characters."), "incomplete question rejected")
+        assert.equal(puts.length, 0)
+        await fill(questionTitle, "Single question")
+        await fill(answer(1), "First")
+        await fill(answer(2), "Second")
+        await click('[aria-label="Option 2 is correct"]')
+        await click('[aria-label="Move option 2 up"]')
+        assert.equal(await evaluate(() => document.querySelector('[aria-label="Option 1 is correct"]').checked), true)
+
+        await click("main button", "Add question")
+        await fill(questionTitle, "Multiple question")
+        await choose("multiple_choice")
+        await fill(answer(1), "One")
+        await fill(answer(2), "Two")
+        await fill("main fieldset textarea", "Optional detail")
+        await click('[aria-label="Option 1 is correct"]')
+        await click('[aria-label="Option 2 is correct"]')
+        await click("main button", "Add option")
+        assert.equal(await evaluate(() => document.querySelector('option[value="true_false"]').disabled), true)
+        await click('[aria-label="Remove option 3"]')
+        await click("main button", "Add question")
+        await fill(questionTitle, "True false question")
+        await choose("true_false")
+        await fill(answer(1), "True")
+        await fill(answer(2), "False")
+        await click('[aria-label="Option 1 is correct"]')
+        assert.equal(await text("main button", "Add option"), false)
+        await evaluate(() => {
+            const rows = document.querySelectorAll("main ol li")
+            const dataTransfer = new DataTransfer()
+            rows[2].querySelector("[draggable]").dispatchEvent(new DragEvent("dragstart", { dataTransfer, bubbles: true }))
+            rows[0].dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }))
+        })
+        assert.equal(await unloadIsBlocked(), true)
+        await evaluate(() => history.back())
+        await modal("Discard unsaved questions?")
+        await click('[role=dialog] button', "Cancel")
+        await closed()
+        assert.equal(await at(builderPath), true)
+        assert.equal(await draftTitle(), "True false question")
+
+        await save()
+        await modal("Save and delete existing results?")
+        assert.equal(await text('[data-slot="dialog-description"]', "Saving permanently deletes 2 results and invalidates active attempts."), true)
+        await click('[role=dialog] button', "Cancel")
+        assert.deepEqual(puts.map(request => request.confirm), [false])
+        await save()
+        await modal("Save and delete existing results?")
+        await click('[role=dialog] button', "Save and delete results")
+        await closed()
+        await waitFor(async () => !(await unloadIsBlocked()), "verified save")
+        assert.equal(await at(builderPath), true)
+        assert.deepEqual(puts[2], { ...puts[1], confirm: true })
+        assert.deepEqual(puts[2].questions.map(({ id, input_type }) => [id, input_type]), [[3, "true_false"], [1, "single_choice"], [2, "multiple_choice"]])
+        assert.deepEqual(puts[2].questions[1].options.map(option => option.id), [2, 1])
+        assert.deepEqual(puts[2].questions[1].correct_options, [2])
+        assert.equal(puts[2].questions[2].options[0].description, "Optional detail")
+        await click("main a", "Back to Library")
+        await waitFor(() => evaluate(() => location.pathname === "/library" && location.search === "?q=Builder"), "originating Library search")
+        await click('button[aria-label="Open form Builder quiz"]')
+        await build()
+        await builderReady()
+        assert.equal(await draftTitle(), "True false question")
+
+        await fill(questionTitle, "Committed with error")
+        commitWithError = true
+        failReadback = true
+        await save()
+        await waitFor(() => text("main button", "Check saved questions"), "unknown outcome prevents resubmission")
+        assert.equal(await draftTitle(), "Committed with error")
+        assert.equal(puts.length, 4)
+        commitWithError = false
+        failReadback = false
+        await click("main button", "Check saved questions")
+        await waitFor(() => text("main button", "Finish cleanup"), "readback found committed questions")
+        assert.equal(puts.length, 4)
+        await click("main button", "Finish cleanup")
+        await waitFor(async () => !(await text("main button", "Finish cleanup")), "cleanup verified")
+        assert.deepEqual(puts[4], { ...puts[3], expected_questions_version: 3 })
+
+        await fill(questionTitle, "Stale draft")
+        form = { ...form, questions_version: 4, questions: [{ ...form.questions[0], title: "Remote update" }, ...form.questions.slice(1)] }
+        await save()
+        await click("main button", "Load latest questions")
+        await modal("Load the latest questions?")
+        await click('[role=dialog] button', "Cancel")
+        assert.equal(await draftTitle(), "Stale draft")
+        await click("main button", "Load latest questions")
+        await click('[role=dialog] button', "Discard draft and reload")
+        await waitFor(async () => (await draftTitle()) === "Remote update", "latest version explicitly loaded")
+
+        for (let count = 0; count < 3; count++) await click('[aria-label="Remove question 1"]')
+        holdWrite = true
+        await save()
+        await waitFor(() => releaseWrite, "empty save dispatched")
+        await click("header a", "Settings")
+        await modal("Questions are being checked")
+        await click('[role=dialog] button', "Stay here")
+        releaseWrite()
+        await waitFor(async () => !(await unloadIsBlocked()), "empty save completed")
+        holdWrite = false
+        assert.deepEqual(puts.at(-1), { expected_questions_version: 4, questions: [], confirm: false })
+        await click("header a", "Settings")
+        await waitFor(() => at("/settings"), "authenticated settings")
+        await click("main button", "Change password")
+        await waitFor(() => at("/settings/change/password"), "protected change-password route")
+        await evaluate(() => history.back())
+        await waitFor(() => at("/settings"), "Back to settings")
+        await evaluate(() => history.back())
+        await builderReady()
+        await evaluate(() => history.forward())
+        await waitFor(() => at("/settings"), "Forward to settings")
+
+        await go(builderPath)
+        await builderReady()
+        assert.equal(await evaluate(() => document.querySelector("main a").getAttribute("href")), "/library")
+        await click("main button", "Add question")
+        await evaluate(() => {
+            window.confirm = message => {
+                window.confirmMessage = message
+                return false
+            }
+        })
+        await click('header button:has([data-slot="avatar"])')
+        await click("[role=menuitem]", "Logout")
+        await waitFor(() => evaluate(() => window.confirmMessage?.includes("log out")), "dirty logout warning")
+        assert.equal(fixture.requests.filter(request => request.route === "/auth/logout").length, 0)
+        fixture.authStatus = 401
+        await evaluate(() => window.reliabilitySession.refreshUser())
+        await waitFor(() => at("/login"), "session expiry leaves dirty builder")
+        await closed()
+
+        fixture.authStatus = 200
+        await go("/forms/" + id(2051) + "/questions")
+        await waitFor(() => text("[role=alert]", "This form is unavailable."), "inaccessible form does not open an editor")
+        await go("/forms/" + formId.toUpperCase() + "/questions")
+        await builderReady()
+        await click("main button", "Add question")
+        await evaluate(() => { window.confirm = () => true })
+        await click('header button:has([data-slot="avatar"])')
+        await click("[role=menuitem]", "Logout")
+        await waitFor(() => at("/login"), "confirmed logout leaves dirty builder")
+        assert.equal(fixture.requests.filter(request => request.route === "/auth/logout").length, 1)
+    })
+})
+
 test("Forms Library and metadata modals reconcile writes in Chrome", {
     skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
     timeout: 65_000,
@@ -602,7 +878,7 @@ test("Forms Library and metadata modals reconcile writes in Chrome", {
         assert.deepEqual(createPayloads, [{ title: "Study quiz", description: "For review", tags: [id(33)], time_to_finish: 75 }])
         assert.deepEqual(await evaluate(dialog => [...document.querySelectorAll(`${dialog} button:disabled`)]
             .map(el => el.textContent.trim()).filter(label => ["Build questions", "Take test", "View results"].includes(label)), dialog),
-        ["Build questions", "Take test", "View results"])
+        ["Take test", "View results"])
         await clickText(`${dialog} button`, "Save changes")
         await closed()
         assert.equal(createPayloads.length, 1)

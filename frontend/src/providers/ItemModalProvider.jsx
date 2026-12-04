@@ -49,12 +49,13 @@ export function ItemModalProvider({ children }) {
 
     function closeItem(expected) {
         // A callback from a previous opening cannot close the current modal.
-        if (expected.signal.aborted || activeScope.current?.item !== expected) return;
-        if (navigationGuard.current?.() === false) return;
+        if (expected.signal.aborted || activeScope.current?.item !== expected) return false;
+        if (navigationGuard.current?.() === false) return false;
         navigationGuard.current = null;
         activeScope.current.controller.abort();
         activeScope.current = null;
         setActiveItem(null);
+        return true;
     }
 
     return (

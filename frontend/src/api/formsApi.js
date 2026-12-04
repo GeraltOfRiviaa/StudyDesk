@@ -14,6 +14,12 @@ export function updateForm(id, metadata, { signal } = {}) {
     return api(formPath(id), { method: "PATCH", json: metadata, signal })
 }
 
+export function replaceFormQuestions(id, { questions, expected_questions_version, confirm = false }, { signal } = {}) {
+    return api(`${formPath(id)}/questions`, {
+        method: "PUT", json: { questions, expected_questions_version, confirm }, signal,
+    })
+}
+
 export function deleteForm(id, { signal } = {}) {
     return api(formPath(id), { method: "DELETE", signal })
 }
