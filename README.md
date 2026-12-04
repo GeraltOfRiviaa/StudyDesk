@@ -163,7 +163,7 @@ Cursor ordering is stable while the data is unchanged. Editing an item's sort va
 
 ### Forms API
 
-Forms V1 CP2 adds authenticated form CRUD. Forms appear in `/library` by default and can be selected with `collections=forms`. They also participate in Tags, Links, and bulk actions.
+Forms appear in `/library` by default and can be selected with `collections=forms`. They also participate in Tags, Links, and bulk actions. Forms routes use the session cookie and the same browser write protection as Notes. See the API reference for request bodies, response fields, and error statuses. [Generated API reference](http://localhost:8000/docs#/Forms)
 
 | Endpoint | Behavior |
 | --- | --- |
@@ -171,9 +171,11 @@ Forms V1 CP2 adds authenticated form CRUD. Forms appear in `/library` by default
 | `GET /forms/` | List lightweight rows with the same filters, sorting, and cursor headers as Notes. The default page size is 50 and the maximum is 100. |
 | `GET /forms/{form_id}` | Get the owned form, including its stored questions and question version. |
 | `PATCH /forms/{form_id}` | Update metadata and preserve existing questions, the question version, and responses. Omitted fields keep their values. Use `null` to clear the description or time limit and `[]` to clear tags. |
-| `DELETE /forms/{form_id}` | Remove the owned form and its links and responses. Returns `{"deleted": 1}`. |
+| `DELETE /forms/{form_id}` | Remove the owned form and its links, attempts, and responses. Returns `{"deleted": 1}`. |
 
 Individual routes return `404` for missing or foreign-owned forms. Individual, bulk, and account deletion return `409` before cleanup if a response for an owned form has an inconsistent owner. A cleanup interruption can return `503` after some dependent data has been removed. Retry the deletion to finish.
+
+If a metadata update returns `503`, reload the form before retrying. MongoDB may have applied the update before the API lost its acknowledgment.
 
 #### Starting a test
 
@@ -198,7 +200,7 @@ The server validates selections and computes `earned_points`, `max_points`, `sco
 
 Submission must be checked before `expires_at`. A timed attempt submitted during the grace period records completion time capped at its stored deadline. An expired temporary record returns `410` while it exists. Once MongoDB removes it, a submission without a completed response returns `404`. Expired attempts with a completed response still support matching retries.
 
-A matching retry can reorder questions or selected options and can omit empty selections. Changed selections or a stale active attempt return `409`. If a write cannot be confirmed, retry the same attempt and answers after `503`. A confirmed result remains available if temporary cleanup fails.
+A matching retry can reorder answer entries or selected option IDs and can omit empty selections. Changed selections or a stale active attempt return `409`. If a write cannot be confirmed, retry the same attempt and answers after `503`. A confirmed result remains available if temporary cleanup fails.
 
 Detailed results reconstruct question text, options, correct option IDs, and per-question points from the current form when its question version matches the saved result. Mismatched and older unversioned results return `questions: null` with their saved selections and totals.
 

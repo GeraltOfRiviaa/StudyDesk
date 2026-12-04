@@ -185,6 +185,10 @@ async function openChrome(profile) {
             if (error) request.reject(new Error(error.message))
             else request.resolve(result)
         })
+        socket.addEventListener("close", () => {
+            for (const request of pending.values()) request.reject(new Error("Chromium disconnected"))
+            pending.clear()
+        })
         const command = (method, params = {}) => new Promise((resolve, reject) => {
             const id = ++sequence
             pending.set(id, { resolve, reject })
@@ -203,18 +207,14 @@ async function openChrome(profile) {
     }
 }
 
-test("shared pickers, modal cancellation, and authentication transitions in Chrome", {
-    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
-    timeout: 65_000,
-}, async () => {
-    const fixture = makeFixture()
+async function withReliabilityBrowser(middleware, run) {
     const profile = await mkdtemp(path.join(os.tmpdir(), "studydesk-reliability-chrome-"))
     const server = await createServer({
         cacheDir: path.join(profile, "vite-cache"),
         define: { "import.meta.env.VITE_API_URL": JSON.stringify("/fixture-api") },
         plugins: [sessionBridge(), {
             name: "reliability-fixture-api",
-            configureServer(vite) { vite.middlewares.use(fixture.middleware) },
+            configureServer(vite) { vite.middlewares.use(middleware) },
         }],
         server: { host: "127.0.0.1", port: 0, ws: false, watch: null },
     })
@@ -222,6 +222,25 @@ test("shared pickers, modal cancellation, and authentication transitions in Chro
     try {
         await server.listen()
         browser = await openChrome(profile)
+        const libraryUrl = "http://127.0.0.1:" + server.httpServer.address().port + "/library"
+        await run(browser, libraryUrl)
+    } finally {
+        await browser?.close()
+        await server.close()
+        const resolved = await realpath(profile)
+        const temporaryRoot = await realpath(os.tmpdir())
+        if (path.dirname(resolved) === temporaryRoot && path.basename(resolved).startsWith("studydesk-reliability-chrome-")) {
+            await rm(resolved, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }).catch(() => {})
+        }
+    }
+}
+
+test("shared pickers, modal cancellation, and authentication transitions in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
+    timeout: 65_000,
+}, async () => {
+    const fixture = makeFixture()
+    await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
         const { evaluate, command } = browser
         const heading = text => evaluate(text => !![...document.querySelectorAll("h1")].find(el => el.textContent === text), text)
         const click = selector => waitFor(() => evaluate(selector => {
@@ -274,7 +293,6 @@ test("shared pickers, modal cancellation, and authentication transitions in Chro
             assert.deepEqual(result, { status: 401, detail: name })
         }
 
-        const libraryUrl = "http://127.0.0.1:" + server.httpServer.address().port + "/library"
         await command("Page.navigate", { url: libraryUrl })
         await waitFor(() => text("[role=alert]", "Could not verify your session."), "transient initial failure")
         assert.equal(await evaluate(() => location.pathname), "/library")
@@ -452,13 +470,201 @@ test("shared pickers, modal cancellation, and authentication transitions in Chro
         fixture.probes.get("disposed")()
         await assertProbe("disposed")
         assert.equal(authChecks(), checksAfterUnmount)
-    } finally {
-        await browser?.close()
-        await server.close()
-        const resolved = await realpath(profile)
-        const temporaryRoot = await realpath(os.tmpdir())
-        if (path.dirname(resolved) === temporaryRoot && path.basename(resolved).startsWith("studydesk-reliability-chrome-")) {
-            await rm(resolved, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }).catch(() => {})
-        }
+    })
+})
+
+test("Forms Library and metadata modals reconcile writes in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
+    timeout: 65_000,
+}, async () => {
+    const fixture = makeFixture()
+    fixture.authStatus = 200
+    const note = { id: id(1000), type: "note", title: "Alice note", content: "Note details", tags: [], created_at: stamp, updated_at: stamp }
+    const file = {
+        id: id(1001), type: "file", title: "Alice file", filename: "fixture.pdf", mime_type: "application/pdf",
+        size: 12, tags: [], created_at: stamp, updated_at: stamp,
     }
+    const formId = id(1004)
+    const formPath = "/forms/" + formId
+    const createPayloads = []
+    const patches = []
+    const linkPayloads = []
+    let form, linked = false, failLinkRead = false, uncertainCreate = false, failPatch = false, failFormRead = false
+
+    function middleware(req, res, next) {
+        const url = new URL(req.url, "http://fixture")
+        if (!url.pathname.startsWith("/fixture-api/")) return next()
+        const route = url.pathname.slice("/fixture-api".length)
+        const method = req.method
+        const send = (payload, status = 200) => {
+            if (res.destroyed) return
+            res.writeHead(status, { "Content-Type": "application/json" })
+            res.end(JSON.stringify(payload))
+        }
+        const readBody = handler => {
+            let body = ""
+            req.on("data", chunk => { body += chunk })
+            req.on("end", () => handler(JSON.parse(body)))
+        }
+        if (route === "/library") {
+            return send({ items: [note, file, ...(form ? [form] : [])], has_more: false, next_cursor: null })
+        }
+        if (route === "/forms/" && method === "POST") {
+            return readBody(body => {
+                createPayloads.push(body)
+                if (uncertainCreate) return send({ detail: "Unknown outcome" }, 503)
+                form = { id: formId, type: "form", ...body, questions: [], questions_version: 1, created_at: stamp, updated_at: stamp }
+                return send({ inserted_id: formId }, 201)
+            })
+        }
+        if (route === formPath) {
+            if (!form) return send({ detail: "Missing form" }, 404)
+            if (method === "PATCH") return readBody(body => {
+                patches.push(body)
+                if (failPatch) {
+                    failFormRead = true
+                    return send({ detail: "Unknown metadata write" }, 503)
+                }
+                form = { ...form, ...body }
+                return send(form)
+            })
+            if (method === "DELETE") {
+                form = undefined
+                linked = false
+                // Simulate a committed deletion followed by a response the client cannot trust.
+                return send({ detail: "Unknown deletion outcome" }, 503)
+            }
+            return failFormRead ? send({ detail: "Unavailable metadata" }, 503) : send(form)
+        }
+        if (route === "/links/items") return send([{ id: note.id, type: note.type, title: note.title }])
+        if (route === "/links/" && method === "POST") return readBody(body => {
+            linkPayloads.push(body)
+            if (linkPayloads.length === 1) return send({ detail: "Unknown link outcome" }, 503)
+            linked = true
+            return send({}, 201)
+        })
+        if (route === "/links/form/" + formId) {
+            if (failLinkRead) return send({ detail: "Unavailable links" }, 503)
+            return send(linked ? [{ item_type: "note", item_id: note.id, title: note.title, link_id: id(2000) }] : [])
+        }
+        if (route === "/links/note/" + note.id) {
+            return send(linked ? [{ item_type: "form", item_id: formId, title: form.title, link_id: id(2000) }] : [])
+        }
+        if (route === "/notes/" + note.id && method === "GET") return send(note)
+        if (route === "/files/" + file.id) return send(file)
+        if (route === "/files/" + file.id + "/preview") {
+            res.writeHead(206, { "Content-Type": "application/pdf", "Content-Range": "bytes 0-0/12" })
+            return res.end("%")
+        }
+        return fixture.middleware(req, res, next)
+    }
+
+    await withReliabilityBrowser(middleware, async ({ evaluate, command }, libraryUrl) => {
+        const dialog = '[data-slot="dialog-content"]'
+        const clickText = (selector, label) => waitFor(() => evaluate((selector, label) => {
+            const element = [...document.querySelectorAll(selector)].find(el => el.textContent.trim() === label)
+            if (!element || element.disabled || element.getAttribute("aria-disabled") === "true") return false
+            element.click()
+            return true
+        }, selector, label), `click ${label}`)
+        const fill = (selector, value) => waitFor(() => evaluate((selector, value) => {
+            const element = document.querySelector(selector)
+            if (!element || element.disabled) return false
+            const proto = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+            Object.getOwnPropertyDescriptor(proto, "value").set.call(element, value)
+            element.dispatchEvent(new Event("input", { bubbles: true }))
+            return true
+        }, selector, value), selector)
+        const waitForTitle = label => waitFor(() => evaluate((dialog, label) =>
+            document.querySelector(`${dialog} [data-slot="dialog-title"]`)?.textContent === label, dialog, label), label)
+        const closed = () => waitFor(() => evaluate(dialog => !document.querySelector(dialog), dialog), "modal closed")
+        const openCreate = async () => {
+            await clickText('button[aria-label="Add item"]', "")
+            await clickText("[role=menuitem]", "Form")
+            await waitForTitle("Create Form")
+        }
+
+        await command("Page.navigate", { url: libraryUrl })
+        await openCreate()
+        await fill(`${dialog} input[name=title]`, "Study quiz")
+        await fill(`${dialog} textarea[name=description]`, "For review")
+        await fill(`${dialog} input[name=minutes]`, "1")
+        await fill(`${dialog} input[name=seconds]`, "15")
+        await fill(`${dialog} [placeholder="Search items to link..."]`, "Alice")
+        await clickText(`${dialog} [role=option] span.truncate`, note.title)
+        await fill(`${dialog} [aria-label="Search tags"]`, "Late tag")
+        await clickText(`${dialog} [role=option]`, "Late tag")
+        await clickText(`${dialog} button`, "Create")
+
+        await waitForTitle("Study quiz")
+        await waitFor(() => evaluate(dialog => !!document.querySelector(`${dialog} [aria-label="Remove Alice note"]:not(:disabled)`), dialog),
+            "link draft in the created form editor")
+        assert.deepEqual(createPayloads, [{ title: "Study quiz", description: "For review", tags: [id(33)], time_to_finish: 75 }])
+        assert.deepEqual(await evaluate(dialog => [...document.querySelectorAll(`${dialog} button:disabled`)]
+            .map(el => el.textContent.trim()).filter(label => ["Build questions", "Take test", "View results"].includes(label)), dialog),
+        ["Build questions", "Take test", "View results"])
+        await clickText(`${dialog} button`, "Save changes")
+        await closed()
+        assert.equal(createPayloads.length, 1)
+        assert.deepEqual(patches, [])
+        assert.deepEqual(linkPayloads, Array(2).fill({ item_a_type: "form", item_a_id: formId, item_b_type: "note", item_b_id: note.id }))
+
+        await clickText("button", note.title)
+        await waitForTitle(note.title)
+        failLinkRead = true
+        await clickText(`${dialog} button`, "Study quiz")
+        await waitForTitle("Study quiz")
+        await waitFor(() => evaluate(dialog => [...document.querySelectorAll(`${dialog} button`)]
+            .some(el => el.textContent === "Retry links"), dialog), "link read retry")
+        await fill(`${dialog} textarea[name=description]`, "")
+        await fill(`${dialog} input[name=minutes]`, "")
+        await fill(`${dialog} input[name=seconds]`, "")
+        await clickText(`${dialog} button`, "Save changes")
+        await closed()
+        assert.deepEqual(patches, [{ description: null, time_to_finish: null }])
+        failLinkRead = false
+
+        await clickText('button[aria-label="Open form Study quiz"]', "Study quiz")
+        await waitForTitle("Study quiz")
+        await fill(`${dialog} input[name=title]`, "Revised quiz")
+        failPatch = true
+        await clickText(`${dialog} button`, "Save changes")
+        await waitFor(() => evaluate(dialog => document.querySelector(`${dialog} button[type=submit]`)?.disabled &&
+            [...document.querySelectorAll(`${dialog} button`)].some(el => el.textContent === "Reload form"), dialog), "blocked uncertain edit")
+        assert.equal(await evaluate(dialog => document.querySelector(`${dialog} input[name=title]`).value, dialog), "Revised quiz")
+        failPatch = false
+        failFormRead = false
+        await clickText(`${dialog} button`, "Reload form")
+        await clickText(`${dialog} button`, "Save changes")
+        await closed()
+        assert.deepEqual(patches.slice(1), [{ title: "Revised quiz" }, { title: "Revised quiz" }])
+
+        await clickText("button", file.title)
+        await waitForTitle(file.title)
+        await clickText(`${dialog} button`, "Cancel")
+        await closed()
+
+        await clickText('button[aria-label="Open form Revised quiz"]', "Revised quiz")
+        await waitForTitle("Revised quiz")
+        await evaluate(() => {
+            window.confirm = message => {
+                window.formConfirmation = message
+                return true
+            }
+        })
+        await clickText(`${dialog} button`, "Delete")
+        await closed()
+        assert.match(await evaluate(() => window.formConfirmation), /links, attempts, and results/)
+        await waitFor(() => evaluate(() => !document.querySelector('[aria-label="Open form Revised quiz"]')), "removed Library row")
+
+        uncertainCreate = true
+        await openCreate()
+        await fill(`${dialog} input[name=title]`, "Unknown result")
+        await clickText(`${dialog} button`, "Create")
+        await waitFor(() => evaluate(dialog => document.querySelector(`${dialog} button[type=submit]`)?.disabled &&
+            document.querySelector(`${dialog} [role=alert]`)?.textContent.includes("Check the Library"), dialog), "uncertain create recovery")
+        assert.equal(createPayloads.length, 2)
+        await clickText(`${dialog} button`, "Back to Library")
+        await closed()
+    })
 })

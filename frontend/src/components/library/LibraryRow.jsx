@@ -9,7 +9,7 @@ function formatDate(date) {
     return date ? new Date(date).toLocaleDateString() : "—";
 }
 
-export function LibraryRow({ item, tags, selected, onToggle }) {
+export function LibraryRow({ item, tags, selected, onToggle, openLabel }) {
     const { openItem } = useItemModal();
     const { type, id, title } = item;
     const itemType = ITEM_TYPES[type];
@@ -36,6 +36,7 @@ export function LibraryRow({ item, tags, selected, onToggle }) {
                         variant="ghost"
                         size="sm"
                         onClick={() => openItem(type, id)}
+                        aria-label={openLabel}
                         className="min-w-0 flex-1 truncate text-left justify-start"
                     >
                         {rowTitle}

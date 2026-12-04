@@ -56,15 +56,6 @@ class FormResponseCreate(FormResponseBase):
     questions_version: QuestionsVersion
 
 
-class FormResponseDB(FormResponseBase):
-    id: PyObjectId = Field(validation_alias=AliasChoices("_id", "id"), serialization_alias="_id")
-    form_id: PyObjectId
-    user_id: PyObjectId
-    score: Score
-    result: str | None = None
-    created_at: AwareDatetime
-
-
 class FormResultQuestion(AttemptQuestion):
     correct_options: OptionIds
     selected_option_ids: OptionIds

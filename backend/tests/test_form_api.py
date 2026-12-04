@@ -37,6 +37,52 @@ def target(item_id, kind="form"):
     return {"id": str(item_id), "type": kind}
 
 
+class FormOpenApiTests(unittest.TestCase):
+    def test_forms_openapi_matches_success_and_failure_contracts(self):
+        spec = create_app().openapi()
+        paths = spec["paths"]
+        statuses = {
+            ("post", "/forms/"): {"201", "400", "401", "403", "422"},
+            ("get", "/forms/"): {"200", "400", "401", "422"},
+            ("get", "/forms/{form_id}"): {"200", "401", "404", "422"},
+            ("patch", "/forms/{form_id}"): {"200", "400", "401", "403", "404", "422", "503"},
+            ("delete", "/forms/{form_id}"): {"200", "401", "403", "404", "409", "422", "503"},
+            ("post", "/forms/{form_id}/attempts"): {"201", "401", "403", "404", "409", "422", "503"},
+            ("delete", "/forms/{form_id}/attempts/{attempt_id}"): {"204", "401", "403", "404", "422", "503"},
+            ("post", "/forms/{form_id}/attempts/{attempt_id}/submit"): {
+                "200", "201", "401", "403", "404", "409", "410", "422", "503",
+            },
+            ("put", "/forms/{form_id}/questions"): {"200", "401", "403", "404", "409", "422", "503"},
+            ("get", "/forms/{form_id}/responses"): {"200", "401", "404", "422"},
+            ("delete", "/forms/{form_id}/responses"): {"204", "401", "403", "404", "409", "422", "503"},
+            ("get", "/forms/{form_id}/responses/{response_id}"): {"200", "401", "404", "422"},
+        }
+        for (method, path), expected in statuses.items():
+            with self.subTest(method=method, path=path):
+                responses = paths[path][method]["responses"]
+                self.assertEqual(set(responses), expected)
+                if "204" in expected:
+                    self.assertNotIn("content", responses["204"])
+        list_headers = paths["/forms/"]["get"]["responses"]["200"]["headers"]
+        self.assertEqual(set(list_headers), {"X-Has-More", "X-Next-Cursor"})
+        delete = paths["/forms/{form_id}"]["delete"]["responses"]["200"]
+        self.assertEqual(delete["content"]["application/json"]["schema"]["$ref"], "#/components/schemas/FormDeleted")
+        schemas = spec["components"]["schemas"]
+        self.assertEqual(set(schemas["FormDeleted"]["properties"]), {"deleted"})
+        self.assertEqual(set(schemas["AttemptQuestion"]["properties"]), {"id", "title", "input_type", "options"})
+        self.assertEqual(set(schemas["AttemptOption"]["properties"]), {"id", "answer", "description"})
+        self.assertEqual(set(schemas["FormAttemptSubmit"]["properties"]), {"answers"})
+        for name in ("FormListItem", "FormPublic", "FormResultSummary", "FormResult"):
+            self.assertIn("id", schemas[name]["properties"])
+            self.assertNotIn("_id", schemas[name]["properties"])
+            self.assertNotIn("user_id", schemas[name]["properties"])
+        self.assertIn("results_revision", schemas["PaginatedFormResults"]["properties"])
+        self.assertIn("result_count", schemas["FormConfirmationRequired"]["properties"])
+        self.assertIn("results_revision", schemas["FormRevisionConflict"]["properties"])
+        detail = schemas["FormValidationError"]["properties"]["detail"]
+        self.assertEqual({shape["type"] for shape in detail["anyOf"]}, {"string", "array"})
+
+
 @unittest.skipUnless(MONGO_PORT, "Requires disposable MongoDB")
 class FormApiTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -807,6 +853,21 @@ class FormApiTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(public[field], initial[field])
             self.assertGreater(public["updated_at"], initial["updated_at"])
         self.assertEqual(await self.db.form_responses.find_one({"_id": attempt["_id"]}), attempt)
+
+    async def test_form_metadata_write_reports_unconfirmed_outcome_and_can_be_refetched(self):
+        form_id = await self.add_item(questions=[STORED_QUESTION])
+
+        async def change_then_disconnect(*args, **kwargs):
+            await self.db.forms.find_one_and_update(*args, **kwargs)
+            raise AutoReconnect("metadata outcome unknown")
+
+        unreliable = SimpleNamespace(find_one_and_update=change_then_disconnect)
+        with patch.object(form_routes, "forms_collection", unreliable), patch.object(form_routes.logger, "exception"):
+            result = await self.request("PATCH", f"/forms/{form_id}", json={"title": "Renamed"})
+        self.assertEqual(result.status_code, 503, result.text)
+        detail = await self.request("GET", f"/forms/{form_id}")
+        self.assertEqual(detail.status_code, 200, detail.text)
+        self.assertEqual(detail.json()["title"], "Renamed")
 
     async def test_list_filters_and_library_pagination_with_tied_form_and_note(self):
         shared = await self.add_item(title="Exam [1]", tags=[TAG])

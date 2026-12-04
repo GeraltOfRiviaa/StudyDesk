@@ -87,7 +87,7 @@ Only `title` and `tags` are user-editable. Public file models omit `storage_path
 | `description` | string or null | Optional form description |
 | `questions` | object[] | Embedded form_questions in editing order; may be empty |
 | `questions_version` | int | Revision of the question content; increases when questions or answers change, not when metadata changes |
-| `results_revision` | int | Advances on a question edit or result reset. Missing means revision `0`. |
+| `results_revision` | int | Nonnegative revision bounded by BSON's signed 64-bit integer range. Advances on a question edit or result reset. Missing means revision `0`. |
 | `results_cleanup` | object or absent | Latest revision-changing operation, with `operation` set to `question_edit` or `result_reset` and a boolean `pending`. The operation type stays stored after cleanup. |
 | `tags` | ObjectId[] | References tags |
 | `time_to_finish` | int or null | Optional time limit in seconds; null for untimed tests |
@@ -126,11 +126,12 @@ CP4 stores one document per completed attempt. MongoDB's unique `_id` prevents d
 | `earned_points` | int | Exact points earned, absent on older documents |
 | `max_points` | int | Exact points available, absent on older documents |
 | `score` | number | Percentage score (0–100), rounded to two decimal places |
-| `result` | string or null | Optional legacy result field |
+| `result` | string or null | Optional legacy field. The current API derives question details from the form and saved answers. |
 | `finish_time` | int or null | Whole elapsed seconds, capped at the deadline for timed attempts |
 | `created_at` | date | Creation date |
 
 History and replay read only the form's current results revision. Within that revision, result details use the current form's questions and options when the stored question version matches. The response document stores selections and exact point totals. Older response documents can be read without a backfill.
+
 ### links
 
 | Field | Type | Description |

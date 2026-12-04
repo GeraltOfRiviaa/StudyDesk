@@ -96,13 +96,9 @@ class FormBase(BaseModel):
     time_to_finish: TimeToFinish | None = None
 
 
-class FormCreate(FormBase):
+class EmptyFormCreate(FormBase):
     model_config = ConfigDict(extra="forbid")
 
-    questions: Questions = Field(default_factory=list)
-
-
-class EmptyFormCreate(FormCreate):
     questions: list[Question] = Field(default_factory=list, max_length=0)
 
 
@@ -112,10 +108,6 @@ class FormMetadataUpdate(UpdateModel):
     description: FormDescription | None = None
     tags: Tags = Field(default_factory=lambda: None)
     time_to_finish: TimeToFinish | None = None
-
-
-class FormUpdate(FormMetadataUpdate):
-    questions: Questions = Field(default_factory=lambda: None)
 
 
 class FormQuestionsReplace(BaseModel):
@@ -149,3 +141,7 @@ class FormDB(FormPublic):
 
 class FormCreated(BaseModel):
     inserted_id: PyObjectId
+
+
+class FormDeleted(BaseModel):
+    deleted: int
