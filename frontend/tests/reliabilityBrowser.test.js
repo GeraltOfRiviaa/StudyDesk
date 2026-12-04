@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
+import { Buffer } from "node:buffer"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises"
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import process from "node:process"
@@ -11,6 +12,7 @@ import { createServer } from "vite"
 import { sameQuestions } from "../src/lib/questionBuilder.js"
 
 const executable = process.env.STUDYDESK_TEST_CHROME
+const designScreenshots = process.env.STUDYDESK_FORM_DESIGN_SCREENSHOTS
 const stamp = "2026-01-01T00:00:00Z"
 const id = number => number.toString(16).padStart(24, "0")
 
@@ -240,6 +242,69 @@ async function withReliabilityBrowser(middleware, run) {
     }
 }
 
+async function assertButtonRadius(evaluate, scope = "body") {
+    const measurements = await evaluate(scope => {
+        const root = document.documentElement
+        const original = root.className
+        const reference = document.createElement("span")
+        reference.className = "rounded-md"
+        document.body.append(reference)
+        const results = []
+        try {
+            for (const theme of ["light", "dark"]) {
+                root.classList.remove("light", "dark")
+                root.classList.add(theme)
+                const expected = getComputedStyle(reference).borderTopLeftRadius
+                const buttons = [...document.querySelector(scope).querySelectorAll('button:not([role="switch"], [role="checkbox"]), a[data-slot="button"]')]
+                    .filter(el => el.getClientRects().length && !el.closest(".tsqd-parent-container"))
+                if (!buttons.length) results.push(`No visible buttons in ${scope}`)
+                for (const el of buttons) {
+                    const style = getComputedStyle(el)
+                    if (style.borderTopLeftRadius !== expected || style.borderBottomRightRadius !== expected) {
+                        results.push(`${theme} ${el.getAttribute("aria-label") || el.textContent.trim() || el.dataset.slot} has radius ${style.borderTopLeftRadius}`)
+                    }
+                }
+            }
+        } finally {
+            root.className = original
+            reference.remove()
+        }
+        return results
+    }, scope)
+    assert.deepEqual(measurements, [])
+}
+
+async function captureFormDesign(command, evaluate, screen) {
+    if (!designScreenshots) return
+    const original = await evaluate(() => {
+        const devtools = document.querySelector(".tsqd-parent-container")
+        if (devtools) devtools.hidden = true
+        return document.documentElement.className
+    })
+    try {
+        for (const [size, width, height] of [["mobile", 390, 844], ["desktop", 1120, 900]]) {
+            await command("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false })
+            for (const theme of ["light", "dark"]) {
+                await evaluate(theme => {
+                    document.documentElement.classList.remove("light", "dark")
+                    document.documentElement.classList.add(theme)
+                    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+                }, theme)
+                await sleep(175)
+                const { data } = await command("Page.captureScreenshot", { format: "png" })
+                await writeFile(path.join(designScreenshots, `${screen}-${size}-${theme}.png`), Buffer.from(data, "base64"))
+            }
+        }
+    } finally {
+        await command("Emulation.clearDeviceMetricsOverride")
+        await evaluate(original => {
+            document.documentElement.className = original
+            const devtools = document.querySelector(".tsqd-parent-container")
+            if (devtools) devtools.hidden = false
+        }, original)
+    }
+}
+
 test("shared pickers, modal cancellation, and authentication transitions in Chrome", {
     skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
     timeout: 65_000,
@@ -304,6 +369,7 @@ test("shared pickers, modal cancellation, and authentication transitions in Chro
         fixture.authStatus = 200
         await clickText("button", "Retry")
         await waitFor(() => heading("Library"), "verified Library")
+        await assertButtonRadius(evaluate)
 
         await openFilter()
         await waitFor(() => evaluate(selector => document.querySelectorAll(selector).length === 30, options), "immediate suggestions")
@@ -347,6 +413,7 @@ test("shared pickers, modal cancellation, and authentication transitions in Chro
         await click('[role="switch"]')
         await clickText("button", "Topic 0")
         await waitFor(() => text('[data-slot="dialog-title"]', "Edit Tag"), "tag detail modal")
+        await assertButtonRadius(evaluate, '[role="dialog"]')
         await clickText('[role=dialog] button', "Cancel")
         await waitFor(async () => !(await dialogs()), "tag modal closed")
         await click('[role="switch"]')
@@ -354,6 +421,7 @@ test("shared pickers, modal cancellation, and authentication transitions in Chro
         await click('[aria-label="Add item"]')
         await clickText("[role=menuitem]", "Note")
         await waitFor(dialogs, "note creation modal")
+        await assertButtonRadius(evaluate, '[role="dialog"]')
         const linkSearch = '[role=dialog] [placeholder="Search items to link..."]'
         await input(linkSearch, "Fixture")
         await waitFor(() => evaluate(() => {
@@ -556,17 +624,21 @@ test("question builder protects drafts and reconciles versioned saves in Chrome"
             field.dispatchEvent(new Event("input", { bubbles: true }))
             return true
         }, selector, value), selector)
-        const questionTitle = "main fieldset > label input"
-        const answer = index => `main fieldset fieldset > div:nth-of-type(${index}) input[data-slot=input]`
-        const choose = type => evaluate(type => {
-            const select = document.querySelector("main select")
+        const card = id => `main #builder-question-${id}`
+        const titleInput = id => `${card(id)} > fieldset > label input`
+        const questionTitle = "main ol > li:first-child > fieldset > label input"
+        const answer = (id, index) => `${card(id)} [aria-label="Answer ${index}"]`
+        const choose = (id, type) => evaluate((selector, type) => {
+            const select = document.querySelector(selector)
             select.value = type
             select.dispatchEvent(new Event("change", { bubbles: true }))
-        }, type)
+        }, `${card(id)} select`, type)
+        const add = '[aria-label="Add question"]'
+        const addQuestion = () => click(add)
         const draftTitle = () => evaluate(selector => document.querySelector(selector)?.value, questionTitle)
         const save = () => click("main button", "Save questions")
         const build = () => click('[role=dialog] button', "Build questions")
-        const builderReady = () => waitFor(() => text("main button", "Add question"), "builder loaded")
+        const builderReady = () => waitFor(() => evaluate(selector => !!document.querySelector(selector), add), "builder loaded")
         const unloadIsBlocked = () => evaluate(() =>
             !window.dispatchEvent(new Event("beforeunload", { cancelable: true })))
         const signup = () => waitFor(() => at("/register"), "public register route")
@@ -580,7 +652,7 @@ test("question builder protects drafts and reconciles versioned saves in Chrome"
         await waitFor(() => at("/login"), "guest change-password redirect")
 
         fixture.authStatus = 200
-        await go("/library?q=Builder")
+        await go("/library?q=Builder&sort=title#forms")
         await click('button[aria-label="Open form Builder quiz"]')
         await modal("Builder quiz")
         await fill('[role=dialog] input[name=title]', "Unsaved metadata")
@@ -601,35 +673,62 @@ test("question builder protects drafts and reconciles versioned saves in Chrome"
         assert.equal(await at(builderPath), true)
         assert.equal(await unloadIsBlocked(), false)
 
-        await click("main button", "Add question")
+        assert.equal(await evaluate(() => document.querySelectorAll("main ol > li").length), 0)
+        await addQuestion()
         await save()
         await waitFor(() => text("[role=alert]", "Enter a question title from 1 to 300 characters."), "incomplete question rejected")
         assert.equal(puts.length, 0)
-        await fill(questionTitle, "Single question")
-        await fill(answer(1), "First")
-        await fill(answer(2), "Second")
+        await fill(titleInput(1), "Single question")
+        await fill(answer(1, 1), "First")
+        await fill(answer(1, 2), "Second")
         await click('[aria-label="Option 2 is correct"]')
         await click('[aria-label="Move option 2 up"]')
         assert.equal(await evaluate(() => document.querySelector('[aria-label="Option 1 is correct"]').checked), true)
 
-        await click("main button", "Add question")
-        await fill(questionTitle, "Multiple question")
-        await choose("multiple_choice")
-        await fill(answer(1), "One")
-        await fill(answer(2), "Two")
-        await fill("main fieldset textarea", "Optional detail")
-        await click('[aria-label="Option 1 is correct"]')
-        await click('[aria-label="Option 2 is correct"]')
-        await click("main button", "Add option")
-        assert.equal(await evaluate(() => document.querySelector('option[value="true_false"]').disabled), true)
-        await click('[aria-label="Remove option 3"]')
-        await click("main button", "Add question")
-        await fill(questionTitle, "True false question")
-        await choose("true_false")
-        await fill(answer(1), "True")
-        await fill(answer(2), "False")
-        await click('[aria-label="Option 1 is correct"]')
-        assert.equal(await text("main button", "Add option"), false)
+        await addQuestion()
+        await addQuestion()
+        await command("Emulation.setDeviceMetricsOverride", { width: 390, height: 620, deviceScaleFactor: 1, mobile: false })
+        try {
+            await evaluate(() => {
+                document.querySelector("main > section").scrollTop = 0
+            })
+            await save()
+            await waitFor(() => evaluate(() => {
+                const container = document.querySelector("main > section")
+                const card = document.querySelector("#builder-question-2")
+                const header = container.querySelector("header")
+                const heading = card.querySelector("h2")
+                return container.scrollTop > 0 && container.scrollWidth <= container.clientWidth &&
+                    heading.getBoundingClientRect().top >= header.getBoundingClientRect().bottom &&
+                    document.activeElement === card.querySelector("input[data-slot=input]") &&
+                    document.querySelectorAll("main ol > li").length === 3
+            }), "first invalid card scrolled into view and focused")
+        } finally {
+            await command("Emulation.clearDeviceMetricsOverride")
+        }
+        assert.equal(puts.length, 0)
+        await fill(titleInput(2), "Multiple question")
+        await choose(2, "multiple_choice")
+        await fill(answer(2, 1), "One")
+        await fill(answer(2, 2), "Two")
+        await click(`${card(2)} [aria-label="Add a description for answer 1"]`)
+        await fill(`${card(2)} textarea`, "Optional detail")
+        await click(`${card(2)} [aria-label="Option 1 is correct"]`)
+        await click(`${card(2)} [aria-label="Option 2 is correct"]`)
+        await captureFormDesign(command, evaluate, "question-builder")
+        await click(`${card(2)} button`, "Add option")
+        assert.equal(await evaluate(selector => document.querySelector(selector).disabled, `${card(2)} option[value="true_false"]`), true)
+        await click(`${card(2)} [aria-label="Remove option 3"]`)
+        await fill(titleInput(3), "True false question")
+        await choose(3, "true_false")
+        await fill(answer(3, 1), "True")
+        await fill(answer(3, 2), "False")
+        await click(`${card(3)} [aria-label="Option 1 is correct"]`)
+        assert.equal(await text(`${card(3)} button`, "Add option"), false)
+        assert.equal(await evaluate(() => {
+            const fieldset = document.querySelector("#builder-question-3 > fieldset")
+            return fieldset.querySelector("h2")?.id === fieldset.getAttribute("aria-labelledby") && !fieldset.querySelector(":scope > legend")
+        }), true)
         await evaluate(() => {
             const rows = document.querySelectorAll("main ol li")
             const dataTransfer = new DataTransfer()
@@ -637,7 +736,7 @@ test("question builder protects drafts and reconciles versioned saves in Chrome"
             rows[0].dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }))
         })
         assert.equal(await unloadIsBlocked(), true)
-        await evaluate(() => history.back())
+        await click("main a", "Back")
         await modal("Discard unsaved questions?")
         await click('[role=dialog] button', "Cancel")
         await closed()
@@ -660,8 +759,9 @@ test("question builder protects drafts and reconciles versioned saves in Chrome"
         assert.deepEqual(puts[2].questions[1].options.map(option => option.id), [2, 1])
         assert.deepEqual(puts[2].questions[1].correct_options, [2])
         assert.equal(puts[2].questions[2].options[0].description, "Optional detail")
-        await click("main a", "Back to Library")
-        await waitFor(() => evaluate(() => location.pathname === "/library" && location.search === "?q=Builder"), "originating Library search")
+        await click("main a", "Back")
+        await waitFor(() => evaluate(() => location.pathname === "/library" &&
+            location.search === "?q=Builder&sort=title" && location.hash === "#forms"), "originating Library URL")
         await click('button[aria-label="Open form Builder quiz"]')
         await build()
         await builderReady()
@@ -719,7 +819,7 @@ test("question builder protects drafts and reconciles versioned saves in Chrome"
         await go(builderPath)
         await builderReady()
         assert.equal(await evaluate(() => document.querySelector("main a").getAttribute("href")), "/library")
-        await click("main button", "Add question")
+        await addQuestion()
         await evaluate(() => {
             window.confirm = message => {
                 window.confirmMessage = message
@@ -740,7 +840,7 @@ test("question builder protects drafts and reconciles versioned saves in Chrome"
         await waitFor(() => text("[role=alert]", "This form is unavailable."), "inaccessible form does not open an editor")
         await go("/forms/" + formId.toUpperCase() + "/questions")
         await builderReady()
-        await click("main button", "Add question")
+        await addQuestion()
         await evaluate(() => { window.confirm = () => true })
         await click('header button:has([data-slot="avatar"])')
         await click("[role=menuitem]", "Logout")
@@ -845,8 +945,10 @@ test("test taking preserves answers and makes abandonment win over the countdown
         const dialog = title => waitFor(() => text('[data-slot="dialog-title"]', title), title)
         const main = label => click("main button", label)
         const dialogButton = label => click('[role="dialog"] button', label)
-        const back = () => click("main a", "Back to Library")
-        const question = title => waitFor(() => text("fieldset[data-active] legend", title), title)
+        const back = () => click("main a", "Back")
+        const question = title => waitFor(() => text('fieldset[data-active] [data-slot="test-question-title"]', title), title)
+        const progress = () => evaluate(() =>
+            [...document.querySelectorAll('[aria-label="Question progress"] div[aria-hidden] > span > span')].map(el => el.style.width))
         const begin = () => main("Begin test")
         const hasTimer = () => evaluate(() => !!document.querySelector('[role="timer"]'))
         const choose = id => click(`fieldset[data-active] input[value="${id}"]`)
@@ -885,6 +987,12 @@ test("test taking preserves answers and makes abandonment win over the countdown
         assert.equal(await hasTimer(), false)
         assert.equal(await unloadIsBlocked(), true)
         assert.equal(await text('[role="progressbar"]', "Question 1 of 3"), true)
+        assert.deepEqual(await progress(), ["100%", "0%", "0%"])
+        assert.equal(await text("main h1", "Test quiz"), false)
+        assert.equal(await text("main p", "Test description"), false)
+        assert.equal(await text("main header button", "Submit"), true)
+        assert.equal(await text("main form button", "Submit"), false)
+        assert.equal(await text("fieldset[data-active] legend button", "Clear answer"), true)
         assert.equal(await text("fieldset[data-active] span", "This is the answer description."), true)
         assert.deepEqual(await evaluate(() =>
             [...document.querySelectorAll("fieldset[data-active] input")].map(input => [input.type, input.value])),
@@ -893,8 +1001,17 @@ test("test taking preserves answers and makes abandonment win over the countdown
         await choose(3)
         await main("Next")
         await question("Is this true?")
+        assert.deepEqual(await progress(), ["100%", "100%", "0%"])
+        const navigationPositions = await evaluate(() => ["Previous", "Next"].map(label => {
+            const button = [...document.querySelectorAll("main form button")].find(el => !el.hidden && el.textContent.trim() === label)
+            const { x, y } = button.getBoundingClientRect()
+            return { x, y }
+        }))
+        assert.ok(navigationPositions[0].x < navigationPositions[1].x)
+        assert.equal(navigationPositions[0].y, navigationPositions[1].y)
         await main("Next")
         await question("Choose one")
+        assert.deepEqual(await progress(), ["100%", "100%", "100%"])
         await choose(9)
         await choose(4)
         assert.deepEqual(await selection(), ["4"])
@@ -906,7 +1023,9 @@ test("test taking preserves answers and makes abandonment win over the countdown
         await choose(2)
         await main("Previous")
         await question("Choose two")
+        assert.deepEqual(await progress(), ["100%", "0%", "0%"])
         assert.deepEqual(await selection(), ["8", "3"])
+        await captureFormDesign(command, evaluate, "test-taking")
         await main("Submit")
         await dialog("Submit test?")
         assert.equal(await text('[data-slot="dialog-description"]', "1 question is unanswered."), true)
@@ -921,12 +1040,25 @@ test("test taking preserves answers and makes abandonment win over the countdown
         assert.deepEqual(submissions[1].body, submissions[0].body)
         assert.equal(submissions[1].attemptId, submissions[0].attemptId)
         assert.equal(await text("main dd", "2 / 3"), true)
-        assert.equal(await text("main dd", "66.67%"), true)
+        assert.equal(await evaluate(() => document.querySelector('[aria-label="Success rate"]').getAttribute("aria-valuenow")), "66.67")
         assert.equal(await text("main dd", "1:05"), true)
+        await captureFormDesign(command, evaluate, "test-results")
+        await main("Detail")
         assert.equal(await text("main h2", "Question review"), true)
         assert.equal(await text("main span", "Correct answer"), true)
         assert.equal(await text("main span", "Incorrect answer"), true)
+        assert.equal(await evaluate(() => {
+            const incorrect = [...document.querySelectorAll("main li li span")].find(el => el.textContent === "Incorrect answer")
+            return !!incorrect?.closest("li")?.querySelector("svg.lucide-x")
+        }), true)
         assert.equal(await text("main p", "Unanswered"), true)
+        await captureFormDesign(command, evaluate, "test-review")
+        await main("Summary")
+        await completed()
+        const startsBeforeRetry = starts.length
+        await main("Try again")
+        await waitFor(() => text("main button", "Begin test"), "retry returns to the start screen")
+        assert.equal(starts.length, startsBeforeRetry)
         await back()
         await waitFor(() => evaluate(() => location.pathname === "/library" && location.search === "?q=quiz"), "Library filters restored")
 
@@ -1039,7 +1171,7 @@ test("Forms history publishes complete statistics and safely retries resets in C
     })
     const recent = result(4103, 90, 3)
     const legacy = { ...result(4102, 60, 2), earned_points: null, max_points: null, finish_time: null }
-    const earliest = result(4101, 30, 1)
+    const earliest = result(4101, 30, 2)
     const afterConflict = result(4104, 80, 4)
     const afterReset = result(4105, 95, 5)
     const review = [{
@@ -1143,35 +1275,68 @@ test("Forms history publishes complete statistics and safely retries resets in C
         await see("main h2", "Statistics")
         assert.deepEqual(await evaluate(() => [...document.querySelectorAll("main dl dd")].map(el => el.textContent)), ["3", "60%", "90%"])
         await see("main figcaption", "Score progression")
-        await waitFor(() => evaluate(() => {
-            const canvas = document.querySelector("main canvas")
-            return canvas?.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data.some((pixel, index) =>
-                index % 4 === 3 && pixel > 0)
-        }), "score progression is drawn")
+        await waitFor(() => evaluate(() => document.querySelector(".recharts-line-curve")?.getTotalLength() > 0), "score progression is drawn")
+        const chart = '[data-slot="chart"] svg.recharts-surface[role="application"]'
+        const tooltip = '[data-slot="chart-tooltip"]'
+        const point = await evaluate(() => {
+            const dot = document.querySelector(".recharts-line-dot")
+            dot.scrollIntoView({ block: "nearest" })
+            const { x, y, width, height } = dot.getBoundingClientRect()
+            return { x: x + width / 2, y: y + height / 2 }
+        })
+        await command("Input.dispatchMouseEvent", { type: "mouseMoved", ...point })
+        await see(`${tooltip} span`, "30%")
+
+        await command("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 })
+        await evaluate(selector => document.querySelector(selector).focus(), chart)
+        const arrowRight = () => command("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 })
+        await waitFor(() => evaluate(selector => document.activeElement.matches(selector), chart), "chart receives keyboard focus")
+        // The two oldest attempts share a date but must have separate keyboard positions.
+        if (!(await text(`${tooltip} span`, "30%"))) await arrowRight()
+        await see(`${tooltip} span`, "30%")
+        await arrowRight()
+        await see(`${tooltip} span`, "60%")
 
         await click("header button", "Toggle theme")
         await click("[role=menuitem]", "Light")
         await waitFor(() => evaluate(() => document.documentElement.classList.contains("light")), "history in light theme")
-        const lightStroke = await evaluate(() => getComputedStyle(document.querySelector("main canvas")).color)
+        const axisColor = () => evaluate(() => getComputedStyle(document.querySelector(".recharts-cartesian-axis-tick-value")).fill)
+        const lightAxis = await axisColor()
         await click("header button", "Toggle theme")
         await click("[role=menuitem]", "Dark")
         await waitFor(() => evaluate(() => document.documentElement.classList.contains("dark")), "history in dark theme")
-        assert.notEqual(await evaluate(() => getComputedStyle(document.querySelector("main canvas")).color), lightStroke)
+        assert.notEqual(await axisColor(), lightAxis)
+        await command("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+        try {
+            await waitFor(() => evaluate(selector => {
+                const bounds = document.querySelector(selector)?.getBoundingClientRect()
+                return bounds?.width > 0 && bounds.right <= innerWidth && document.querySelector("main > section").scrollWidth <= innerWidth
+            }, chart), "chart fits narrow layout")
+        } finally {
+            await command("Emulation.clearDeviceMetricsOverride")
+        }
+        await captureFormDesign(command, evaluate, "score-progression")
 
         await click(`main a[href="${historyPath}/${recent.id}"]`)
+        await click("main button", "Detail")
         await see("main h3", "Which number is prime?")
         await see("main span", "Correct answer")
         await see("main span", "Selected")
         await see("main span", "Incorrect answer")
+        await click("main button", "Summary")
         await see("main dd", "2:05")
-        await click("main a", "Back to attempt history")
+        await click("main a", "Try again")
+        await see("main button", "Begin test")
+        await click("main a", "Back")
+        await waitFor(() => evaluate(path => location.pathname === path, historyPath + "/" + recent.id), "returns to the originating attempt")
+        await click("main a", "Back")
         await click(`main a[href="${historyPath}/${legacy.id}"]`)
         await see("main p", "Question details are unavailable for this attempt.")
         await see("main dd", "Unavailable")
-        await see("main dd", "60%")
+        await waitFor(() => evaluate(() => document.querySelector('[aria-label="Success rate"]')?.getAttribute("aria-valuenow") === "60"), "legacy score")
 
         failCursor = true
-        await click("main a", "Back to attempt history")
+        await click("main a", "Back")
         await see("main button", "Reload history")
         assert.equal(await text("main h2", "Statistics"), false)
         assert.equal(await canReset(), false)
@@ -1211,10 +1376,14 @@ test("Forms history publishes complete statistics and safely retries resets in C
         assert.equal(await canReset(), false)
         assert.deepEqual(resets, [4, 5, 5, 6])
         assert.equal(requests.some(entry => entry.revision === 7 && entry.cursor === null), true)
-        await click("main a", "Back to Library")
+        await click("main a", "Back")
         await waitFor(() => evaluate(() => location.pathname === "/library" && location.search === "?q=Exam"), "Library filters restored")
         await go(historyPath + "/" + recent.id)
         await see("main [role=alert]", "This result is unavailable. It may have been removed.")
+        await click("main a", "Back")
+        await see("main p", "No completed attempts yet.")
+        await click("main a", "Back")
+        await waitFor(() => evaluate(() => location.pathname === "/library" && !location.search), "direct visit falls back within StudyDesk")
     })
 })
 
@@ -1345,6 +1514,34 @@ test("Forms Library and metadata modals reconcile writes in Chrome", {
         await waitFor(() => evaluate(dialog => !!document.querySelector(`${dialog} [aria-label="Remove Alice note"]:not(:disabled)`), dialog),
             "link draft in the created form editor")
         assert.deepEqual(createPayloads, [{ title: "Study quiz", description: "For review", tags: [id(33)], time_to_finish: 75 }])
+        await assertButtonRadius(evaluate, dialog)
+        await command("Emulation.setDeviceMetricsOverride", { width: 360, height: 585, deviceScaleFactor: 1, mobile: false })
+        try {
+            await evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+            const footer = await evaluate(dialog => {
+                const modal = document.querySelector(dialog)
+                const scroll = modal.querySelector(".overflow-y-auto.flex-1")
+                const buttons = [...modal.querySelectorAll('[data-slot="dialog-footer"] button')]
+                const before = buttons.map(button => button.getBoundingClientRect().top)
+                scroll.scrollTop = scroll.scrollHeight
+                return {
+                    labels: buttons.map(button => button.textContent.trim()),
+                    offscreen: buttons.flatMap((button, index) => {
+                        const { left, right, bottom, top } = button.getBoundingClientRect()
+                        return Math.abs(top - before[index]) <= 1 && left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight
+                            ? [] : [{ label: button.textContent, left, right, bottom, top, before: before[index], viewport: [innerWidth, innerHeight] }]
+                    }),
+                    scrolled: scroll.scrollTop > 0,
+                }
+            }, dialog)
+            assert.deepEqual(footer.labels, ["Save changes", "Build questions", "View results", "Take test", "Delete", "Cancel"])
+            assert.deepEqual(footer.offscreen, [])
+            assert.equal(footer.scrolled, true)
+        } finally {
+            await command("Emulation.clearDeviceMetricsOverride")
+        }
+        await evaluate(dialog => { document.querySelector(`${dialog} .overflow-y-auto.flex-1`).scrollTop = 0 }, dialog)
+        await captureFormDesign(command, evaluate, "form-modal")
         assert.deepEqual(await evaluate(dialog => [...document.querySelectorAll(`${dialog} button:disabled`)]
             .map(el => el.textContent.trim()).filter(label => ["Build questions", "Take test", "View results"].includes(label)), dialog),
         ["Take test"])
@@ -1386,6 +1583,7 @@ test("Forms Library and metadata modals reconcile writes in Chrome", {
 
         await clickText("button", file.title)
         await waitForTitle(file.title)
+        await assertButtonRadius(evaluate, dialog)
         await clickText(`${dialog} button`, "Cancel")
         await closed()
 

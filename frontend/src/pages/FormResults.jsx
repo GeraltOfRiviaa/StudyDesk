@@ -2,6 +2,7 @@ import { useState } from "react"
 import { Link, useLocation, useParams } from "react-router-dom"
 import { FormResultReview } from "@/components/forms/FormResultReview"
 import { FormResultStatistics } from "@/components/forms/FormResultStatistics"
+import { BackButton } from "@/components/ui/BackButton"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -9,6 +10,7 @@ import { useUser } from "@/context/AuthContext"
 import { useFormResult, useFormResultHistory, useFormResultsReset } from "@/hooks/useFormResults"
 import { formatResultDate, formatResultScore } from "@/lib/formResults"
 import { formatTestTime } from "@/lib/formTest"
+import { withBackLocation } from "@/lib/backNavigation"
 
 const DISPLAY_PAGE_SIZE = 30
 
@@ -118,12 +120,13 @@ function History({ id, session, path, returnState }) {
     )
 }
 
-function Attempt({ id, responseId, session }) {
+function Attempt({ id, responseId, session, returnState }) {
     const result = useFormResult(id, responseId, session)
     if (result.error instanceof Response && [404, 422].includes(result.error.status)) {
         return <p role="alert">This result is unavailable. It may have been removed.</p>
     }
-    if (result.data) return <FormResultReview result={result.data} heading="Attempt result" />
+    if (result.data) return <FormResultReview result={result.data} heading="Attempt result"
+        retry={<Button nativeButton={false} render={<Link to={`/forms/${encodeURIComponent(id)}/test`} state={returnState} />}>Try again</Button>} />
     if (result.isError) return <div className="space-y-2">
         <p role="alert">Could not load this result.</p>
         <Button type="button" variant="outline" onClick={() => result.refetch()}>Retry result</Button>
@@ -134,23 +137,22 @@ function Attempt({ id, responseId, session }) {
 export function FormResults() {
     const { formId, responseId } = useParams()
     const { session } = useUser()
-    const { state } = useLocation()
+    const location = useLocation()
+    const { state } = location
     const id = formId.toLowerCase()
     const path = `/forms/${encodeURIComponent(id)}/results`
-    const search = typeof state?.librarySearch === "string" && state.librarySearch.startsWith("?") ? state.librarySearch : ""
     const title = typeof state?.title === "string" ? state.title : null
-    const returnState = { title, librarySearch: search }
+    const returnState = withBackLocation(location, { title })
     const scope = `${session.version}:${id}`
 
     return (
-        <section className="h-full overflow-y-auto rounded-md border bg-background">
-            <div className="mx-auto max-w-3xl space-y-4 p-4 sm:p-6">
-                <header className="space-y-1">
-                    {responseId ? <Link to={path} state={returnState} className="text-sm text-muted-foreground hover:underline">Back to attempt history</Link>
-                        : <Link to={{ pathname: "/library", search }} className="text-sm text-muted-foreground hover:underline">Back to Library</Link>}
-                    <h1 className="break-words text-xl font-semibold">{title ?? "Form results"}</h1>
+        <section className="h-full overflow-y-auto [scrollbar-color:var(--border)_transparent]">
+            <div className="mx-auto max-w-3xl space-y-4 p-2 sm:p-6">
+                <header className="space-y-3">
+                    <BackButton fallback={responseId ? path : "/library"} />
+                    {!responseId && <h1 className="break-words text-xl font-semibold">{title ?? "Form results"}</h1>}
                 </header>
-                {responseId ? <Attempt key={`${scope}:${responseId}`} id={id} responseId={responseId.toLowerCase()} session={session} />
+                {responseId ? <Attempt key={`${scope}:${responseId}`} id={id} responseId={responseId.toLowerCase()} session={session} returnState={returnState} />
                     : <History key={scope} id={id} session={session} path={path} returnState={returnState} />}
             </div>
         </section>

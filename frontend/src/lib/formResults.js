@@ -17,6 +17,7 @@ const summary = z.object({
 const reviewQuestions = z.array(z.object({
     id: entryId,
     title: z.string(),
+    input_type: z.enum(["single_choice", "multiple_choice", "true_false"]),
     options: z.array(z.object({ id: entryId, answer: z.string(), description: z.string().nullable() })).min(2).max(MAX_OPTIONS),
     selected_option_ids: z.array(entryId).max(MAX_OPTIONS),
     correct_options: z.array(entryId).max(MAX_OPTIONS),
@@ -70,11 +71,29 @@ export function resultStatistics(results) {
     return { count: progression.length, average: sum / progression.length, best, progression }
 }
 
+const feedback = [
+    { title: "Excellent work!", text: "You have a strong grasp of this material." },
+    { title: "Good progress!", text: "Review the questions where you missed points." },
+    { title: "Keep going!", text: "You still have some things to work on. Go back, review your notes, and come back." },
+    { title: "Keep practicing!", text: "Take another look at the material and try again when you’re ready." },
+]
+
 export function scoreFeedback(score) {
-    if (score >= 90) return "Excellent work. You have a strong grasp of this material."
-    if (score >= 75) return "Good progress. Review the questions where you missed points."
-    if (score >= 50) return "Keep practicing. Use the review to see what to focus on next."
-    return "Take another look at the material and try again when you’re ready."
+    if (score >= 90) return feedback[0]
+    if (score >= 75) return feedback[1]
+    if (score >= 50) return feedback[2]
+    return feedback[3]
+}
+
+export function countResultQuestions(questions) {
+    const counts = { correct: 0, mistakes: 0, unanswered: 0 }
+    for (const { selected_option_ids: selected, correct_options: correct } of questions) {
+        if (!selected.length) counts.unanswered++
+        // Partial points do not make a multiple-choice answer fully correct.
+        else if (selected.length === correct.length && selected.every(id => correct.includes(id))) counts.correct++
+        else counts.mistakes++
+    }
+    return counts
 }
 
 const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })

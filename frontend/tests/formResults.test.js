@@ -71,6 +71,13 @@ test("feedback applies four exact score bands", () => {
     assert.equal(new Set([0, 50, 75, 90].map(results.scoreFeedback)).size, 4)
 })
 
+test("summary cards separate fully correct answers, partial answers and skipped questions", () => {
+    const make = (selected_option_ids, correct_options) => ({ selected_option_ids, correct_options })
+    assert.deepEqual(results.countResultQuestions([
+        make([2, 1], [1, 2]), make([1], [1, 2]), make([1, 2, 3], [1, 2]), make([], [2]),
+    ]), { correct: 1, mistakes: 2, unanswered: 1 })
+})
+
 test("statistics include all unique history rows and order tied times by ID", () => {
     const recent = { ...summary, id: recentId, score: 100 }
     const older = { ...summary, id: olderId, score: 0, created_at: "2026-01-01T10:00:00Z", earned_points: null, max_points: null }

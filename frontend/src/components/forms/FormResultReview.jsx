@@ -1,57 +1,143 @@
+import { useId, useLayoutEffect, useRef, useState } from "react"
+import { Check, Minus, X } from "lucide-react"
+import { Link } from "react-router-dom"
+import { Button } from "@/components/ui/button"
 import { formatTestTime } from "@/lib/formTest"
-import { formatResultScore, scoreFeedback } from "@/lib/formResults"
+import { countResultQuestions, formatResultScore, scoreFeedback } from "@/lib/formResults"
 
-export function FormResultReview({ result, heading }) {
+const unavailable = "Question details are unavailable for this attempt."
+
+function ResultSummary({ result, heading, titleId }) {
     const points = result.earned_points === null && result.max_points === null
         ? "Unavailable" : `${result.earned_points ?? "Unavailable"} / ${result.max_points ?? "Unavailable"}`
+    const feedback = scoreFeedback(result.score)
+    const counts = result.questions && countResultQuestions(result.questions)
+    const score = formatResultScore(result.score)
+    const tiles = counts && [
+        { value: counts.mistakes, label: counts.mistakes === 1 ? "Mistake" : "Mistakes", icon: X },
+        { value: counts.correct, label: "Correct", icon: Check },
+        ...(counts.unanswered ? [{ value: counts.unanswered, label: "Unanswered", icon: Minus }] : []),
+    ]
 
     return (
+        <div className="space-y-7 sm:space-y-9">
+            <h2 id={titleId} className="sr-only">{heading}</h2>
+            <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2 font-medium">
+                    <span>Success rate</span><span className="tabular-nums">{score}</span>
+                </div>
+                <div role="progressbar" aria-label="Success rate" aria-valuemin={0} aria-valuemax={100}
+                    aria-valuenow={result.score} aria-valuetext={score} className="h-1 overflow-hidden rounded-full bg-muted">
+                    <div className="h-full bg-primary" style={{ width: `${result.score}%` }} />
+                </div>
+            </div>
+            <div className="space-y-1.5 px-3 text-center">
+                <p className="text-2xl font-semibold">{feedback.title}</p>
+                <p className="mx-auto max-w-lg text-sm text-muted-foreground sm:text-base">{feedback.text}</p>
+            </div>
+            {tiles ? <div className="flex flex-wrap justify-center gap-3 sm:gap-5">
+                {tiles.map(({ value, label, icon: Icon }) => (
+                    <div key={label} className="grid min-w-23 justify-items-center gap-2 rounded-md border bg-card px-3 py-3 sm:min-w-28 sm:px-4">
+                        <Icon className="size-5" aria-hidden="true" />
+                        <span className="text-sm font-medium">{value} {label}</span>
+                    </div>
+                ))}
+            </div> : <p className="text-center text-sm text-muted-foreground">{unavailable}</p>}
+            <dl className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-center text-sm">
+                <div><dt className="text-muted-foreground">Points</dt><dd className="font-medium">{points}</dd></div>
+                <div><dt className="text-muted-foreground">Completion time</dt>
+                    <dd className="font-medium">{result.finish_time === null ? "Unavailable" : formatTestTime(result.finish_time)}</dd></div>
+            </dl>
+        </div>
+    )
+}
+
+function ResultDetails({ questions, titleId }) {
+    return (
         <div className="space-y-4">
-            <section className="space-y-3 rounded-md border bg-card p-4 sm:p-6">
-                <h2 className="text-lg font-semibold">{heading}</h2>
-                <dl className="grid gap-3 text-sm sm:grid-cols-3">
-                    <div><dt className="text-muted-foreground">Points</dt><dd className="font-medium">{points}</dd></div>
-                    <div><dt className="text-muted-foreground">Score</dt><dd className="font-medium">{formatResultScore(result.score)}</dd></div>
-                    <div><dt className="text-muted-foreground">Completion time</dt>
-                        <dd className="font-medium">{result.finish_time === null ? "Unavailable" : formatTestTime(result.finish_time)}</dd></div>
-                </dl>
-                <p className="text-sm text-muted-foreground">{scoreFeedback(result.score)}</p>
-            </section>
-            <section className="space-y-3">
-                <h2 className="text-lg font-semibold">Question review</h2>
-                {result.questions === null && <p className="rounded-md border bg-card p-4 text-sm">
-                    Question details are unavailable for this attempt.
-                </p>}
-                <ol className="space-y-3">
-                    {result.questions?.map(question => (
-                        <li key={question.id} className="space-y-3 rounded-md border bg-card p-4">
-                            <div className="flex flex-wrap items-start justify-between gap-2">
-                                <h3 className="min-w-0 break-words font-medium">{question.title}</h3>
-                                <p className="shrink-0 text-sm text-muted-foreground">{question.earned_points} / {question.max_points} points</p>
+            <h2 id={titleId} className="sr-only">Question review</h2>
+            {!questions && <p className="rounded-md border bg-card p-4 text-sm">{unavailable}</p>}
+            <ol className="space-y-6">
+                {questions?.map((question, index) => {
+                    const multiple = question.input_type === "multiple_choice"
+                    return (
+                        <li key={question.id} className="space-y-3">
+                            <div className="space-y-1">
+                                <div className="flex flex-wrap justify-between gap-x-2 text-sm text-muted-foreground">
+                                    <span>Question {index + 1} of {questions.length}</span>
+                                    <span>{question.earned_points} / {question.max_points} points</span>
+                                </div>
+                                <h3 className="break-words text-lg font-semibold">{question.title}</h3>
+                                <p className="text-sm text-muted-foreground">{multiple ? "Select multiple options" : "Pick one of the options"}</p>
+                                {!question.selected_option_ids.length && <p className="text-sm font-medium">Unanswered</p>}
                             </div>
-                            {!question.selected_option_ids.length && <p className="text-sm font-medium">Unanswered</p>}
-                            <ul className="space-y-2">
+                            <ul className="space-y-3">
                                 {question.options.map(option => {
                                     const selected = question.selected_option_ids.includes(option.id)
                                     const correct = question.correct_options.includes(option.id)
-                                    const tone = correct ? "border-primary/50 bg-primary/10" : selected ? "border-destructive/50 bg-destructive/10" : ""
+                                    const incorrect = selected && !correct
+                                    const missing = correct && !selected
+                                    const matched = correct && selected
+                                    const tone = matched ? "border-chart-3/60 bg-chart-3/10"
+                                        : (missing || incorrect) ? "border-destructive/50 bg-destructive/15" : ""
+                                    const marker = matched ? "border-chart-3 text-chart-3"
+                                        : (missing || incorrect) ? "border-destructive text-destructive" : "border-muted-foreground/60"
                                     return (
-                                        <li key={option.id} className={`space-y-1 rounded-md border p-3 text-sm ${tone}`}>
-                                            <p className="break-words font-medium">{option.answer}</p>
-                                            {option.description && <p className="break-words whitespace-pre-wrap text-muted-foreground">{option.description}</p>}
-                                            {(selected || correct) && <div className="flex flex-wrap gap-2 text-xs">
-                                                {selected && <span className="rounded-full border bg-background px-2 py-0.5">Selected</span>}
-                                                {correct && <span className="rounded-full border bg-background px-2 py-0.5">Correct answer</span>}
-                                                {selected && !correct && <span className="rounded-full border bg-background px-2 py-0.5">Incorrect answer</span>}
-                                            </div>}
+                                        <li key={option.id} className={`flex items-start gap-3 rounded-md border p-3 sm:p-4 ${tone}`}>
+                                            <span aria-hidden="true" className={`mt-0.5 grid size-4 shrink-0 place-items-center border ${marker} ${multiple ? "rounded-sm" : "rounded-full"}`}>
+                                                {matched && <Check className="size-3" />}
+                                                {(missing || incorrect) && <X className="size-3" />}
+                                            </span>
+                                            <div className="min-w-0 space-y-0.5 text-sm">
+                                                <p className="break-words font-medium">{option.answer}</p>
+                                                {option.description && <p className="break-words whitespace-pre-wrap text-muted-foreground">{option.description}</p>}
+                                                {(selected || correct) && <div className="flex flex-wrap gap-x-2 text-xs font-medium text-muted-foreground">
+                                                    {selected && <span className="sr-only">Selected</span>}
+                                                    {correct && <span className="sr-only">Correct answer</span>}
+                                                    {incorrect && <span className="sr-only">Incorrect answer</span>}
+                                                    {missing && <span>Missing answer</span>}
+                                                </div>}
+                                            </div>
                                         </li>
                                     )
                                 })}
                             </ul>
                         </li>
-                    ))}
-                </ol>
-            </section>
+                    )
+                })}
+            </ol>
         </div>
+    )
+}
+
+export function FormResultReview({ result, heading, retry }) {
+    const [details, setDetails] = useState(false)
+    const panel = useRef(null)
+    const movingFocus = useRef(false)
+    const titleId = useId()
+
+    useLayoutEffect(() => {
+        if (!movingFocus.current) return
+        movingFocus.current = false
+        panel.current?.focus()
+        panel.current?.scrollIntoView({ block: "start" })
+    }, [details])
+
+    function switchView() {
+        movingFocus.current = true
+        setDetails(value => !value)
+    }
+
+    return (
+        <section ref={panel} tabIndex={-1} aria-labelledby={titleId}
+            className="scroll-mt-24 space-y-5 focus:outline-none sm:space-y-7">
+            {details ? <ResultDetails questions={result.questions} titleId={titleId} />
+                : <ResultSummary result={result} heading={heading} titleId={titleId} />}
+            <div className="flex flex-wrap justify-center gap-2 sm:gap-4">
+                <Button type="button" variant="secondary" onClick={switchView}>{details ? "Summary" : "Detail"}</Button>
+                <Button variant="secondary" nativeButton={false} render={<Link to="/" />}>Dashboard</Button>
+                {retry}
+            </div>
+        </section>
     )
 }

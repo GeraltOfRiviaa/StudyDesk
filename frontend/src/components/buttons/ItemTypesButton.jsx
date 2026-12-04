@@ -39,7 +39,7 @@ export function ItemTypesButton({
                     <Button
                         variant="outline"
                         size={size}
-                        className="rounded-lg px-2"
+                        className="px-2"
                     >
                         <ChevronDown data-icon="inline-start" />
 

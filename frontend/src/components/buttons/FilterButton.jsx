@@ -54,7 +54,7 @@ export function FilterButton({
                     <Button
                         variant="outline"
                         size={size}
-                        className="rounded-lg px-2"
+                        className="px-2"
                         aria-label="Filters"
                         ref={filterButton}
                     >

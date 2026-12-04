@@ -15,6 +15,7 @@ import { useFormDetail, useFormLinks, useFormManagement } from "@/hooks/useFormM
 import { useTagLookup } from "@/hooks/useTagLookup"
 import { formDefaults, FormMetadataSchema, metadataPatch, rebaseFormLinks, sameFormLinks } from "@/lib/formMetadata"
 import { toast } from "@/lib/toast"
+import { withBackLocation } from "@/lib/backNavigation"
 
 const metadataFields = {
     title: "title", description: "description", minutes: "time_to_finish", seconds: "time_to_finish", tags: "tags",
@@ -85,11 +86,10 @@ function FormEditor({ detail, linkDraft, onClose }) {
     function openFormPage(page) {
         if (onClose()) {
             navigate(`/forms/${encodeURIComponent(form.id)}/${page}`, {
-                state: {
-                    librarySearch: location.pathname === "/library" ? location.search : "",
+                state: withBackLocation(location, {
                     title: form.title,
                     ...(page === "test" && { timeToFinish: form.time_to_finish }),
-                },
+                }),
             })
         }
     }
@@ -174,7 +174,8 @@ function FormEditor({ detail, linkDraft, onClose }) {
     return (
         <form noValidate onSubmit={event => handleSubmit(onSubmit)(event)} className="flex min-h-0 flex-1 flex-col" aria-busy={working}>
             <ItemModalLayout
-                header={<ItemModalHeader title={form.title} tags={tags} links={links} badgesClassName="max-h-[min(6rem,18dvh)] overflow-y-auto" />}
+                header={<ItemModalHeader title={form.title} tags={tags} links={links} titleClassName="mb-1 text-xl font-semibold sm:text-2xl"
+                    badgesClassName="max-h-[min(6rem,18dvh)] overflow-y-auto" />}
                 footer={<ItemModalFooter
                     submitLabel={saving ? "Saving…" : "Save changes"}
                     submitDisabled={working || !!review || !isDirty}
@@ -182,9 +183,20 @@ function FormEditor({ detail, linkDraft, onClose }) {
                     deleteDisabled={working || !!review}
                     onCancel={onClose}
                     cancelDisabled={working}
+                    className="flex-row flex-wrap justify-center sm:justify-center"
+                    actions={<>
+                        <Button type="button" size="sm" variant="outline" disabled={working || !!review} onClick={() => openFormPage("questions")}>
+                            Build questions
+                        </Button>
+                        <Button type="button" size="sm" variant="outline" disabled={working || !!review} onClick={() => openFormPage("results")}>
+                            View results
+                        </Button>
+                        <Button type="button" size="sm" variant="outline" disabled={working || !!review || !form.questions?.length}
+                            onClick={() => openFormPage("test")}>Take test</Button>
+                    </>}
                 />}
             >
-                <FieldGroup>
+                <FieldGroup className="mx-auto max-w-xl px-1 pb-1">
                     {review && (
                         <div className="space-y-2">
                             <p role="alert" className="text-sm">Reload the current values before trying again.</p>
@@ -208,20 +220,7 @@ function FormEditor({ detail, linkDraft, onClose }) {
                             </div>
                         ) : "Loading links…")}
                     />
-                    <div className="space-y-2">
-                        <div className="flex flex-wrap gap-2">
-                            <Button type="button" size="sm" variant="outline" disabled={working || !!review} onClick={() => openFormPage("questions")}>
-                                Build questions
-                            </Button>
-                            <Button type="button" size="sm" variant="outline" disabled={working || !!review || !form.questions?.length}
-                                onClick={() => openFormPage("test")}>Take test</Button>
-                            <Button type="button" size="sm" variant="outline" disabled={working || !!review}
-                                onClick={() => openFormPage("results")}>
-                                View results
-                            </Button>
-                        </div>
-                        {!form.questions?.length && <p className="text-sm text-muted-foreground">Add questions before taking this test.</p>}
-                    </div>
+                    {!form.questions?.length && <p className="text-sm text-muted-foreground">Add questions before taking this test.</p>}
                 </FieldGroup>
             </ItemModalLayout>
         </form>

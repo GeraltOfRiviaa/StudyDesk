@@ -148,5 +148,11 @@ export function useTestAttempt(formId, session) {
         return true
     }
 
-    return { state, signal, getStage: () => flow.current.stage, begin, select, submit, discard }
+    function restart() {
+        if (!signal.aborted && flow.current.stage === "complete") {
+            transition({ ...READY, title: flow.current.title })
+        }
+    }
+
+    return { state, signal, getStage: () => flow.current.stage, begin, select, submit, discard, restart }
 }

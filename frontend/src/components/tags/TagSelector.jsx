@@ -187,7 +187,7 @@ export function TagSelector({ value = [], onChange, allowCreate = true, disabled
                         {tag.name ? renderLabel(tag) : (
                             <span className="truncate text-sm text-muted-foreground">Tag · {tag.id.slice(-8)}</span>
                         )}
-                        <button type="button" className="shrink-0" disabled={locked}
+                        <button type="button" className="shrink-0 rounded-md" disabled={locked}
                             onClick={() => removeTag(tag.id)}
                             aria-label={`Remove ${tag.name ?? "tag"}${suffixes.has(tag.id) || !tag.name ? ` · ${suffixes.get(tag.id) ?? tag.id.slice(-8)}` : ""}`}>
                             <X className="size-3" />

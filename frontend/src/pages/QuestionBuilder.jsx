@@ -1,7 +1,8 @@
-import { useLayoutEffect, useState } from "react"
-import { Link, useBeforeUnload, useBlocker, useLocation, useOutletContext, useParams } from "react-router-dom"
-import { ArrowLeft, Plus, Trash2 } from "lucide-react"
-import { QuestionEditor, ReorderControls } from "@/components/forms/QuestionEditor"
+import { useCallback, useLayoutEffect, useState } from "react"
+import { useBeforeUnload, useBlocker, useOutletContext, useParams } from "react-router-dom"
+import { Plus } from "lucide-react"
+import { BackButton } from "@/components/ui/BackButton"
+import { QuestionEditor } from "@/components/forms/QuestionEditor"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useUser } from "@/context/AuthContext"
@@ -43,10 +44,9 @@ function useDraftNavigation(shouldWarn, working, signal) {
     return blocker
 }
 
-function BuilderEditor({ initialForm, session, signal, backTo }) {
+function BuilderEditor({ initialForm, session, signal }) {
     const [base, setBase] = useState(initialForm)
     const [questions, setQuestions] = useState(() => questionPayload(initialForm.questions))
-    const [activeId, setActiveId] = useState(() => initialForm.questions[0]?.id)
     const [ids] = useState(() => {
         const allocator = createQuestionIds()
         allocator.reserve(initialForm.questions)
@@ -61,38 +61,58 @@ function BuilderEditor({ initialForm, session, signal, backTo }) {
     const shouldWarn = dirty || review?.kind === "unknown"
     const blocker = useDraftNavigation(shouldWarn, working, signal)
     const frozen = working || review?.kind === "confirm" || review?.kind === "unknown" || review?.kind === "cleanup"
-    const active = questions.find(question => question.id === activeId)
+
+    useLayoutEffect(() => {
+        if (!error?.questionId) return
+        const card = document.getElementById(`builder-question-${error.questionId}`)
+        if (!card) return
+        // Focus after rendering the error so assistive technology can read the field and its message.
+        const target = card.querySelector("input[aria-invalid], select[aria-invalid], textarea[aria-invalid], fieldset[aria-invalid] input") ?? card
+        target.focus({ preventScroll: true })
+        card.scrollIntoView({ block: "start" })
+    }, [error])
 
     function replaceDraft(form) {
         const next = questionPayload(form.questions)
         ids.reserve(next)
         setBase(form)
         setQuestions(next)
-        setActiveId(current => next.some(question => question.id === current) ? current : next[0]?.id)
         setError(null)
     }
 
-    function edit(next) {
-        setQuestions(next)
+    const edit = useCallback(update => {
+        setQuestions(update)
         setError(null)
-    }
+    }, [])
 
-    function updateQuestion(question) {
-        edit(questions.map(item => item.id === question.id ? question : item))
-    }
+    const updateQuestion = useCallback(question => {
+        edit(current => current.map(item => item.id === question.id ? question : item))
+    }, [edit])
+
+    const addOption = useCallback(id => {
+        const option = ids.option(id)
+        edit(current => current.map(item => item.id === id ? { ...item, options: [...item.options, option] } : item))
+    }, [edit, ids])
+
+    const moveOption = useCallback((questionId, optionId, index) => {
+        edit(current => current.map(item => item.id === questionId
+            ? { ...item, options: moveFormEntry(item.options, optionId, index) } : item))
+    }, [edit])
+
+    const moveQuestion = useCallback((id, index) => {
+        edit(current => moveFormEntry(current, id, index))
+    }, [edit])
+
+    const removeQuestion = useCallback(id => {
+        edit(current => current.filter(question => question.id !== id))
+    }, [edit])
 
     function addQuestion() {
         const id = ids.question()
-        edit([...questions, {
+        const question = {
             id, title: "", input_type: "single_choice", options: [ids.option(id), ids.option(id)], correct_options: [],
-        }])
-        setActiveId(id)
-    }
-
-    function removeQuestion(id, index) {
-        const next = questions.filter(question => question.id !== id)
-        edit(next)
-        if (activeId === id) setActiveId(next[Math.min(index, next.length - 1)]?.id)
+        }
+        edit(current => [...current, question])
     }
 
     function showOutcome(result, request) {
@@ -144,7 +164,6 @@ function BuilderEditor({ initialForm, session, signal, backTo }) {
         const validation = validateQuestions(questions)
         if (validation) {
             setError(validation)
-            if (validation.questionId) setActiveId(validation.questionId)
             return
         }
         void submit({ questions: questionPayload(questions), expected_questions_version: base.questions_version, confirm: false })
@@ -157,22 +176,22 @@ function BuilderEditor({ initialForm, session, signal, backTo }) {
         else if (result) setNotice("Could not load the latest questions. Your draft is still open.")
     }
 
-    const move = (id, index) => edit(moveFormEntry(questions, id, index))
     return (
-        <section className="flex h-full flex-col overflow-y-auto rounded-md border bg-background" aria-busy={working}>
-            <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b bg-background p-4">
+        <section className="flex h-full flex-col overflow-y-auto [scrollbar-color:var(--border)_transparent]" aria-busy={working}>
+            <header className="mx-auto w-full max-w-6xl sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 bg-background p-2 sm:p-4">
                 <div className="min-w-0">
-                    <Link to={backTo} className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:underline">
-                        <ArrowLeft className="size-4" /> Back to Library
-                    </Link>
-                    <h1 className="break-words text-xl font-semibold">Build questions</h1>
-                    <p className="break-words text-sm text-muted-foreground">{base.title}</p>
+                    <BackButton />
                 </div>
                 <Button type="button" onClick={startSave} disabled={!dirty || working || !!review}>
                     {working ? "Working…" : "Save questions"}
                 </Button>
             </header>
-            <div className="mx-auto w-full max-w-6xl space-y-4 p-4">
+            <div className="mx-auto w-full max-w-3xl space-y-6 p-2 sm:p-4">
+                <div className="space-y-1">
+                    <h1 className="text-xl font-semibold">Build questions</h1>
+                    <p className="break-words text-base font-medium">{base.title}</p>
+                    {base.description && <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{base.description}</p>}
+                </div>
                 {notice && <div className="space-y-2 rounded-md border bg-card p-3 text-sm">
                     <p role="status">{notice}</p>
                     {review?.kind === "stale" && <Button type="button" variant="outline" disabled={working}
@@ -184,37 +203,19 @@ function BuilderEditor({ initialForm, session, signal, backTo }) {
                     </Button>}
                 </div>}
                 {error && !error.questionId && <p role="alert" className="text-sm text-destructive">{error.message}</p>}
-                <div className="grid items-start gap-4 md:grid-cols-[minmax(14rem,1fr)_minmax(0,2fr)]">
-                    <div className="min-w-0 space-y-3 rounded-md border bg-card p-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                            <h2 className="font-medium">Questions ({questions.length})</h2>
-                            <Button type="button" size="sm" variant="outline" onClick={addQuestion}
-                                disabled={frozen || questions.length >= MAX_QUESTIONS}><Plus /> Add question</Button>
-                        </div>
-                        {questions.length === 0 && <p className="text-sm text-muted-foreground">No questions yet.</p>}
-                        <ol className="space-y-2">
-                            {questions.map((question, index) => (
-                                <li key={question.id} className="flex flex-wrap items-center gap-1 rounded-md border p-1"
-                                    {...reorderTarget("question", index, move, frozen)}>
-                                    <Button type="button" variant={question.id === activeId ? "secondary" : "ghost"}
-                                        size="sm" className="min-w-0 flex-1 justify-start" aria-pressed={question.id === activeId}
-                                        onClick={() => setActiveId(question.id)}>
-                                        <span className="truncate">{index + 1}. {question.title.trim() || "Untitled question"}</span>
-                                    </Button>
-                                    <div className="ml-auto flex items-center">
-                                        <ReorderControls scope="question" id={question.id} index={index} count={questions.length}
-                                            label={`question ${index + 1}`} move={move} disabled={frozen} />
-                                        <Button type="button" variant="ghost" size="icon-sm" disabled={frozen}
-                                            aria-label={`Remove question ${index + 1}`} onClick={() => removeQuestion(question.id, index)}><Trash2 /></Button>
-                                    </div>
-                                </li>
-                            ))}
-                        </ol>
-                    </div>
-                    {active && <QuestionEditor key={active.id} question={active} update={updateQuestion} disabled={frozen}
-                        error={error?.questionId === active.id ? error : null}
-                        addOption={() => updateQuestion({ ...active, options: [...active.options, ids.option(active.id)] })}
-                        moveOption={(id, index) => updateQuestion({ ...active, options: moveFormEntry(active.options, id, index) })} />}
+                <ol className="space-y-6" aria-label="Questions">
+                    {questions.map((question, index) => (
+                        <li key={question.id} id={`builder-question-${question.id}`} tabIndex={-1} className="scroll-mt-20"
+                            {...reorderTarget("question", index, moveQuestion, frozen)}>
+                            <QuestionEditor question={question} position={index + 1} total={questions.length}
+                                update={updateQuestion} disabled={frozen} error={error?.questionId === question.id ? error : null}
+                                addOption={addOption} moveOption={moveOption} moveQuestion={moveQuestion} removeQuestion={removeQuestion} />
+                        </li>
+                    ))}
+                </ol>
+                <div className="flex justify-center">
+                    <Button type="button" size="icon" variant="outline" aria-label="Add question" onClick={addQuestion}
+                        disabled={frozen || questions.length >= MAX_QUESTIONS}><Plus /></Button>
                 </div>
             </div>
             {blocker.state === "blocked" && !working && <BuilderConfirmation
@@ -243,7 +244,7 @@ function BuilderEditor({ initialForm, session, signal, backTo }) {
     )
 }
 
-function BuilderPage({ id, session, backTo }) {
+function BuilderPage({ id, session }) {
     const [controller] = useState(() => new AbortController())
     const [signal] = useState(() => AbortSignal.any([controller.signal, session.signal]))
     useLayoutEffect(() => () => controller.abort(), [controller])
@@ -251,11 +252,11 @@ function BuilderPage({ id, session, backTo }) {
     const [initialForm, setInitialForm] = useState(null)
     // Start from a fresh read and let the editor own its draft across later cache updates.
     if (!initialForm && detail.isSuccess && detail.isFetchedAfterMount) setInitialForm(detail.data)
-    if (initialForm) return <BuilderEditor initialForm={initialForm} session={session} signal={signal} backTo={backTo} />
+    if (initialForm) return <BuilderEditor initialForm={initialForm} session={session} signal={signal} />
     const missing = detail.error instanceof Response && [400, 404, 422].includes(detail.error.status)
     return (
         <section className="space-y-4 p-4">
-            <Link to={backTo} className="text-sm underline">Back to Library</Link>
+            <BackButton />
             <h1 className="text-xl font-semibold">Build questions</h1>
             {missing ? <p role="alert">This form is unavailable.</p> : detail.isError ? (
                 <div className="space-y-2">
@@ -270,8 +271,6 @@ function BuilderPage({ id, session, backTo }) {
 export function QuestionBuilder() {
     const { formId } = useParams()
     const { session } = useUser()
-    const { state } = useLocation()
-    const search = typeof state?.librarySearch === "string" && state.librarySearch.startsWith("?") ? state.librarySearch : ""
     const id = formId.toLowerCase()
-    return <BuilderPage key={`${session.version}:${id}`} id={id} session={session} backTo={{ pathname: "/library", search }} />
+    return <BuilderPage key={`${session.version}:${id}`} id={id} session={session} />
 }

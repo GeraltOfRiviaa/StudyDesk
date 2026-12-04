@@ -189,6 +189,7 @@ export function LinkSelector({
 
                         <button
                             type="button"
+                            className="rounded-md"
                             onClick={() => removeLink(link)}
                             aria-label={`Remove ${link.title}`}
                             disabled={disabled}

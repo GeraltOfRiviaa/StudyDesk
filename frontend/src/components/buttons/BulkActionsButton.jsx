@@ -95,7 +95,7 @@ export function BulkActionsButton({ size, selected, itemsMode, onDeleteSettled }
                 <DropdownMenuTrigger
                     disabled={!selected.length || isPending}
                     render={
-                        <Button variant="outline" size={size} className="rounded-lg px-2">
+                        <Button variant="outline" size={size} className="px-2">
                             <ChevronDown data-icon="inline-start" />
                             Bulk actions
                         </Button>

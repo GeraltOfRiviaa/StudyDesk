@@ -11,7 +11,7 @@ export function LinkBadge({ link }) {
     return (
         <Badge
             variant="outline"
-            className={canOpen ? "gap-1 cursor-pointer hover:bg-accent" : "gap-1"}
+            className={canOpen ? "gap-1 cursor-pointer rounded-md hover:bg-accent" : "gap-1"}
             render={
                 canOpen ? <button
                     type="button"

@@ -2,12 +2,14 @@ import { useLayoutEffect, useRef, useState } from "react"
 import { Link, useBeforeUnload, useBlocker, useLocation, useOutletContext, useParams } from "react-router-dom"
 import { TestCountdown } from "@/components/forms/TestCountdown"
 import { TestQuestionnaire } from "@/components/forms/TestQuestionnaire"
+import { BackButton } from "@/components/ui/BackButton"
 import { FormResultReview } from "@/components/forms/FormResultReview"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useUser } from "@/context/AuthContext"
 import { useTestAttempt } from "@/hooks/useTestAttempt"
 import { formatTestTime } from "@/lib/formTest"
+import { withBackLocation } from "@/lib/backNavigation"
 
 const workingStages = ["starting", "submitting", "abandoning"]
 const guardedStages = [...workingStages, "active", "uncertain"]
@@ -29,8 +31,9 @@ function TestPrompt({ title, description, cancel, action, confirm }) {
     )
 }
 
-function TestPage({ id, session, library, title, timeToFinish }) {
-    const { state, signal, getStage, begin, select, submit, discard } = useTestAttempt(id, session)
+function TestPage({ id, session, location }) {
+    const { title, timeToFinish } = location.state ?? {}
+    const { state, signal, getStage, begin, select, submit, discard, restart } = useTestAttempt(id, session)
     const timer = useRef(null)
     const [submitPrompt, setSubmitPrompt] = useState(null)
     const registerLogoutGuard = useOutletContext()
@@ -81,16 +84,23 @@ function TestPage({ id, session, library, title, timeToFinish }) {
     }
 
     return (
-        <section className="h-full overflow-y-auto rounded-md border bg-background" aria-busy={working}>
-            <div className="mx-auto max-w-3xl space-y-4 p-4 sm:p-6">
+        <section className="h-full overflow-y-auto [scrollbar-color:var(--border)_transparent]" aria-busy={working}>
+            <div className="mx-auto flex min-h-full max-w-3xl flex-col gap-4 p-2 sm:p-6">
                 <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 bg-background pb-3">
-                    <div className="min-w-0 space-y-1">
-                        <Link to={library} className="text-sm text-muted-foreground hover:underline">Back to Library</Link>
-                        <h1 className="break-words text-xl font-semibold">{attempt?.title ?? state.title ?? title ?? "Take test"}</h1>
-                    </div>
-                    {stage === "active" && deadlineAt !== null && <TestCountdown ref={timer} deadlineAt={deadlineAt}
-                        onExpire={() => submitNow("timer")} />}
+                    <BackButton />
+                    {stage === "active" ? <div className="ml-auto flex items-center gap-2">
+                        {deadlineAt !== null && <TestCountdown ref={timer} deadlineAt={deadlineAt} onExpire={() => submitNow("timer")} />}
+                        <Button type="button" onClick={requestSubmit}>Submit</Button>
+                    </div> : stage === "complete" && (
+                        <Button variant="outline" nativeButton={false}
+                            render={<Link to={`/forms/${encodeURIComponent(id)}/results`}
+                                state={withBackLocation(location, { title: state.title })} />}>
+                            View results
+                        </Button>
+                    )}
                 </header>
+                {stage !== "active" && stage !== "complete" &&
+                    <h1 className="break-words text-xl font-semibold">{attempt?.title ?? state.title ?? title ?? "Take test"}</h1>}
                 {(stage === "ready" || stage === "ended") && <div className="space-y-3 rounded-md border bg-card p-4">
                     {state.message && <p role="alert" className="text-sm">{state.message}</p>}
                     {stage === "ready" && typeof timeToFinish === "number" &&
@@ -101,21 +111,16 @@ function TestPage({ id, session, library, title, timeToFinish }) {
                 {stage === "submitting" && <p role="status">Submitting answers…</p>}
                 {stage === "abandoning" && <p role="status">Discarding attempt…</p>}
                 {stage === "active" && (
-                    <>
-                        {attempt.description && <p className="whitespace-pre-wrap text-sm text-muted-foreground">{attempt.description}</p>}
+                    <div className="my-auto py-3">
                         <TestQuestionnaire key={attempt.attempt_id} questions={attempt.questions} selections={selections}
                             select={select} onSubmit={requestSubmit} />
-                    </>
+                    </div>
                 )}
                 {stage === "uncertain" && <div className="space-y-3 rounded-md border bg-card p-4">
                     <p role="alert">Could not confirm submission. Retry to check or save the same answers.</p>
                     <Button type="button" onClick={() => submitNow("retry")}>Retry submission</Button>
                 </div>}
-                {stage === "complete" && <>
-                    <Link to={`/forms/${encodeURIComponent(id)}/results`} state={{ title: state.title, librarySearch: library.search }}
-                        className="text-sm text-primary hover:underline">View results</Link>
-                    <FormResultReview result={state.result} heading="Test complete" />
-                </>}
+                {stage === "complete" && <FormResultReview result={state.result} heading="Test complete" retry={<Button type="button" onClick={restart}>Try again</Button>} />}
             </div>
             {blocker.state === "blocked" && stage === "abandoning" && <TestPrompt title="Discarding attempt"
                 description="Returning once the request finishes." />}
@@ -137,9 +142,7 @@ function TestPage({ id, session, library, title, timeToFinish }) {
 export function FormTest() {
     const { formId } = useParams()
     const { session } = useUser()
-    const { state } = useLocation()
+    const location = useLocation()
     const id = formId.toLowerCase()
-    const search = typeof state?.librarySearch === "string" && state.librarySearch.startsWith("?") ? state.librarySearch : ""
-    return <TestPage key={`${session.version}:${id}`} id={id} session={session}
-        library={{ pathname: "/library", search }} title={state?.title} timeToFinish={state?.timeToFinish} />
+    return <TestPage key={`${session.version}:${id}`} id={id} session={session} location={location} />
 }
