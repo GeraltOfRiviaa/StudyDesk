@@ -817,9 +817,14 @@ test("test taking preserves answers and makes abandonment win over the countdown
             if (!replay && receivedAt >= Date.parse(attempt.expires_at)) return send({ detail: "Attempt expired" }, 410)
             savedAttempts.add(attempt.attempt_id)
             if (rejectFirst && !replay) return send({ detail: "Result written but acknowledgement lost" }, 503)
+            const review = questions.map((question, index) => ({
+                ...question, correct_options: [question.options[0].id],
+                selected_option_ids: submissions.at(-1).body.answers.find(answer => answer.question_id === question.id)?.option_ids ?? [],
+                earned_points: index < 2 ? 1 : 0, max_points: 1,
+            }))
             send({
                 id: attempt.attempt_id, form_id: formId, earned_points: 2, max_points: 3, score: 66.67,
-                finish_time: 65, questions: [{ correct_options: ["Server-only review"] }],
+                finish_time: 65, created_at: stamp, questions: review,
             }, replay ? 200 : 201)
         })
     }
@@ -876,6 +881,7 @@ test("test taking preserves answers and makes abandonment win over the countdown
         rejectFirst = true
         await begin()
         await question("Choose two")
+        assert.equal(await text("main h2", "Question review"), false)
         assert.equal(await hasTimer(), false)
         assert.equal(await unloadIsBlocked(), true)
         assert.equal(await text('[role="progressbar"]', "Question 1 of 3"), true)
@@ -917,7 +923,10 @@ test("test taking preserves answers and makes abandonment win over the countdown
         assert.equal(await text("main dd", "2 / 3"), true)
         assert.equal(await text("main dd", "66.67%"), true)
         assert.equal(await text("main dd", "1:05"), true)
-        assert.equal(await evaluate(() => document.body.textContent.includes("Server-only review")), false)
+        assert.equal(await text("main h2", "Question review"), true)
+        assert.equal(await text("main span", "Correct answer"), true)
+        assert.equal(await text("main span", "Incorrect answer"), true)
+        assert.equal(await text("main p", "Unanswered"), true)
         await back()
         await waitFor(() => evaluate(() => location.pathname === "/library" && location.search === "?q=quiz"), "Library filters restored")
 
@@ -1007,6 +1016,205 @@ test("test taking preserves answers and makes abandonment win over the countdown
         await dialogButton("Submit test")
         await waitFor(() => at("/login"), "session expiry leaves the active test")
         assert.equal(deletions.length, 2)
+    })
+})
+
+test("Forms history publishes complete statistics and safely retries resets in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
+    timeout: 80_000,
+}, async () => {
+    const fixture = makeFixture()
+    fixture.authStatus = 401
+    const formId = id(4001)
+    const formPath = "/forms/" + formId
+    const detailPath = formPath + "/responses"
+    const historyPath = formPath + "/results"
+    const form = {
+        id: formId, title: "Exam", type: "form", tags: [], description: null, time_to_finish: null,
+        questions: [], questions_version: 2, created_at: stamp, updated_at: stamp,
+    }
+    const result = (number, score, day) => ({
+        id: id(number), form_id: formId, score, earned_points: 9, max_points: 10, finish_time: 125,
+        created_at: `2026-01-0${day}T12:00:00Z`,
+    })
+    const recent = result(4103, 90, 3)
+    const legacy = { ...result(4102, 60, 2), earned_points: null, max_points: null, finish_time: null }
+    const earliest = result(4101, 30, 1)
+    const afterConflict = result(4104, 80, 4)
+    const afterReset = result(4105, 95, 5)
+    const review = [{
+        id: 8, title: "Which number is prime?", input_type: "single_choice", earned_points: 0, max_points: 1,
+        selected_option_ids: [3], correct_options: [2],
+        options: [{ id: 2, answer: "Seven", description: "Its only divisors are one and itself." },
+            { id: 3, answer: "Nine", description: null }],
+    }]
+    let rows = [recent, legacy, earliest], revision = 4, holdCursor = true, failCursor = false, releaseCursor
+    let resetMode = "conflict", releaseReset
+    const requests = [], resets = []
+
+    function middleware(req, res, next) {
+        const url = new URL(req.url, "http://fixture")
+        if (!url.pathname.startsWith("/fixture-api/")) return next()
+        const route = url.pathname.slice("/fixture-api".length)
+        const send = (payload, status = 200) => {
+            if (res.destroyed) return
+            res.writeHead(status, { "Content-Type": "application/json" })
+            res.end(status === 204 ? undefined : JSON.stringify(payload))
+        }
+        if (route === "/library") return send({ items: [form], has_more: false, next_cursor: null })
+        if (route === formPath) return send(form)
+        if (route === detailPath && req.method === "GET") {
+            const cursor = url.searchParams.get("cursor")
+            requests.push({ cursor, revision })
+            if (cursor && (failCursor || cursor !== `older-${revision}`)) return send({ detail: "Invalid cursor" }, 422)
+            const page = cursor ? rows.slice(2) : rows.slice(0, 2)
+            const hasMore = !cursor && rows.length > 2
+            const response = { items: page, has_more: hasMore, next_cursor: hasMore ? `older-${revision}` : null, results_revision: revision }
+            if (cursor && holdCursor) {
+                releaseCursor = () => send(response)
+                return
+            }
+            return send(response)
+        }
+        if (route === detailPath && req.method === "DELETE") {
+            const expected = Number(url.searchParams.get("expected_results_revision"))
+            resets.push(expected)
+            if (resetMode === "conflict") {
+                revision++
+                rows = [afterConflict]
+                return send({ detail: { message: "Form changed", results_revision: revision } }, 409)
+            }
+            if (resetMode === "interrupted" && expected === revision) {
+                releaseReset = () => {
+                    revision++
+                    rows = []
+                    send({ detail: "Cleanup could not be confirmed" }, 503)
+                }
+                return
+            }
+            if (resetMode === "interrupted" && expected === revision - 1) return send(null, 204)
+            if (expected !== revision) return send({ detail: { message: "Form changed", results_revision: revision } }, 409)
+            revision++
+            rows = []
+            return send(null, 204)
+        }
+        if (route.startsWith(detailPath + "/")) {
+            const row = rows.find(row => row.id === route.slice(detailPath.length + 1))
+            return row ? send({ ...row, questions: row.id === legacy.id ? null : review, answers: [] }) : send({ detail: "Result not found" }, 404)
+        }
+        return fixture.middleware(req, res, next)
+    }
+
+    await withReliabilityBrowser(middleware, async ({ command, evaluate }, libraryUrl) => {
+        const go = path => command("Page.navigate", { url: new URL(path, libraryUrl).href })
+        const text = (selector, label) => evaluate((selector, label) =>
+            [...document.querySelectorAll(selector)].some(el => el.textContent.trim() === label), selector, label)
+        const see = (selector, label) => waitFor(() => text(selector, label), label)
+        const click = (selector, label) => waitFor(() => evaluate((selector, label) => {
+            const element = [...document.querySelectorAll(selector)].find(el =>
+                (label == null || el.textContent.trim() === label) && !el.matches(":disabled") && el.getClientRects().length)
+            if (!element) return false
+            element.click()
+            return true
+        }, selector, label), `click ${label ?? selector}`)
+        const modal = title => see('[data-slot="dialog-title"]', title)
+        const dialogButton = label => click('[role="dialog"] button', label)
+        const canReset = () => text("main button", "Reset results")
+        const confirmation = async () => {
+            await click("main button", "Reset results")
+            await modal("Reset results?")
+            assert.equal(await text('[data-slot="dialog-description"]',
+                "This permanently deletes all results for this form and invalidates unfinished attempts."), true)
+        }
+
+        await go(historyPath + "/" + recent.id)
+        await waitFor(() => evaluate(() => location.pathname === "/login"), "guest result review redirects")
+        fixture.authStatus = 200
+        await go("/library?q=Exam")
+        await click('button[aria-label="Open form Exam"]')
+        await modal("Exam")
+        await dialogButton("View results")
+        await see("main h2", "Attempt history")
+        await waitFor(() => releaseCursor, "second history page requested automatically")
+        await see("main td", "90%")
+        assert.equal(await text("main h2", "Statistics"), false)
+        holdCursor = false
+        releaseCursor()
+        await see("main h2", "Statistics")
+        assert.deepEqual(await evaluate(() => [...document.querySelectorAll("main dl dd")].map(el => el.textContent)), ["3", "60%", "90%"])
+        await see("main figcaption", "Score progression")
+        await waitFor(() => evaluate(() => {
+            const canvas = document.querySelector("main canvas")
+            return canvas?.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data.some((pixel, index) =>
+                index % 4 === 3 && pixel > 0)
+        }), "score progression is drawn")
+
+        await click("header button", "Toggle theme")
+        await click("[role=menuitem]", "Light")
+        await waitFor(() => evaluate(() => document.documentElement.classList.contains("light")), "history in light theme")
+        const lightStroke = await evaluate(() => getComputedStyle(document.querySelector("main canvas")).color)
+        await click("header button", "Toggle theme")
+        await click("[role=menuitem]", "Dark")
+        await waitFor(() => evaluate(() => document.documentElement.classList.contains("dark")), "history in dark theme")
+        assert.notEqual(await evaluate(() => getComputedStyle(document.querySelector("main canvas")).color), lightStroke)
+
+        await click(`main a[href="${historyPath}/${recent.id}"]`)
+        await see("main h3", "Which number is prime?")
+        await see("main span", "Correct answer")
+        await see("main span", "Selected")
+        await see("main span", "Incorrect answer")
+        await see("main dd", "2:05")
+        await click("main a", "Back to attempt history")
+        await click(`main a[href="${historyPath}/${legacy.id}"]`)
+        await see("main p", "Question details are unavailable for this attempt.")
+        await see("main dd", "Unavailable")
+        await see("main dd", "60%")
+
+        failCursor = true
+        await click("main a", "Back to attempt history")
+        await see("main button", "Reload history")
+        assert.equal(await text("main h2", "Statistics"), false)
+        assert.equal(await canReset(), false)
+        failCursor = false
+        await click("main button", "Reload history")
+        await see("main h2", "Statistics")
+
+        await confirmation()
+        await dialogButton("Cancel")
+        assert.deepEqual(resets, [])
+        await confirmation()
+        await dialogButton("Reset results")
+        await see("main [role=status]", "The result history changed. Review the latest history before confirming another reset.")
+        await see("main td", "80%")
+        assert.deepEqual(resets, [4])
+
+        resetMode = "interrupted"
+        await confirmation()
+        await dialogButton("Reset results")
+        await waitFor(() => releaseReset, "pending reset")
+        assert.equal(await evaluate(() => !![...document.querySelectorAll("main button:not(:disabled)")].find(el => el.textContent.trim() === "Reset results")), false)
+        releaseReset()
+        await see("main p", "No completed attempts yet.")
+        await see("main button", "Retry same reset")
+        assert.equal(await canReset(), false)
+        assert.deepEqual(resets, [4, 5])
+        rows = [afterReset]
+        await click("main button", "Retry same reset")
+        await see("main [role=status]", "Results reset.")
+        await see("main td", "95%")
+        assert.deepEqual(resets, [4, 5, 5])
+
+        resetMode = "success"
+        await confirmation()
+        await dialogButton("Reset results")
+        await see("main p", "No completed attempts yet.")
+        assert.equal(await canReset(), false)
+        assert.deepEqual(resets, [4, 5, 5, 6])
+        assert.equal(requests.some(entry => entry.revision === 7 && entry.cursor === null), true)
+        await click("main a", "Back to Library")
+        await waitFor(() => evaluate(() => location.pathname === "/library" && location.search === "?q=Exam"), "Library filters restored")
+        await go(historyPath + "/" + recent.id)
+        await see("main [role=alert]", "This result is unavailable. It may have been removed.")
     })
 })
 
@@ -1139,7 +1347,7 @@ test("Forms Library and metadata modals reconcile writes in Chrome", {
         assert.deepEqual(createPayloads, [{ title: "Study quiz", description: "For review", tags: [id(33)], time_to_finish: 75 }])
         assert.deepEqual(await evaluate(dialog => [...document.querySelectorAll(`${dialog} button:disabled`)]
             .map(el => el.textContent.trim()).filter(label => ["Build questions", "Take test", "View results"].includes(label)), dialog),
-        ["Take test", "View results"])
+        ["Take test"])
         await clickText(`${dialog} button`, "Save changes")
         await closed()
         assert.equal(createPayloads.length, 1)

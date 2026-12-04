@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -24,7 +24,6 @@ function FormEditor({ detail, linkDraft, onClose }) {
     const form = detail.data
     const location = useLocation()
     const navigate = useNavigate()
-    const futureActionsId = useId()
     const { registerNavigationGuard } = useItemModal()
     const { signal, isWorking, saving, deleting, save, remove } = useFormManagement(form.id)
     const currentLinks = useFormLinks(form.id)
@@ -88,7 +87,8 @@ function FormEditor({ detail, linkDraft, onClose }) {
             navigate(`/forms/${encodeURIComponent(form.id)}/${page}`, {
                 state: {
                     librarySearch: location.pathname === "/library" ? location.search : "",
-                    ...(page === "test" && { title: form.title, timeToFinish: form.time_to_finish }),
+                    title: form.title,
+                    ...(page === "test" && { timeToFinish: form.time_to_finish }),
                 },
             })
         }
@@ -215,12 +215,12 @@ function FormEditor({ detail, linkDraft, onClose }) {
                             </Button>
                             <Button type="button" size="sm" variant="outline" disabled={working || !!review || !form.questions?.length}
                                 onClick={() => openFormPage("test")}>Take test</Button>
-                            <Button type="button" size="sm" variant="outline" disabled aria-describedby={futureActionsId}>
+                            <Button type="button" size="sm" variant="outline" disabled={working || !!review}
+                                onClick={() => openFormPage("results")}>
                                 View results
                             </Button>
                         </div>
                         {!form.questions?.length && <p className="text-sm text-muted-foreground">Add questions before taking this test.</p>}
-                        <p id={futureActionsId} className="text-sm text-muted-foreground">Result history is coming in a later update.</p>
                     </div>
                 </FieldGroup>
             </ItemModalLayout>

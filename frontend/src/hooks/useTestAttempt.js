@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react"
-import { useMutation } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { abandonFormAttempt, startFormAttempt, submitFormAttempt } from "@/api/formsApi"
-import { readCompletion, readStartedAttempt, testAnswers } from "@/lib/formTest"
+import { refreshFormResults } from "@/hooks/useFormResults"
+import { readFormResult } from "@/lib/formResults"
+import { readStartedAttempt, testAnswers } from "@/lib/formTest"
 import { toast } from "@/lib/toast"
 
 const READY = { stage: "ready" }
@@ -37,9 +39,10 @@ async function responseMessage(error, fallback) {
     return typeof body?.detail === "string" ? body.detail : fallback
 }
 
-export function useTestAttempt(formId, sessionSignal) {
+export function useTestAttempt(formId, session) {
+    const queryClient = useQueryClient()
     const [scope] = useState(() => new AbortController())
-    const [signal] = useState(() => AbortSignal.any([scope.signal, sessionSignal]))
+    const [signal] = useState(() => AbortSignal.any([scope.signal, session.signal]))
     useLayoutEffect(() => () => scope.abort(), [scope])
     const [state, setState] = useState(READY)
     const flow = useRef(READY)
@@ -55,8 +58,9 @@ export function useTestAttempt(formId, sessionSignal) {
         ...mutationOptions,
         mutationFn: async ({ attemptId, answers }) => {
             const data = await submitFormAttempt(formId, attemptId, answers, { signal: requestSignal(signal) })
-            return readCompletion(data, formId, attemptId)
+            return readFormResult(data, formId, attemptId)
         },
+        onSuccess: () => { void refreshFormResults(queryClient, session, formId) },
     })
     const abandonMutation = useMutation({
         ...mutationOptions,

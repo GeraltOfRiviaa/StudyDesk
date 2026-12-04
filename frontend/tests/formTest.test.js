@@ -74,11 +74,7 @@ test("answers use stable integer IDs, omit blanks and preserve the original snap
     assert.deepEqual(testForm.testAnswers(rawAttempt.questions, {}), [])
 })
 
-test("the completion summary keeps server totals and drops review details", () => {
-    const totals = { id: attemptId, form_id: formId, earned_points: 1, max_points: 3, score: 33.33, finish_time: 65 }
-    assert.deepEqual(testForm.readCompletion({ ...totals, questions: [question], answers: [] }, formId, attemptId), totals)
-    assert.throws(() => testForm.readCompletion({ ...totals, id: formId }, formId, attemptId))
-    assert.throws(() => testForm.readCompletion({ ...totals, score: null }, formId, attemptId))
+test("formats the server-provided completion time", () => {
     assert.equal(testForm.formatTestTime(65), "1:05")
     assert.equal(testForm.formatTestTime(3605), "1:00:05")
 })

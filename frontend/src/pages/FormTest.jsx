@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react"
 import { Link, useBeforeUnload, useBlocker, useLocation, useOutletContext, useParams } from "react-router-dom"
 import { TestCountdown } from "@/components/forms/TestCountdown"
 import { TestQuestionnaire } from "@/components/forms/TestQuestionnaire"
+import { FormResultReview } from "@/components/forms/FormResultReview"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useUser } from "@/context/AuthContext"
@@ -28,21 +29,8 @@ function TestPrompt({ title, description, cancel, action, confirm }) {
     )
 }
 
-function CompletionSummary({ result }) {
-    return (
-        <div className="space-y-3 rounded-md border bg-card p-4 sm:p-6">
-            <h2 className="text-lg font-semibold">Test complete</h2>
-            <dl className="grid grid-cols-3 gap-3 text-sm">
-                <div><dt className="text-muted-foreground">Points</dt><dd className="font-medium">{result.earned_points} / {result.max_points}</dd></div>
-                <div><dt className="text-muted-foreground">Score</dt><dd className="font-medium">{result.score}%</dd></div>
-                <div><dt className="text-muted-foreground">Completion time</dt><dd className="font-medium">{formatTestTime(result.finish_time)}</dd></div>
-            </dl>
-        </div>
-    )
-}
-
 function TestPage({ id, session, library, title, timeToFinish }) {
-    const { state, signal, getStage, begin, select, submit, discard } = useTestAttempt(id, session.signal)
+    const { state, signal, getStage, begin, select, submit, discard } = useTestAttempt(id, session)
     const timer = useRef(null)
     const [submitPrompt, setSubmitPrompt] = useState(null)
     const registerLogoutGuard = useOutletContext()
@@ -123,7 +111,11 @@ function TestPage({ id, session, library, title, timeToFinish }) {
                     <p role="alert">Could not confirm submission. Retry to check or save the same answers.</p>
                     <Button type="button" onClick={() => submitNow("retry")}>Retry submission</Button>
                 </div>}
-                {stage === "complete" && <CompletionSummary result={state.result} />}
+                {stage === "complete" && <>
+                    <Link to={`/forms/${encodeURIComponent(id)}/results`} state={{ title: state.title, librarySearch: library.search }}
+                        className="text-sm text-primary hover:underline">View results</Link>
+                    <FormResultReview result={state.result} heading="Test complete" />
+                </>}
             </div>
             {blocker.state === "blocked" && stage === "abandoning" && <TestPrompt title="Discarding attempt"
                 description="Returning once the request finishes." />}

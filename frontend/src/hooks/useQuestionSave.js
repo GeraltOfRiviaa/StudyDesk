@@ -2,6 +2,7 @@ import { useRef, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { getForm, replaceFormQuestions } from "@/api/formsApi"
 import { formKey } from "@/hooks/useFormManagement"
+import { refreshFormResults } from "@/hooks/useFormResults"
 import { refreshAccountQueries } from "@/lib/accountQueries"
 import { MAX_ENTRY_ID, sameQuestions, validateQuestions } from "@/lib/questionBuilder"
 
@@ -77,6 +78,9 @@ export function useQuestionSave(id, session, readSignal) {
         setWorking(true)
         try {
             const result = await task()
+            if (result.uncertain || ["saved", "missing", "stale"].includes(result.kind)) {
+                void refreshFormResults(queryClient, session, id)
+            }
             if (readSignal.aborted) return null
             const queryKey = formKey(session.userId, id, "detail")
             if (result.form) {

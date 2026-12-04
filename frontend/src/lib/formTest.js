@@ -20,14 +20,6 @@ const startedAttempt = z.object({
         options: z.array(z.object({ id: entryId, answer: z.string(), description: z.string().nullable() })).min(2).max(MAX_OPTIONS),
     })).min(1).max(MAX_QUESTIONS),
 })
-const completion = z.object({
-    id: objectId,
-    form_id: objectId,
-    earned_points: z.number().int().nonnegative(),
-    max_points: z.number().int().positive(),
-    score: z.number().min(0).max(100),
-    finish_time: z.number().int().nonnegative(),
-})
 
 export function readStartedAttempt(data, formId, sentAt, receivedAt) {
     const attempt = startedAttempt.parse(data)
@@ -42,15 +34,6 @@ export function readStartedAttempt(data, formId, sentAt, receivedAt) {
         throw new Error("Start returned invalid timing")
     }
     return { attempt, deadlineAt: duration === null ? null : start + duration }
-}
-
-export function readCompletion(data, formId, attemptId) {
-    // Keep only summary fields. The submission response also contains the detailed review.
-    const result = completion.parse(data)
-    if (result.form_id !== formId || result.id !== attemptId || result.earned_points > result.max_points) {
-        throw new Error("Submission returned an invalid result")
-    }
-    return result
 }
 
 export function testAnswers(questions, selections) {
