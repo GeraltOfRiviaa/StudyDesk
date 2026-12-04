@@ -83,10 +83,13 @@ function FormEditor({ detail, linkDraft, onClose }) {
         onClose()
     }
 
-    function openBuilder() {
+    function openFormPage(page) {
         if (onClose()) {
-            navigate(`/forms/${encodeURIComponent(form.id)}/questions`, {
-                state: { librarySearch: location.pathname === "/library" ? location.search : "" },
+            navigate(`/forms/${encodeURIComponent(form.id)}/${page}`, {
+                state: {
+                    librarySearch: location.pathname === "/library" ? location.search : "",
+                    ...(page === "test" && { title: form.title, timeToFinish: form.time_to_finish }),
+                },
             })
         }
     }
@@ -207,16 +210,17 @@ function FormEditor({ detail, linkDraft, onClose }) {
                     />
                     <div className="space-y-2">
                         <div className="flex flex-wrap gap-2">
-                            <Button type="button" size="sm" variant="outline" disabled={working || !!review} onClick={openBuilder}>
+                            <Button type="button" size="sm" variant="outline" disabled={working || !!review} onClick={() => openFormPage("questions")}>
                                 Build questions
                             </Button>
-                            {["Take test", "View results"].map(label => (
-                                <Button key={label} type="button" size="sm" variant="outline" disabled aria-describedby={futureActionsId}>
-                                    {label}
-                                </Button>
-                            ))}
+                            <Button type="button" size="sm" variant="outline" disabled={working || !!review || !form.questions?.length}
+                                onClick={() => openFormPage("test")}>Take test</Button>
+                            <Button type="button" size="sm" variant="outline" disabled aria-describedby={futureActionsId}>
+                                View results
+                            </Button>
                         </div>
-                        <p id={futureActionsId} className="text-sm text-muted-foreground">Test taking and results are coming in later updates.</p>
+                        {!form.questions?.length && <p className="text-sm text-muted-foreground">Add questions before taking this test.</p>}
+                        <p id={futureActionsId} className="text-sm text-muted-foreground">Result history is coming in a later update.</p>
                     </div>
                 </FieldGroup>
             </ItemModalLayout>

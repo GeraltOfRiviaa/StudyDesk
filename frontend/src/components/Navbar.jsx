@@ -18,8 +18,8 @@ import {ModeToggle} from '@/components/ThemeToggle'
 function Navbar({ canLogout }) {
     const { user, loading, session, logout } = useUser()
     async function handleLogout() {
-        if (canLogout?.() === false) return
         try {
+            if (await canLogout?.() === false || session.signal.aborted) return
             await logout(session)
         } catch {
             if (!session.signal.aborted) toast.add({ title: "Could not confirm logout. Try again.", type: "error" })

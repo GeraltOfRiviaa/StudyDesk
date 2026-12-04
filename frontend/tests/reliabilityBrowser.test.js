@@ -749,6 +749,267 @@ test("question builder protects drafts and reconciles versioned saves in Chrome"
     })
 })
 
+test("test taking preserves answers and makes abandonment win over the countdown in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
+    timeout: 95_000,
+}, async () => {
+    const fixture = makeFixture()
+    fixture.authStatus = 401
+    const formId = id(3001)
+    const emptyId = id(3002)
+    const formPath = "/forms/" + formId
+    const makeOption = (id, answer, description = null) => ({ id, answer, description })
+    const questions = [
+        { id: 22, title: "Choose two", input_type: "multiple_choice",
+            options: [makeOption(8, "Beta", "This is the answer description."), makeOption(3, "Alpha"), makeOption(1, "Gamma")] },
+        { id: 10, title: "Is this true?", input_type: "true_false", options: [makeOption(2, "False"), makeOption(1, "True")] },
+        { id: 40, title: "Choose one", input_type: "single_choice", options: [makeOption(9, "Second"), makeOption(4, "First")] },
+    ]
+    const form = {
+        id: formId, title: "Test quiz", type: "form", tags: [], description: null, time_to_finish: null,
+        questions, questions_version: 2, created_at: stamp, updated_at: stamp,
+    }
+    const empty = { ...form, id: emptyId, title: "Empty quiz", questions: [] }
+    const starts = [], submissions = [], deletions = []
+    const savedAttempts = new Set()
+    let duration = null, holdDelete = false, rejectFirst = false, submitError, releaseDelete
+
+    function middleware(req, res, next) {
+        const url = new URL(req.url, "http://fixture")
+        if (!url.pathname.startsWith("/fixture-api/")) return next()
+        const route = url.pathname.slice("/fixture-api".length)
+        const send = (payload, status = 200) => {
+            if (res.destroyed) return
+            res.writeHead(status, { "Content-Type": "application/json" })
+            res.end(status === 204 ? undefined : JSON.stringify(payload))
+        }
+        if (route === "/library") return send({ items: [empty, form], has_more: false })
+        if (route === formPath || route === "/forms/" + emptyId) return send(route === formPath ? form : empty)
+        if (route === "/forms/" + emptyId + "/attempts") return send({ detail: "No questions" }, 409)
+        if (route === formPath + "/attempts" && req.method === "POST") {
+            const now = Date.now()
+            const current = {
+                attempt_id: id(3100 + starts.length), form_id: formId, title: form.title, description: "Test description",
+                questions_version: 2, started_at: new Date(now).toISOString(),
+                deadline: duration === null ? null : new Date(now + duration).toISOString(),
+                expires_at: new Date(now + (duration === null ? 86_400_000 : duration + 10_000)).toISOString(), questions,
+            }
+            starts.push(current)
+            return send(current, 201)
+        }
+        const attempt = starts.find(item => route.startsWith(formPath + "/attempts/" + item.attempt_id))
+        if (!attempt) return fixture.middleware(req, res, next)
+        if (req.method === "DELETE") {
+            deletions.push(attempt.attempt_id)
+            if (holdDelete) {
+                releaseDelete = (status = 204) => send({}, status)
+                return
+            }
+            return send(null, 204)
+        }
+        let body = ""
+        req.on("data", chunk => { body += chunk })
+        req.on("end", () => {
+            const replay = savedAttempts.has(attempt.attempt_id)
+            const receivedAt = Date.now()
+            submissions.push({ attemptId: attempt.attempt_id, body: JSON.parse(body), receivedAt })
+            if (submitError) return send({ detail: submitError.detail }, submitError.status)
+            if (!replay && receivedAt >= Date.parse(attempt.expires_at)) return send({ detail: "Attempt expired" }, 410)
+            savedAttempts.add(attempt.attempt_id)
+            if (rejectFirst && !replay) return send({ detail: "Result written but acknowledgement lost" }, 503)
+            send({
+                id: attempt.attempt_id, form_id: formId, earned_points: 2, max_points: 3, score: 66.67,
+                finish_time: 65, questions: [{ correct_options: ["Server-only review"] }],
+            }, replay ? 200 : 201)
+        })
+    }
+
+    await withReliabilityBrowser(middleware, async ({ command, evaluate }, libraryUrl) => {
+        const testPath = formPath + "/test"
+        const go = path => command("Page.navigate", { url: new URL(path, libraryUrl).href })
+        const at = pathname => evaluate(pathname => location.pathname === pathname, pathname)
+        const text = (selector, label) => evaluate((selector, label) =>
+            [...document.querySelectorAll(selector)].some(element => element.textContent.trim() === label), selector, label)
+        const click = (selector, label) => waitFor(() => evaluate((selector, label) => {
+            const element = [...document.querySelectorAll(selector)].find(el =>
+                (label == null || el.textContent.trim() === label) && !el.matches(":disabled") && el.getClientRects().length)
+            if (!element) return false
+            element.click()
+            return true
+        }, selector, label), `click ${label ?? selector}`)
+        const dialog = title => waitFor(() => text('[data-slot="dialog-title"]', title), title)
+        const main = label => click("main button", label)
+        const dialogButton = label => click('[role="dialog"] button', label)
+        const back = () => click("main a", "Back to Library")
+        const question = title => waitFor(() => text("fieldset[data-active] legend", title), title)
+        const begin = () => main("Begin test")
+        const hasTimer = () => evaluate(() => !!document.querySelector('[role="timer"]'))
+        const choose = id => click(`fieldset[data-active] input[value="${id}"]`)
+        const selection = () => evaluate(() => [...document.querySelectorAll("fieldset[data-active] input:checked")].map(el => el.value))
+        const completed = () => waitFor(() => text("main h2", "Test complete"), "completion summary")
+        const unloadIsBlocked = () => evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })))
+        const loggedOut = () => fixture.requests.filter(request => request.route === "/auth/logout").length
+        const startFromLibrary = async () => {
+            await click('button[aria-label="Open form Test quiz"]')
+            await dialog("Test quiz")
+            await dialogButton("Take test")
+            await waitFor(() => at(testPath), "test route")
+        }
+        const pastDeadline = async attempt => {
+            await sleep(Math.max(0, Date.parse(attempt.deadline) - Date.now() + 350))
+            await evaluate(() => window.dispatchEvent(new Event("focus")))
+        }
+
+        await go(testPath)
+        await waitFor(() => at("/login"), "guest is redirected")
+        assert.equal(starts.length, 0)
+        fixture.authStatus = 200
+        await go("/library?q=quiz")
+        await click('button[aria-label="Open form Empty quiz"]')
+        await dialog("Empty quiz")
+        assert.equal(await evaluate(() =>
+            [...document.querySelectorAll('[role="dialog"] button:disabled')].some(el => el.textContent.trim() === "Take test")), true)
+        await dialogButton("Cancel")
+        await startFromLibrary()
+        assert.equal(starts.length, 0)
+        assert.equal(await unloadIsBlocked(), false)
+        rejectFirst = true
+        await begin()
+        await question("Choose two")
+        assert.equal(await hasTimer(), false)
+        assert.equal(await unloadIsBlocked(), true)
+        assert.equal(await text('[role="progressbar"]', "Question 1 of 3"), true)
+        assert.equal(await text("fieldset[data-active] span", "This is the answer description."), true)
+        assert.deepEqual(await evaluate(() =>
+            [...document.querySelectorAll("fieldset[data-active] input")].map(input => [input.type, input.value])),
+        [["checkbox", "8"], ["checkbox", "3"], ["checkbox", "1"]])
+        await choose(8)
+        await choose(3)
+        await main("Next")
+        await question("Is this true?")
+        await main("Next")
+        await question("Choose one")
+        await choose(9)
+        await choose(4)
+        assert.deepEqual(await selection(), ["4"])
+        await main("Clear answer")
+        assert.deepEqual(await selection(), [])
+        await main("Previous")
+        await question("Is this true?")
+        assert.equal(await evaluate(() => document.querySelector("fieldset[data-active] input").type), "radio")
+        await choose(2)
+        await main("Previous")
+        await question("Choose two")
+        assert.deepEqual(await selection(), ["8", "3"])
+        await main("Submit")
+        await dialog("Submit test?")
+        assert.equal(await text('[data-slot="dialog-description"]', "1 question is unanswered."), true)
+        await dialogButton("Cancel")
+        assert.equal(submissions.length, 0)
+        await main("Submit")
+        await dialogButton("Submit test")
+        await waitFor(() => text("main button", "Retry submission"), "uncertain submission")
+        assert.deepEqual(submissions[0].body, { answers: [{ question_id: 22, option_ids: [8, 3] }, { question_id: 10, option_ids: [2] }] })
+        await main("Retry submission")
+        await completed()
+        assert.deepEqual(submissions[1].body, submissions[0].body)
+        assert.equal(submissions[1].attemptId, submissions[0].attemptId)
+        assert.equal(await text("main dd", "2 / 3"), true)
+        assert.equal(await text("main dd", "66.67%"), true)
+        assert.equal(await text("main dd", "1:05"), true)
+        assert.equal(await evaluate(() => document.body.textContent.includes("Server-only review")), false)
+        await back()
+        await waitFor(() => evaluate(() => location.pathname === "/library" && location.search === "?q=quiz"), "Library filters restored")
+
+        duration = 1_800
+        await startFromLibrary()
+        await begin()
+        await waitFor(hasTimer, "timed attempt")
+        await evaluate(() => history.back())
+        await dialog("Discard this test attempt?")
+        await dialogButton("Cancel")
+        await waitFor(() => at(testPath), "canceled browser Back")
+        await main("Submit")
+        await dialog("Submit test?")
+        await waitFor(() => text("main button", "Retry submission"), "timer submits during manual confirmation")
+        const automatic = submissions.at(-1)
+        assert.equal(automatic.attemptId, starts.at(-1).attempt_id)
+        assert.deepEqual(automatic.body, { answers: [] })
+        assert.ok(automatic.receivedAt >= Date.parse(starts.at(-1).deadline) - 200)
+        assert.ok(automatic.receivedAt < Date.parse(starts.at(-1).expires_at))
+        assert.equal(submissions.filter(entry => entry.attemptId === automatic.attemptId).length, 1)
+        assert.deepEqual(deletions, [])
+        // A saved response can still be replayed after its temporary attempt expires.
+        await sleep(Math.max(0, Date.parse(starts.at(-1).expires_at) - Date.now() + 50))
+        await main("Retry submission")
+        await completed()
+        assert.deepEqual(submissions.at(-1).body, automatic.body)
+        assert.equal(submissions.at(-1).attemptId, automatic.attemptId)
+        assert.ok(submissions.at(-1).receivedAt >= Date.parse(starts.at(-1).expires_at))
+        rejectFirst = false
+        const beforeAbandon = submissions.length
+        await back()
+        await waitFor(() => at("/library"), "return from summary")
+
+        holdDelete = true
+        await startFromLibrary()
+        await begin()
+        await waitFor(hasTimer, "timed attempt to abandon")
+        await back()
+        await dialog("Discard this test attempt?")
+        await dialogButton("Discard and leave")
+        await waitFor(() => releaseDelete, "pending DELETE")
+        assert.equal(await hasTimer(), false)
+        await pastDeadline(starts.at(-1))
+        assert.equal(deletions.at(-1), starts.at(-1).attempt_id)
+        assert.equal(submissions.length, beforeAbandon)
+        releaseDelete()
+        releaseDelete = undefined
+        await waitFor(() => at("/library"), "navigation after abandonment")
+
+        await startFromLibrary()
+        await begin()
+        await waitFor(hasTimer, "timed attempt before logout")
+        await evaluate(() => { window.confirm = () => true })
+        await click('header button:has([data-slot="avatar"])')
+        await click("[role=menuitem]", "Logout")
+        await waitFor(() => releaseDelete, "logout waits for deletion")
+        assert.equal(loggedOut(), 0)
+        assert.equal(await hasTimer(), false)
+        await pastDeadline(starts.at(-1))
+        assert.equal(submissions.length, beforeAbandon)
+        releaseDelete(503)
+        await waitFor(() => at("/login"), "logout after unconfirmed abandonment")
+        assert.equal(loggedOut(), 1)
+        assert.deepEqual(deletions, starts.slice(2).map(item => item.attempt_id))
+
+        fixture.authStatus = 200
+        duration = null
+        for (const [status, detail] of [[409, "The form's questions changed. Start a new attempt."],
+            [410, "This test attempt has expired."]]) {
+            submitError = { status, detail }
+            await go(testPath)
+            const prior = starts.length
+            await waitFor(() => text("main button", "Begin test"), "direct visit needs Begin")
+            assert.equal(starts.length, prior)
+            await begin()
+            await question("Choose two")
+            await main("Submit")
+            await dialogButton("Submit test")
+            await waitFor(() => text("main [role=alert]", detail), "definitive submission failure")
+            assert.equal(await unloadIsBlocked(), false)
+        }
+        await main("Start a new attempt")
+        await question("Choose two")
+        submitError = { status: 401, detail: "Session expired" }
+        fixture.authStatus = 401
+        await main("Submit")
+        await dialogButton("Submit test")
+        await waitFor(() => at("/login"), "session expiry leaves the active test")
+        assert.equal(deletions.length, 2)
+    })
+})
+
 test("Forms Library and metadata modals reconcile writes in Chrome", {
     skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
     timeout: 65_000,

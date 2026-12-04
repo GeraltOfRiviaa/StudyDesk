@@ -8,8 +8,9 @@ import { Login } from './pages/Login'
 import { Register } from './pages/Register';
 import { ChangePassword } from './pages/ChangePassword';
 import { QuestionBuilder } from './pages/QuestionBuilder'
+import { FormTest } from './pages/FormTest'
 
-// The data router supports blocking navigation while the question builder has a draft.
+// The data router supports blocking navigation for drafts and active tests.
 const router = createBrowserRouter(createRoutesFromElements(
   <>
     <Route path="/login" element={<Login />} />
@@ -18,6 +19,7 @@ const router = createBrowserRouter(createRoutesFromElements(
       <Route path="/" element={<Home />} />
       <Route path="/library" element={<Library />} />
       <Route path="/forms/:formId/questions" element={<QuestionBuilder />} />
+      <Route path="/forms/:formId/test" element={<FormTest />} />
       <Route path="/settings" element={<Settings />} />
       <Route path="/settings/change/password" element={<ChangePassword />} />
     </Route>
