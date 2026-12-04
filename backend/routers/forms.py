@@ -1,0 +1,91 @@
+import logging
+from typing import Annotated, Literal
+
+from bson import ObjectId
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pymongo import ReturnDocument
+from pymongo.errors import PyMongoError
+
+from core.collections import ITEM_COLLECTIONS
+from core.items import delete_item, get_item, prepare_item_create, prepare_item_update
+from core.pagination import HAS_MORE_HEADER, NEXT_CURSOR_HEADER
+from core.search import ItemSort, TagMatch, filtered_item_page
+from core.security import get_account_writer, get_current_user
+from database import db
+from models.form import EmptyFormCreate, FormCreated, FormListItem, FormMetadataUpdate, FormPublic
+from models.types import PyObjectId, Title, TypesEnum
+from models.users import UserPublic
+
+
+router = APIRouter(prefix="/forms", tags=["Forms"])
+logger = logging.getLogger(__name__)
+forms_collection = db[ITEM_COLLECTIONS[TypesEnum.form]]
+
+
+@router.post("/", status_code=201, response_model=FormCreated)
+async def create_form(data: EmptyFormCreate, user: UserPublic = Depends(get_account_writer)):
+    doc = await prepare_item_create(user.id, data.title, data.tags)
+    doc.update(
+        description=data.description,
+        time_to_finish=data.time_to_finish,
+        questions=[],
+        questions_version=1,
+    )
+    result = await forms_collection.insert_one(doc)
+    return {"inserted_id": result.inserted_id}
+
+
+@router.get("/", response_model=list[FormListItem], responses={200: {"headers": {
+    HAS_MORE_HEADER: {"description": "Whether another page exists", "schema": {"type": "boolean"}},
+    NEXT_CURSOR_HEADER: {"description": "Cursor for the next page, when available", "schema": {"type": "string"}},
+}}})
+async def list_forms(
+    response: Response,
+    q: Annotated[Title | None, Query()] = None,
+    ids: Annotated[list[PyObjectId] | None, Query(max_length=100)] = None,
+    tags: Annotated[list[PyObjectId] | None, Query(max_length=100)] = None,
+    match: TagMatch | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    cursor: str | None = None,
+    sort: ItemSort = "updated_at",
+    order: Literal["asc", "desc"] = "desc",
+    user: UserPublic = Depends(get_current_user),
+):
+    docs, next_cursor = await filtered_item_page(
+        user.id, [ITEM_COLLECTIONS[TypesEnum.form]], q, ids, tags, match, limit, cursor, sort, order,
+    )
+    response.headers[HAS_MORE_HEADER] = str(next_cursor is not None).lower()
+    if next_cursor is not None:
+        response.headers[NEXT_CURSOR_HEADER] = next_cursor
+    return docs
+
+
+@router.get("/{form_id}", response_model=FormPublic)
+async def get_form(form_id: PyObjectId, user: UserPublic = Depends(get_current_user)):
+    return await get_item(user.id, TypesEnum.form, form_id, not_found_detail="Form not found")
+
+
+@router.patch("/{form_id}", response_model=FormPublic)
+async def update_form(form_id: PyObjectId, data: FormMetadataUpdate, user: UserPublic = Depends(get_account_writer)):
+    query = {"_id": ObjectId(form_id), "user_id": ObjectId(user.id)}
+    # Check ownership before looking up supplied tag IDs so unavailable forms always return 404.
+    if data.tags and await forms_collection.find_one(query, {"_id": 1}) is None:
+        raise HTTPException(status_code=404, detail="Form not found")
+    changes = await prepare_item_update(user.id, data)
+    result = await forms_collection.find_one_and_update(query, {"$set": changes}, return_document=ReturnDocument.AFTER)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Form not found")
+    return result
+
+
+@router.delete("/{form_id}")
+async def delete_form(form_id: PyObjectId, user: UserPublic = Depends(get_account_writer)):
+    try:
+        deleted = await delete_item(user.id, TypesEnum.form, form_id, not_found_detail="Form not found")
+    except PyMongoError:
+        logger.exception("Form deletion interrupted for user %s, form %s", user.id, form_id)
+        raise HTTPException(
+            status_code=503,
+            detail="Form deletion was interrupted. Some dependencies may already be deleted. Retry to finish.",
+        ) from None
+    return {"deleted": deleted}

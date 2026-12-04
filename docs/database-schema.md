@@ -11,7 +11,7 @@ This document transcribes the MongoDB database design diagram. It is a design re
 | `archive` | `files` |
 | `master_tags` | `tags` |
 
-The diagram's container types are `note`, `archive`, `calendar`, and `form`. The current item and planned container models use `note`, `file`, `event`, and `form`. Users, notes, files, tags, and links have implemented API workflows. Collections for planned features have baseline indexes.
+The diagram's container types are `note`, `archive`, `calendar`, and `form`. The current item and planned container models use `note`, `file`, `event`, and `form`. Users, notes, files, forms, tags, and links have implemented API workflows. Collections for planned features have baseline indexes.
 
 ## Collections
 
@@ -94,7 +94,7 @@ Only `title` and `tags` are user-editable. Public file models omit `storage_path
 
 ### form_responses
 
-Separate collection; each document represents one completed test attempt. Responses are not embedded in forms.
+Each document in this separate collection represents one completed attempt. CP2 implements cleanup of stored responses. API workflows for taking tests and recording attempts are deferred.
 
 | Field | Type | Description |
 |---|---|---|
@@ -231,10 +231,10 @@ The FastAPI lifespan initializes these 17 secondary indexes on nine collections.
 | `links` | `links_pair_unique` | `user_id: 1, item_a_type: 1, item_a_id: 1, item_b_type: 1, item_b_id: 1` | Unique canonical typed pairs and left-endpoint lookups through the prefix |
 | `links` | `links_owner_b` | `user_id: 1, item_b_type: 1, item_b_id: 1` | Right-endpoint lookups for bidirectional reads and cleanup |
 | `containers` | `containers_owner_filter_tags` | `user_id: 1, filter_tags: 1` | Owner-prefix retrieval and owner-scoped tag reference cleanup |
-| `form_responses` | `form_responses_owner_form_created` | `user_id: 1, form_id: 1, created_at: -1` | Planned owner/form response history and owner-scoped cleanup |
+| `form_responses` | `form_responses_owner_form_created` | `user_id: 1, form_id: 1, created_at: -1` | Owner-scoped cleanup and future response history |
 | `form_responses` | `form_responses_form` | `form_id: 1` | Form dependency checks and cleanup by form ID, which is outside the owner prefix |
 
-Only the two user identity indexes and the canonical link pair index are unique. Startup creates missing collections as empty, indexed collections. Events, forms, containers, and form responses receive baseline indexes ahead of their dedicated features.
+Only the two user identity indexes and the canonical link pair index are unique. Startup creates missing collections as empty, indexed collections. Forms CRUD and response cleanup use the existing baseline indexes.
 
 MongoDB indexes the individual values of each `tags` or `filter_tags` array. These multikey indexes can narrow membership queries. Multi-tag and exact-array filters may still require fetching and checking documents. For owner-only Library reads sorted by `updated_at`, each collection applies the cursor and limits its sorted results to one page plus one row. The final global sort after `$unionWith` merges the candidates in date, type, and ID order.
 
@@ -251,7 +251,9 @@ The following rules supplement the diagram; they are not claims that future feat
 - Shared creation and update helpers can prepare common fields; type-specific routers remain responsible for validation and persistence of their own fields. Never allow updates to change ownership, IDs or creation timestamps.
 - Scope item retrieval, modification and deletion to the authenticated user.
 - Links are bidirectional. Remove links referencing deleted items on either side.
-- Deleting a form must also remove its associated response documents. Embedded questions and options disappear with the form itself.
+- Form creation stores an empty questions array and sets `questions_version` to `1`. Metadata updates preserve both the stored questions and the version, along with existing responses.
+- Individual and bulk form deletion check for responses with an inconsistent owner before writing. They then delete owned typed links and responses before deleting the form. Embedded questions and options disappear with the form itself.
+- Account deletion checks owned form IDs in batches of 100 before starting cleanup. It purges owned links and responses before forms and deletes the account record last. A multi-collection deletion can partially succeed. Retry after a `503` to finish cleanup.
 - Form editing and test-taking must use appropriate separate response models/projections. Never expose correct answers in test-taking responses.
 - Individual, bulk, and account deletion use the shared file deletion service to remove the stored binary, associated links, and metadata. Recovery retries interrupted deletions.
 - Event reminders are embedded in the diagram; any future external scheduled jobs will require separate cleanup.

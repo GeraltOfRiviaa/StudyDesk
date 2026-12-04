@@ -102,19 +102,42 @@ class FormCreate(FormBase):
     questions: Questions = Field(default_factory=list)
 
 
-class FormUpdate(UpdateModel):
+class EmptyFormCreate(FormCreate):
+    questions: list[Question] = Field(default_factory=list, max_length=0)
+
+
+class FormMetadataUpdate(UpdateModel):
     # Omitted fields stay out of the update. Explicit nulls only clear optional fields.
     title: FormTitle = Field(default_factory=lambda: None)
     description: FormDescription | None = None
-    questions: Questions = Field(default_factory=lambda: None)
     tags: Tags = Field(default_factory=lambda: None)
     time_to_finish: TimeToFinish | None = None
 
 
-class FormDB(FormBase):
-    id: PyObjectId = Field(validation_alias=AliasChoices("_id", "id"), serialization_alias="_id")
-    user_id: PyObjectId
+class FormUpdate(FormMetadataUpdate):
+    questions: Questions = Field(default_factory=lambda: None)
+
+
+class FormListItem(BaseModel):
+    id: PyObjectId = Field(validation_alias=AliasChoices("_id", "id"))
+    title: FormTitle
+    tags: Tags
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+
+
+class FormPublic(FormBase):
+    id: PyObjectId = Field(validation_alias=AliasChoices("_id", "id"))
     questions: StoredQuestions
     questions_version: QuestionsVersion = 1
     created_at: AwareDatetime
     updated_at: AwareDatetime
+
+
+class FormDB(FormPublic):
+    id: PyObjectId = Field(validation_alias=AliasChoices("_id", "id"), serialization_alias="_id")
+    user_id: PyObjectId
+
+
+class FormCreated(BaseModel):
+    inserted_id: PyObjectId

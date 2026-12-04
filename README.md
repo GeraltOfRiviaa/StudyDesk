@@ -161,6 +161,20 @@ Clients of `GET /notes/` still receive a JSON array. Check `X-Has-More` and pass
 
 Cursor ordering is stable while the data is unchanged. Editing an item's sort value between requests can move it across a page boundary. Run the backend suite against disposable MongoDB and `node --test tests/libraryPagination.test.js` from `frontend` to rerun the pagination regressions.
 
+### Forms API
+
+Forms V1 CP2 adds authenticated form CRUD. Forms appear in `/library` by default and can be selected with `collections=forms`. They also participate in Tags, Links, and bulk actions.
+
+| Endpoint | Behavior |
+| --- | --- |
+| `POST /forms/` | Create an empty form at question version `1`. Send a title and optional description, tags, and time limit. Omit `questions` or send `[]`. Returns `201` with `inserted_id`. |
+| `GET /forms/` | List lightweight rows with the same filters, sorting, and cursor headers as Notes. The default page size is 50 and the maximum is 100. |
+| `GET /forms/{form_id}` | Get the owned form, including its stored questions and question version. |
+| `PATCH /forms/{form_id}` | Update metadata and preserve existing questions, the question version, and responses. Omitted fields keep their values. Use `null` to clear the description or time limit and `[]` to clear tags. |
+| `DELETE /forms/{form_id}` | Remove the owned form and its links and responses. Returns `{"deleted": 1}`. |
+
+Individual routes return `404` for missing or foreign-owned forms. Individual, bulk, and account deletion return `409` before cleanup if a response for an owned form has an inconsistent owner. A cleanup interruption can return `503` after some dependent data has been removed. Retry the deletion to finish. Question editing, test-taking, scoring, attempt history, and the Forms UI are deferred.
+
 ### Frontend reliability checks
 
 The note and Library tag pickers search all pages. Filters apply as selections change. An inline tag is saved independently of the note, so closing the note leaves the tag available.
@@ -200,7 +214,7 @@ b2C8Rr6hs
 
 ## Project status
 
-The app currently supports password authentication, the Library, Notes, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. The Files API is active. The dedicated Files UI, Events, Forms, Dashboard containers, and Google sign-in are planned. The [audit reconciliation](docs/technical-audit-reconciliation.md) records the status of Checkpoints 1–6. The [progress journal](docs/progress.md) and design examples below describe the broader project.
+The app currently supports password authentication, the Library, Notes, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. The Files API and Forms CRUD API are active. The dedicated Files UI, Events, the Forms UI and test-taking workflow, Dashboard containers, and Google sign-in are planned. The [audit reconciliation](docs/technical-audit-reconciliation.md) records the status of Checkpoints 1–6. The [progress journal](docs/progress.md) and design examples below describe the broader project.
 
 
 
