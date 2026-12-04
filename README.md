@@ -173,7 +173,18 @@ Forms V1 CP2 adds authenticated form CRUD. Forms appear in `/library` by default
 | `PATCH /forms/{form_id}` | Update metadata and preserve existing questions, the question version, and responses. Omitted fields keep their values. Use `null` to clear the description or time limit and `[]` to clear tags. |
 | `DELETE /forms/{form_id}` | Remove the owned form and its links and responses. Returns `{"deleted": 1}`. |
 
-Individual routes return `404` for missing or foreign-owned forms. Individual, bulk, and account deletion return `409` before cleanup if a response for an owned form has an inconsistent owner. A cleanup interruption can return `503` after some dependent data has been removed. Retry the deletion to finish. Question editing, test-taking, scoring, attempt history, and the Forms UI are deferred.
+Individual routes return `404` for missing or foreign-owned forms. Individual, bulk, and account deletion return `409` before cleanup if a response for an owned form has an inconsistent owner. A cleanup interruption can return `503` after some dependent data has been removed. Retry the deletion to finish.
+
+#### Starting a test
+
+Send an authenticated `POST /forms/{form_id}/attempts` without a request body. An owned, nonempty form returns `201` with `attempt_id`, `form_id`, `title`, `description`, `questions_version`, `started_at`, `deadline`, `expires_at`, and the shuffled `questions`. Question and option IDs stay stable. The attempt includes only question IDs, titles, input types, and options with their IDs, answer text, and optional descriptions.
+
+- Timed attempts return a `deadline` for the client timer and an `expires_at` 10 seconds later for CP4 submission. The timer will trigger automatic submission at the deadline.
+- Untimed attempts return `deadline: null` and expire 24 hours after starting. Metadata edits leave the stored times for existing attempts intact.
+- Starting an empty form returns `409`. Missing or foreign-owned forms return `404`. An unconfirmed attempt write returns `503`. A retry starts a new attempt, and any earlier unconfirmed write ages out.
+- Attempts are temporary. MongoDB removes expired attempts, and form or account deletion removes the associated owned attempts. Completed response records are reserved for the future submission workflow.
+
+CP3 starts tests from forms that already contain questions. Question editing, submission, scoring, result history, and the Forms UI are deferred.
 
 ### Frontend reliability checks
 
@@ -214,7 +225,7 @@ b2C8Rr6hs
 
 ## Project status
 
-The app currently supports password authentication, the Library, Notes, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. The Files API and Forms CRUD API are active. The dedicated Files UI, Events, the Forms UI and test-taking workflow, Dashboard containers, and Google sign-in are planned. The [audit reconciliation](docs/technical-audit-reconciliation.md) records the status of Checkpoints 1–6. The [progress journal](docs/progress.md) and design examples below describe the broader project.
+The app currently supports password authentication, the Library, Notes, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. The API supports Files, Forms CRUD, and starting Forms attempts. The dedicated Files UI, Events, the Forms UI and submission workflow, Dashboard containers, and Google sign-in are planned. The [audit reconciliation](docs/technical-audit-reconciliation.md) records the status of Checkpoints 1–6. The [progress journal](docs/progress.md) and design examples below describe the broader project.
 
 
 

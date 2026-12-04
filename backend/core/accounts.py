@@ -1,6 +1,6 @@
 from bson import ObjectId
 
-from core.collections import ITEM_COLLECTIONS
+from core.collections import FORM_ATTEMPTS_COLLECTION, ITEM_COLLECTIONS
 from core.file_deletion import FileDeletionError, FileDeletionService
 from core.files import FileUploadService
 from core.items import ensure_form_response_owners
@@ -33,6 +33,7 @@ async def delete_account_data(
         "links",
         "containers",
         "form_responses",
+        FORM_ATTEMPTS_COLLECTION,
         *(name for item_type, name in ITEM_COLLECTIONS.items() if item_type != TypesEnum.file),
         "tags",
         "master_tags",

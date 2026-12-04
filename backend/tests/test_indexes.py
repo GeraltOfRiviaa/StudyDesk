@@ -78,7 +78,7 @@ class DatabaseIndexTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(first, await self.metadata())
         self.assertEqual({name: len(indexes) - 1 for name, indexes in first.items()}, {
             "users": 2, "tags": 2, "notes": 2, "files": 2, "events": 2, "forms": 2,
-            "links": 2, "containers": 1, "form_responses": 2,
+            "links": 2, "containers": 1, "form_responses": 2, "form_attempts": 2,
         })
         unique = {
             index for indexes in first.values() for index, spec in indexes.items() if spec.get("unique")
@@ -88,6 +88,10 @@ class DatabaseIndexTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tag_name["key"], [("user_id", 1), ("name", 1), ("_id", 1)])
         self.assertEqual((tag_name["collation"]["locale"], tag_name["collation"]["strength"]), ("en", 2))
         self.assertNotIn("collation", first["users"]["users_username_unique"])
+        attempt_expiry = first["form_attempts"]["form_attempts_expiry"]
+        self.assertEqual(attempt_expiry["key"], [("expires_at", 1)])
+        self.assertEqual(attempt_expiry["expireAfterSeconds"], 0)
+        self.assertEqual(first["form_attempts"]["form_attempts_owner_form"]["key"], [("user_id", 1), ("form_id", 1)])
 
     async def test_startup_rejects_preexisting_identity_conflicts_without_writes(self):
         rows = [

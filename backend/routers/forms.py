@@ -7,12 +7,14 @@ from pymongo import ReturnDocument
 from pymongo.errors import PyMongoError
 
 from core.collections import ITEM_COLLECTIONS
+from core.form_attempts import start_form_attempt
 from core.items import delete_item, get_item, prepare_item_create, prepare_item_update
 from core.pagination import HAS_MORE_HEADER, NEXT_CURSOR_HEADER
 from core.search import ItemSort, TagMatch, filtered_item_page
 from core.security import get_account_writer, get_current_user
 from database import db
 from models.form import EmptyFormCreate, FormCreated, FormListItem, FormMetadataUpdate, FormPublic
+from models.form_attempt import FormAttemptStarted
 from models.types import PyObjectId, Title, TypesEnum
 from models.users import UserPublic
 
@@ -63,6 +65,19 @@ async def list_forms(
 @router.get("/{form_id}", response_model=FormPublic)
 async def get_form(form_id: PyObjectId, user: UserPublic = Depends(get_current_user)):
     return await get_item(user.id, TypesEnum.form, form_id, not_found_detail="Form not found")
+
+
+@router.post("/{form_id}/attempts", status_code=201, response_model=FormAttemptStarted)
+async def start_attempt(
+    form_id: PyObjectId, response: Response, user: UserPublic = Depends(get_account_writer),
+) -> FormAttemptStarted:
+    try:
+        attempt = await start_form_attempt(user.id, form_id)
+    except PyMongoError:
+        logger.exception("Could not confirm attempt start for user %s, form %s", user.id, form_id)
+        raise HTTPException(status_code=503, detail="Could not confirm the attempt start. Try again.") from None
+    response.headers["Cache-Control"] = "no-store"
+    return attempt
 
 
 @router.patch("/{form_id}", response_model=FormPublic)

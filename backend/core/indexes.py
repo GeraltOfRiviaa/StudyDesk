@@ -9,7 +9,7 @@ from pymongo import IndexModel
 from pymongo.collation import Collation
 from pymongo.errors import OperationFailure, PyMongoError
 
-from core.collections import ITEM_COLLECTIONS
+from core.collections import FORM_ATTEMPTS_COLLECTION, ITEM_COLLECTIONS
 from models.types import TypesEnum, Username
 from models.users import NormalizedEmail
 
@@ -52,6 +52,12 @@ INDEXES = {
     "form_responses": (
         _index("form_responses_owner_form_created", [("user_id", 1), ("form_id", 1), ("created_at", -1)]),
         _index("form_responses_form", [("form_id", 1)]),
+    ),
+    FORM_ATTEMPTS_COLLECTION: (
+        _index("form_attempts_owner_form", [("user_id", 1), ("form_id", 1)]),
+        IndexModel(
+            [("expires_at", 1)], name="form_attempts_expiry", expireAfterSeconds=0, collation=SIMPLE_COLLATION,
+        ),
     ),
 }
 
@@ -204,7 +210,7 @@ async def initialize_indexes(db):
     missing, issues = await _inspect_indexes(db)
     # Scan for legacy identity/pair conflicts before the first unique builds. Restarts
     # with matching constraints skip these full scans. MongoDB enforces exact keys at write time.
-    pending_unique = {collection for collection, index in missing if index.document["unique"]}
+    pending_unique = {collection for collection, index in missing if index.document.get("unique", False)}
     _, data_issues = await _data_preflight(db, pending_unique)
     if issues or data_issues:
         raise IndexSetupError("Index preflight failed. " + "; ".join(issues + data_issues))

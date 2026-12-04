@@ -92,9 +92,25 @@ Only `title` and `tags` are user-editable. Public file models omit `storage_path
 | `created_at` | date | Creation date |
 | `updated_at` | date | Last update |
 
+### form_attempts
+
+CP3 stores one temporary record for each successful start of a test. The start response contains a shuffled copy of the questions and options. The attempt record stores the version and timing used to validate future submissions.
+
+| Field | Type | Description |
+|---|---|---|
+| `_id` | ObjectId | Primary key, returned to the client as `attempt_id` |
+| `form_id` | ObjectId | References the form |
+| `user_id` | ObjectId | References the authenticated owner |
+| `questions_version` | int | Form's question version at start |
+| `started_at` | date | Server start time in UTC |
+| `deadline` | date or null | Timed test cutoff, calculated from `started_at` and the form's time limit at start |
+| `expires_at` | date | Timed deadline plus 10 seconds, or 24 hours after start for an untimed test |
+
+MongoDB's expiry index removes abandoned attempts asynchronously. CP4 will compare the server time with `expires_at` independently of when MongoDB removes the record. It will check the current form version and use the attempt ID as the completed response's `_id` for duplicate protection.
+
 ### form_responses
 
-Each document in this separate collection represents one completed attempt. CP2 implements cleanup of stored responses. API workflows for taking tests and recording attempts are deferred.
+Each document in this separate collection represents one completed attempt. Form and account deletion clean up stored responses. CP4 will record completed attempts here.
 
 | Field | Type | Description |
 |---|---|---|
@@ -206,10 +222,11 @@ Parent: `containers.layout`.
 
 | Parent | Related data | Relationship |
 |---|---|---|
-| users | notes, files, events, forms, links, containers, tags, form_responses | One-to-many ownership via user_id |
+| users | notes, files, events, forms, links, containers, tags, form_attempts, form_responses | One-to-many ownership via user_id |
 | tags | notes, files, events, forms | Referenced through tags arrays |
 | tags | containers | Referenced through filter_tags |
 | forms | form_responses | One-to-many via form_id |
+| forms | form_attempts | One-to-many via form_id, with temporary attempt records |
 | forms | questions and options | Embedded |
 | form_responses | answers | Embedded |
 | events | repetition, exceptions, reminders | Embedded |
@@ -233,6 +250,8 @@ The FastAPI lifespan initializes these 17 secondary indexes on nine collections.
 | `containers` | `containers_owner_filter_tags` | `user_id: 1, filter_tags: 1` | Owner-prefix retrieval and owner-scoped tag reference cleanup |
 | `form_responses` | `form_responses_owner_form_created` | `user_id: 1, form_id: 1, created_at: -1` | Owner-scoped cleanup and future response history |
 | `form_responses` | `form_responses_form` | `form_id: 1` | Form dependency checks and cleanup by form ID, which is outside the owner prefix |
+| `form_attempts` | `form_attempts_owner_form` | `user_id: 1, form_id: 1` | Owner-scoped account and form cleanup |
+| `form_attempts` | `form_attempts_expiry` | `expires_at: 1` | TTL index with `expireAfterSeconds: 0` for automatic attempt cleanup |
 
 Only the two user identity indexes and the canonical link pair index are unique. Startup creates missing collections as empty, indexed collections. Forms CRUD and response cleanup use the existing baseline indexes.
 
@@ -252,8 +271,8 @@ The following rules supplement the diagram; they are not claims that future feat
 - Scope item retrieval, modification and deletion to the authenticated user.
 - Links are bidirectional. Remove links referencing deleted items on either side.
 - Form creation stores an empty questions array and sets `questions_version` to `1`. Metadata updates preserve both the stored questions and the version, along with existing responses.
-- Individual and bulk form deletion check for responses with an inconsistent owner before writing. They then delete owned typed links and responses before deleting the form. Embedded questions and options disappear with the form itself.
-- Account deletion checks owned form IDs in batches of 100 before starting cleanup. It purges owned links and responses before forms and deletes the account record last. A multi-collection deletion can partially succeed. Retry after a `503` to finish cleanup.
+- Individual and bulk form deletion check for responses with an inconsistent owner before writing. They then delete owned typed links, responses, and attempts before deleting the form. Embedded questions and options disappear with the form itself.
+- Account deletion checks owned form IDs in batches of 100 before starting cleanup. It purges owned links, responses, and attempts before forms and deletes the account record last. A multi-collection deletion can partially succeed. Retry after a `503` to finish cleanup.
 - Form editing and test-taking must use appropriate separate response models/projections. Never expose correct answers in test-taking responses.
 - Individual, bulk, and account deletion use the shared file deletion service to remove the stored binary, associated links, and metadata. Recovery retries interrupted deletions.
 - Event reminders are embedded in the diagram; any future external scheduled jobs will require separate cleanup.
