@@ -118,6 +118,14 @@ class FormUpdate(FormMetadataUpdate):
     questions: Questions = Field(default_factory=lambda: None)
 
 
+class FormQuestionsReplace(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_questions_version: QuestionsVersion
+    questions: Questions
+    confirm: Annotated[bool, Field(strict=True)] = False
+
+
 class FormListItem(BaseModel):
     id: PyObjectId = Field(validation_alias=AliasChoices("_id", "id"))
     title: FormTitle

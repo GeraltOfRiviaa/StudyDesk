@@ -30,7 +30,7 @@ from database import db
 from models.users import UserPublic
 from models.types import PyObjectId, Title, PaginatedItems, TypesEnum
 from core.security import get_current_user
-from routers import users, notes, tags, links, bulk, files, forms
+from routers import users, notes, tags, links, bulk, files, forms, form_responses
 
 
 @asynccontextmanager
@@ -123,6 +123,7 @@ def create_app() -> FastAPI:
     app.include_router(bulk.router)
     app.include_router(files.router)
     app.include_router(forms.router)
+    app.include_router(form_responses.router)
     app.get("/library", response_model=PaginatedItems)(get_items)
 
     app.middleware("http")(protect_browser_writes)

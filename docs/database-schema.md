@@ -87,6 +87,8 @@ Only `title` and `tags` are user-editable. Public file models omit `storage_path
 | `description` | string or null | Optional form description |
 | `questions` | object[] | Embedded form_questions in editing order; may be empty |
 | `questions_version` | int | Revision of the question content; increases when questions or answers change, not when metadata changes |
+| `results_revision` | int | Advances on a question edit or result reset. Missing means revision `0`. |
+| `results_cleanup` | object or absent | Latest revision-changing operation, with `operation` set to `question_edit` or `result_reset` and a boolean `pending`. The operation type stays stored after cleanup. |
 | `tags` | ObjectId[] | References tags |
 | `time_to_finish` | int or null | Optional time limit in seconds; null for untimed tests |
 | `created_at` | date | Creation date |
@@ -94,7 +96,7 @@ Only `title` and `tags` are user-editable. Public file models omit `storage_path
 
 ### form_attempts
 
-CP3 stores one temporary record for each successful start of a test. The start response contains a shuffled copy of the questions and options. The attempt record stores the version and timing used to validate future submissions.
+CP3 stores one temporary record for each successful start of a test. The start response contains a shuffled copy of the questions and options. The attempt record stores the version and timing used to validate submissions.
 
 | Field | Type | Description |
 |---|---|---|
@@ -102,27 +104,33 @@ CP3 stores one temporary record for each successful start of a test. The start r
 | `form_id` | ObjectId | References the form |
 | `user_id` | ObjectId | References the authenticated owner |
 | `questions_version` | int | Form's question version at start |
+| `results_revision` | int | Form's results revision at start. Missing means revision `0`. |
 | `started_at` | date | Server start time in UTC |
 | `deadline` | date or null | Timed test cutoff, calculated from `started_at` and the form's time limit at start |
 | `expires_at` | date | Timed deadline plus 10 seconds, or 24 hours after start for an untimed test |
 
-MongoDB's expiry index removes abandoned attempts asynchronously. CP4 will compare the server time with `expires_at` independently of when MongoDB removes the record. It will check the current form version and use the attempt ID as the completed response's `_id` for duplicate protection.
+MongoDB's expiry index removes abandoned attempts asynchronously. Discarding an attempt through the API removes its temporary record immediately. Submission checks server time against `expires_at` and verifies both revisions against the form. After MongoDB confirms the completed response, submission removes the temporary attempt. Matching retries can repeat cleanup if the original delete failed.
 
 ### form_responses
 
-Each document in this separate collection represents one completed attempt. Form and account deletion clean up stored responses. CP4 will record completed attempts here.
+CP4 stores one document per completed attempt. MongoDB's unique `_id` prevents duplicate responses. Form and account deletion clean up stored responses.
 
 | Field | Type | Description |
 |---|---|---|
-| `_id` | ObjectId | Primary key |
+| `_id` | ObjectId | Primary key, equal to the original attempt ID for CP4 responses |
 | `form_id` | ObjectId | References forms |
 | `user_id` | ObjectId | References users |
+| `questions_version` | int | Version validated at submission, absent on older documents |
+| `results_revision` | int | Results revision validated at submission. Missing means revision `0`. |
 | `answers` | object[] | Embedded form_answer objects |
-| `score` | number | Percentage score (0–100) |
-| `result` | string | Result |
-| `finish_time` | int | Elapsed completion time in seconds |
+| `earned_points` | int | Exact points earned, absent on older documents |
+| `max_points` | int | Exact points available, absent on older documents |
+| `score` | number | Percentage score (0–100), rounded to two decimal places |
+| `result` | string or null | Optional legacy result field |
+| `finish_time` | int or null | Whole elapsed seconds, capped at the deadline for timed attempts |
 | `created_at` | date | Creation date |
 
+History and replay read only the form's current results revision. Within that revision, result details use the current form's questions and options when the stored question version matches. The response document stores selections and exact point totals. Older response documents can be read without a backfill.
 ### links
 
 | Field | Type | Description |
@@ -248,7 +256,7 @@ The FastAPI lifespan initializes these 17 secondary indexes on nine collections.
 | `links` | `links_pair_unique` | `user_id: 1, item_a_type: 1, item_a_id: 1, item_b_type: 1, item_b_id: 1` | Unique canonical typed pairs and left-endpoint lookups through the prefix |
 | `links` | `links_owner_b` | `user_id: 1, item_b_type: 1, item_b_id: 1` | Right-endpoint lookups for bidirectional reads and cleanup |
 | `containers` | `containers_owner_filter_tags` | `user_id: 1, filter_tags: 1` | Owner-prefix retrieval and owner-scoped tag reference cleanup |
-| `form_responses` | `form_responses_owner_form_created` | `user_id: 1, form_id: 1, created_at: -1` | Owner-scoped cleanup and future response history |
+| `form_responses` | `form_responses_owner_form_created` | `user_id: 1, form_id: 1, created_at: -1` | Owner-scoped cleanup and response history |
 | `form_responses` | `form_responses_form` | `form_id: 1` | Form dependency checks and cleanup by form ID, which is outside the owner prefix |
 | `form_attempts` | `form_attempts_owner_form` | `user_id: 1, form_id: 1` | Owner-scoped account and form cleanup |
 | `form_attempts` | `form_attempts_expiry` | `expires_at: 1` | TTL index with `expireAfterSeconds: 0` for automatic attempt cleanup |
@@ -271,6 +279,8 @@ The following rules supplement the diagram; they are not claims that future feat
 - Scope item retrieval, modification and deletion to the authenticated user.
 - Links are bidirectional. Remove links referencing deleted items on either side.
 - Form creation stores an empty questions array and sets `questions_version` to `1`. Metadata updates preserve both the stored questions and the version, along with existing responses.
+- A question replacement checks its expected question version and requires confirmation if it changes the form and current results exist. A changed replacement advances both revisions. A result reset advances only `results_revision`.
+- Both operations set `results_cleanup.pending` in the same form update that advances the revision. Cleanup removes older owned attempts before older owned responses, then clears `pending` while keeping the operation type. A later form or test write can resume interrupted cleanup. A delayed reset retry whose expected revision is one behind returns success only if the persisted latest operation is `result_reset`.
 - Individual and bulk form deletion check for responses with an inconsistent owner before writing. They then delete owned typed links, responses, and attempts before deleting the form. Embedded questions and options disappear with the form itself.
 - Account deletion checks owned form IDs in batches of 100 before starting cleanup. It purges owned links, responses, and attempts before forms and deletes the account record last. A multi-collection deletion can partially succeed. Retry after a `503` to finish cleanup.
 - Form editing and test-taking must use appropriate separate response models/projections. Never expose correct answers in test-taking responses.

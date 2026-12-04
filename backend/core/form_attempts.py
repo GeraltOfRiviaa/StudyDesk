@@ -7,6 +7,7 @@ from pymongo.errors import InvalidOperation
 
 from core.collections import FORM_ATTEMPTS_COLLECTION
 from core.files import finish_on_cancel
+from core.form_maintenance import CLEANUP_PROJECTION, resume_form_cleanup
 from core.items import get_item
 from database import db
 from models.form_attempt import AttemptOption, AttemptQuestion, FormAttemptStarted
@@ -18,6 +19,7 @@ UNTIMED_ATTEMPT_LIFETIME = timedelta(hours=24)
 
 # Select just the fields needed to start a test, including only public fields inside the arrays.
 ATTEMPT_FORM_PROJECTION = {
+    **CLEANUP_PROJECTION,
     "title": 1,
     "description": 1,
     "questions_version": 1,
@@ -48,6 +50,7 @@ async def start_form_attempt(user_id: PyObjectId, form_id: PyObjectId) -> FormAt
     form = await get_item(
         user_id, TypesEnum.form, form_id, not_found_detail="Form not found", projection=ATTEMPT_FORM_PROJECTION,
     )
+    await resume_form_cleanup(form)
     stored_questions = form.get("questions")
     if not stored_questions:
         raise HTTPException(status_code=409, detail="A form must have questions before it can be started.")
@@ -86,8 +89,21 @@ async def start_form_attempt(user_id: PyObjectId, form_id: PyObjectId) -> FormAt
         "user_id": ObjectId(user_id),
         "form_id": form["_id"],
         "questions_version": result.questions_version,
+        "results_revision": form.get("results_revision", 0),
         "started_at": started_at,
         "deadline": deadline,
         "expires_at": expires_at,
     }))
     return result
+
+
+async def abandon_form_attempt(user_id: PyObjectId, form_id: PyObjectId, attempt_id: PyObjectId) -> None:
+    form = await get_item(
+        user_id, TypesEnum.form, form_id, not_found_detail="Form not found", projection=CLEANUP_PROJECTION,
+    )
+    await resume_form_cleanup(form)
+    removed = await finish_on_cancel(db[FORM_ATTEMPTS_COLLECTION].delete_one({
+        "_id": ObjectId(attempt_id), "form_id": form["_id"], "user_id": form["user_id"],
+    }))
+    if not removed.acknowledged:
+        raise InvalidOperation("Could not confirm attempt abandonment.")

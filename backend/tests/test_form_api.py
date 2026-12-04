@@ -1,3 +1,4 @@
+import asyncio
 import os
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -14,8 +15,10 @@ from pymongo.errors import AutoReconnect
 with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=100"}):
     from main import create_app
 
-from core import accounts, bulk, form_attempts, items, links, search, security, tags
+from core import accounts, bulk, form_attempts, form_maintenance, form_responses, items, links, search, security, tags
+from models.form_response import FormAttemptSubmit
 from routers import forms as form_routes, links as link_routes, tags as tag_routes, users as user_routes
+from routers import form_responses as response_routes
 
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -51,7 +54,7 @@ class FormApiTests(unittest.IsolatedAsyncioTestCase):
             "FILE_STORAGE_ROOT": os.path.realpath(self.enterContext(TemporaryDirectory())),
         }))
         self.enterContext(patch("main.db", self.db))
-        for module in (accounts, bulk, form_attempts, items, links, search, tags, link_routes):
+        for module in (accounts, bulk, form_attempts, form_maintenance, form_responses, items, links, search, tags, link_routes):
             self.enterContext(patch.object(module, "db", self.db))
         for module, name in (
             (form_routes, "forms"), (security, "users"), (user_routes, "users"), (tags, "tags"),
@@ -108,6 +111,530 @@ class FormApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.headers["cache-control"], "no-store")
         return response.json()
+
+    async def submit_attempt(self, form_id, attempt_id, answers, *, owner=OWNER):
+        return await self.request(
+            "POST", f"/forms/{form_id}/attempts/{attempt_id}/submit", owner=owner, json={"answers": answers},
+        )
+
+    async def replace_questions(self, form_id, version, questions, *, confirm=False, owner=OWNER):
+        return await self.request("PUT", f"/forms/{form_id}/questions", owner=owner, json={
+            "expected_questions_version": version, "questions": questions, "confirm": confirm,
+        })
+
+    async def reset_results(self, form_id, revision, *, owner=OWNER):
+        return await self.request(
+            "DELETE", f"/forms/{form_id}/responses", owner=owner, params={"expected_results_revision": revision},
+        )
+
+    async def test_question_replacement_requires_confirmation_and_preserves_no_op_history(self):
+        form_id = await self.add_item(title="Quiz", description="Details", time_to_finish=42, tags=[TAG])
+        multi = {
+            "id": 5, "title": "Select both", "input_type": "multiple_choice",
+            "options": [{"id": 4, "answer": "A"}, {"id": 2, "answer": "B"}], "correct_options": [4, 2],
+        }
+        authored = [multi, QUESTION]
+        initial = await self.replace_questions(form_id, 1, authored)
+        self.assertEqual(initial.status_code, 200, initial.text)
+        self.assertEqual(initial.json()["questions_version"], 2)
+        self.assertEqual([q["id"] for q in initial.json()["questions"]], [5, 1])
+        completed = (await self.start_attempt(form_id))["attempt_id"]
+        self.assertEqual((await self.submit_attempt(form_id, completed, [])).status_code, 201)
+        active = (await self.start_attempt(form_id))["attempt_id"]
+        before = await self.db.forms.find_one({"_id": form_id})
+
+        no_op = await self.replace_questions(form_id, 2, [{**multi, "correct_options": [2, 4]}, QUESTION])
+        self.assertEqual((no_op.status_code, no_op.json()), (200, initial.json()))
+        self.assertEqual(await self.db.forms.find_one({"_id": form_id}), before)
+        self.assertIsNotNone(await self.db.form_responses.find_one({"_id": ObjectId(completed)}))
+        self.assertIsNotNone(await self.db.form_attempts.find_one({"_id": ObjectId(active)}))
+
+        reordered = [QUESTION, {**multi, "options": list(reversed(multi["options"]))}]
+        confirmation = await self.replace_questions(form_id, 2, reordered)
+        self.assertEqual(confirmation.status_code, 409, confirmation.text)
+        self.assertTrue(confirmation.json()["detail"]["confirmation_required"])
+        self.assertEqual(confirmation.json()["detail"]["result_count"], 1)
+        self.assertEqual(await self.db.forms.find_one({"_id": form_id}), before)
+        self.assertEqual(await self.db.form_responses.count_documents({"form_id": form_id}), 1)
+        self.assertEqual(await self.db.form_attempts.count_documents({"form_id": form_id}), 1)
+
+        changed = await self.replace_questions(form_id, 2, reordered, confirm=True)
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertEqual(changed.json()["questions_version"], 3)
+        after = await self.db.forms.find_one({"_id": form_id})
+        unchanged_question, edited_question = after["questions"]
+        self.assertEqual(unchanged_question, before["questions"][1])
+        self.assertEqual([option["id"] for option in edited_question["options"]], [2, 4])
+        self.assertEqual(edited_question["created_at"], before["questions"][0]["created_at"])
+        self.assertGreaterEqual(edited_question["updated_at"], before["questions"][0]["updated_at"])
+        self.assertEqual(edited_question["updated_at"], after["updated_at"])
+        for field in ("title", "description", "tags", "time_to_finish", "created_at"):
+            self.assertEqual(after[field], before[field])
+        self.assertEqual(after["results_cleanup"], {"operation": "question_edit", "pending": False})
+        self.assertEqual(await self.db.form_responses.count_documents({"form_id": form_id}), 0)
+        self.assertEqual(await self.db.form_attempts.count_documents({"form_id": form_id}), 0)
+
+        cleared = await self.replace_questions(form_id, 3, [])
+        self.assertEqual((cleared.status_code, cleared.json()["questions_version"], cleared.json()["questions"]), (200, 4, []))
+        self.assertEqual((await self.request("POST", f"/forms/{form_id}/attempts")).status_code, 409)
+
+    async def test_question_replacement_validates_input_ownership_and_stale_concurrent_edits(self):
+        form_id = await self.add_item()
+        foreign = await self.add_item(owner=OTHER)
+        self.assertEqual((await self.replace_questions(foreign, 1, [QUESTION])).status_code, 404)
+        self.assertEqual((await self.replace_questions(form_id, 1, [], owner=None)).status_code, 401)
+        for body in (
+            {"expected_questions_version": True, "questions": []},
+            {"expected_questions_version": 1, "questions": [QUESTION, QUESTION]},
+            {"expected_questions_version": 1, "questions": [{**QUESTION, "correct_options": [3]}]},
+            {"expected_questions_version": 1, "questions": [], "confirm": "true"},
+        ):
+            result = await self.request("PUT", f"/forms/{form_id}/questions", json=body)
+            self.assertEqual(result.status_code, 422, result.text)
+
+        results = await asyncio.gather(*(
+            self.replace_questions(form_id, 1, [{**QUESTION, "title": title}]) for title in ("First", "Second")
+        ))
+        self.assertCountEqual([result.status_code for result in results], [200, 409])
+        rejected = next(result for result in results if result.status_code == 409)
+        self.assertEqual(rejected.json()["detail"]["questions_version"], 2)
+        stored = await self.db.forms.find_one({"_id": form_id})
+        self.assertEqual((stored["questions_version"], stored["results_revision"]), (2, 1))
+
+    async def test_results_reset_invalidates_attempts_and_only_replays_a_real_reset(self):
+        form_id = await self.add_item(questions=[STORED_QUESTION], description="Keep", time_to_finish=90, tags=[TAG])
+        foreign_form = await self.add_item(owner=OTHER, questions=[STORED_QUESTION])
+        foreign_result = await self.add_response(foreign_form, owner=OTHER)
+        edited = await self.replace_questions(form_id, 1, [{**QUESTION, "title": "Edited"}])
+        self.assertEqual(edited.status_code, 200, edited.text)
+        completed = (await self.start_attempt(form_id))["attempt_id"]
+        self.assertEqual((await self.submit_attempt(form_id, completed, [])).status_code, 201)
+        active = (await self.start_attempt(form_id))["attempt_id"]
+        delayed_attempt = await self.db.form_attempts.find_one({"_id": ObjectId(active)})
+        delayed_result = await self.db.form_responses.find_one({"_id": ObjectId(completed)})
+        before = await self.db.forms.find_one({"_id": form_id})
+        history_path = f"/forms/{form_id}/responses"
+
+        self.assertEqual((await self.reset_results(foreign_form, 0)).status_code, 404)
+        self.assertEqual((await self.reset_results(form_id, 0, owner=None)).status_code, 401)
+        stale = await self.reset_results(form_id, 0)
+        self.assertEqual(stale.status_code, 409, stale.text)
+        self.assertEqual(stale.json()["detail"]["results_revision"], 1)
+        self.assertEqual(await self.db.form_responses.count_documents({"form_id": form_id}), 1)
+
+        reset = await self.reset_results(form_id, 1)
+        self.assertEqual(reset.status_code, 204, reset.text)
+        after = await self.db.forms.find_one({"_id": form_id})
+        self.assertEqual(after, {**before, "results_revision": 2, "results_cleanup": {
+            "operation": "result_reset", "pending": False,
+        }})
+        self.assertEqual(await self.db.form_responses.count_documents({"form_id": form_id}), 0)
+        self.assertEqual(await self.db.form_attempts.count_documents({"form_id": form_id}), 0)
+        self.assertEqual((await self.submit_attempt(form_id, active, [])).status_code, 404)
+        self.assertEqual((await self.submit_attempt(form_id, completed, [])).status_code, 404)
+        self.assertIsNotNone(await self.db.form_responses.find_one({"_id": foreign_result["_id"]}))
+
+        # A late record from an older revision cannot be read, replayed, or submitted in the new revision.
+        await self.db.form_attempts.insert_one(delayed_attempt)
+        await self.db.form_responses.insert_one(delayed_result)
+        self.assertEqual((await self.request("GET", f"{history_path}/{completed}")).status_code, 404)
+        self.assertEqual((await self.submit_attempt(form_id, completed, [])).status_code, 404)
+        self.assertEqual((await self.submit_attempt(form_id, active, [])).status_code, 409)
+        newer = (await self.start_attempt(form_id))["attempt_id"]
+        self.assertEqual((await self.submit_attempt(form_id, newer, [])).status_code, 201)
+        in_progress = (await self.start_attempt(form_id))["attempt_id"]
+        self.assertEqual((await self.reset_results(form_id, 1)).status_code, 204)
+        self.assertIsNone(await self.db.form_attempts.find_one({"_id": ObjectId(active)}))
+        self.assertIsNone(await self.db.form_responses.find_one({"_id": ObjectId(completed)}))
+        history = await self.request("GET", history_path)
+        self.assertEqual(history.json()["results_revision"], 2)
+        self.assertEqual([item["id"] for item in history.json()["items"]], [newer])
+        self.assertIsNotNone(await self.db.form_attempts.find_one({"_id": ObjectId(in_progress)}))
+
+    async def test_abandonment_is_owner_scoped_retryable_and_keeps_completed_results(self):
+        form_id = await self.add_item(questions=[STORED_QUESTION])
+        foreign_form = await self.add_item(owner=OTHER, questions=[STORED_QUESTION])
+        attempt = (await self.start_attempt(form_id))["attempt_id"]
+        foreign = (await self.start_attempt(foreign_form, OTHER))["attempt_id"]
+        saved = (await self.start_attempt(form_id))["attempt_id"]
+        self.assertEqual((await self.submit_attempt(form_id, saved, [])).status_code, 201)
+        for parent, oid, owner, status_code in (
+            (form_id, attempt, OTHER, 404),
+            (form_id, attempt, None, 401),
+            (form_id, foreign, OWNER, 204),
+            (form_id, attempt, OWNER, 204),
+            (form_id, attempt, OWNER, 204),
+            (form_id, saved, OWNER, 204),
+        ):
+            response = await self.request("DELETE", f"/forms/{parent}/attempts/{oid}", owner=owner)
+            self.assertEqual(response.status_code, status_code, response.text)
+        self.assertIsNotNone(await self.db.form_attempts.find_one({"_id": ObjectId(foreign)}))
+        self.assertIsNone(await self.db.form_attempts.find_one({"_id": ObjectId(attempt)}))
+        self.assertEqual((await self.submit_attempt(form_id, attempt, [])).status_code, 404)
+        self.assertIsNotNone(await self.db.form_responses.find_one({"_id": ObjectId(saved)}))
+
+    async def test_uncertain_edit_update_recovers_on_a_new_attempt(self):
+        form_id = await self.add_item(questions=[STORED_QUESTION])
+        await self.add_response(form_id)
+        await self.start_attempt(form_id)
+
+        async def edit_then_disconnect(*args, **kwargs):
+            await self.db.forms.find_one_and_update(*args, **kwargs)
+            raise AutoReconnect("edit outcome unknown")
+
+        collections = {
+            "forms": SimpleNamespace(
+                find_one_and_update=edit_then_disconnect, write_concern=self.db.forms.write_concern,
+            ),
+            "form_attempts": self.db.form_attempts,
+            "form_responses": self.db.form_responses,
+        }
+        edited = [{**QUESTION, "title": "Changed"}]
+        with patch.object(form_maintenance, "db", collections), patch.object(form_routes.logger, "exception"):
+            failure = await self.replace_questions(form_id, 1, edited, confirm=True)
+        self.assertEqual(failure.status_code, 503, failure.text)
+        saved = await self.db.forms.find_one({"_id": form_id})
+        self.assertEqual(saved["results_cleanup"], {"operation": "question_edit", "pending": True})
+        self.assertEqual(saved["questions_version"], 2)
+        self.assertEqual(await self.db.form_responses.count_documents({"form_id": form_id}), 1)
+        hidden = await self.request("GET", f"/forms/{form_id}/responses")
+        self.assertEqual(hidden.json()["items"], [])
+
+        fresh = await self.start_attempt(form_id)
+        self.assertEqual(fresh["questions_version"], 2)
+        self.assertEqual(await self.db.form_responses.count_documents({"form_id": form_id}), 0)
+        self.assertEqual(await self.db.form_attempts.distinct("_id", {"form_id": form_id}), [ObjectId(fresh["attempt_id"])])
+        finished = await self.db.forms.find_one({"_id": form_id})
+        self.assertEqual(finished["results_cleanup"], {"operation": "question_edit", "pending": False})
+        self.assertEqual((await self.replace_questions(form_id, 1, edited, confirm=True)).status_code, 409)
+        self.assertEqual((await self.reset_results(form_id, 0)).status_code, 409)
+
+    async def test_reset_resumes_after_each_interrupted_cleanup_step(self):
+        for collection_name, method in (
+            ("form_attempts", "delete_many"), ("form_responses", "delete_many"), ("forms", "update_one"),
+        ):
+            with self.subTest(collection=collection_name):
+                form_id = await self.add_item(questions=[STORED_QUESTION])
+                previous = await self.add_response(form_id)
+                await self.start_attempt(form_id)
+                collections = {name: self.db[name] for name in ("forms", "form_attempts", "form_responses")}
+                collection = collections[collection_name]
+                operations = {
+                    name: getattr(collection, name)
+                    for name in ("write_concern", "delete_many", "find_one", "find_one_and_update", "update_one")
+                }
+                operations[method] = AsyncMock(side_effect=AutoReconnect)
+                collections[collection_name] = SimpleNamespace(**operations)
+
+                with patch.object(form_maintenance, "db", collections), patch.object(response_routes.logger, "exception"):
+                    failure = await self.reset_results(form_id, 0)
+                self.assertEqual(failure.status_code, 503, failure.text)
+                saved = await self.db.forms.find_one({"_id": form_id})
+                self.assertEqual(saved["results_revision"], 1)
+                self.assertEqual(saved["results_cleanup"], {"operation": "result_reset", "pending": True})
+                hidden = await self.request("GET", f"/forms/{form_id}/responses/{previous['_id']}")
+                self.assertEqual(hidden.status_code, 404, hidden.text)
+
+                renamed = await self.request("PATCH", f"/forms/{form_id}", json={"title": "New title"})
+                self.assertEqual(renamed.status_code, 200, renamed.text)
+                self.assertEqual(await self.db.form_attempts.count_documents({"form_id": form_id}), 0)
+                self.assertEqual(await self.db.form_responses.count_documents({"form_id": form_id}), 0)
+                recovered = await self.db.forms.find_one({"_id": form_id})
+                self.assertEqual(recovered["results_cleanup"], {"operation": "result_reset", "pending": False})
+                self.assertEqual(recovered["questions_version"], 1)
+                self.assertEqual((await self.reset_results(form_id, 0)).status_code, 204)
+
+    async def test_revision_changes_reject_inconsistent_response_ownership_before_writing(self):
+        form_id = await self.add_item(questions=[STORED_QUESTION])
+        await self.add_response(form_id, owner=OTHER)
+        before = await self.db.forms.find_one({"_id": form_id})
+        attempt = (await self.start_attempt(form_id))["attempt_id"]
+        for result in (await self.reset_results(form_id, 0), await self.replace_questions(form_id, 1, [], confirm=True)):
+            self.assertEqual(result.status_code, 409, result.text)
+        self.assertEqual(await self.db.forms.find_one({"_id": form_id}), before)
+        self.assertIsNotNone(await self.db.form_attempts.find_one({"_id": ObjectId(attempt)}))
+
+    async def test_submission_scores_all_question_types_and_persists_only_selections_and_totals(self):
+        single = {**STORED_QUESTION, "input_type": "single_choice"}
+        multiple = {
+            **STORED_QUESTION, "input_type": "multiple_choice", "correct_options": [1, 2],
+            "options": [{"id": i, "answer": str(i)} for i in range(1, 5)],
+        }
+        questions = [
+            {**question, "id": index} for index, question in enumerate(
+                (single, single, STORED_QUESTION, STORED_QUESTION, multiple, multiple, multiple, single, multiple), 1,
+            )
+        ]
+        form_id = await self.add_item(questions=questions, questions_version=4)
+        attempt = await self.start_attempt(form_id)
+        attempt_id = ObjectId(attempt["attempt_id"])
+        choices = {1: [1], 2: [2], 3: [1], 4: [2], 5: [3, 1, 2], 6: [1, 3, 4], 7: [], 9: [1, 2]}
+        answers = [{"question_id": qid, "option_ids": ids} for qid, ids in reversed(tuple(choices.items()))]
+        submitted = await self.submit_attempt(form_id, attempt_id, answers)
+        self.assertEqual(submitted.status_code, 201, submitted.text)
+        self.assertEqual(submitted.headers["cache-control"], "no-store")
+        result = submitted.json()
+        self.assertEqual((result["id"], result["form_id"], result["questions_version"]),
+                         (str(attempt_id), str(form_id), 4))
+        self.assertEqual((result["earned_points"], result["max_points"], result["score"]), (5, 13, 38.46))
+        self.assertEqual([row["id"] for row in result["questions"]], list(range(1, 10)))
+        self.assertEqual([row["earned_points"] for row in result["questions"]], [1, 0, 1, 0, 1, 0, 0, 0, 2])
+        self.assertEqual([row["max_points"] for row in result["questions"]], [1, 1, 1, 1, 2, 2, 2, 1, 2])
+        self.assertEqual(result["questions"][4]["correct_options"], [1, 2])
+        self.assertEqual(result["questions"][4]["selected_option_ids"], [3, 1, 2])
+        self.assertEqual(result["questions"][4]["options"][0], {"id": 1, "answer": "1", "description": None})
+
+        stored = await self.db.form_responses.find_one({"_id": attempt_id})
+        self.assertEqual(set(stored), {
+            "_id", "user_id", "form_id", "questions_version", "answers", "earned_points",
+            "max_points", "score", "finish_time", "created_at", "results_revision",
+        })
+        self.assertEqual(stored["results_revision"], 0)
+        self.assertEqual((stored["user_id"], stored["form_id"], stored["answers"]), (OWNER, form_id, answers))
+        self.assertIsNone(await self.db.form_attempts.find_one({"_id": attempt_id}))
+
+        equivalent = [
+            {"question_id": qid, "option_ids": list(reversed(ids))} for qid, ids in choices.items() if ids
+        ] + [{"question_id": 8, "option_ids": []}]
+        replay = await self.submit_attempt(form_id, attempt_id, equivalent)
+        self.assertEqual((replay.status_code, replay.json()), (200, result))
+        rejected = await self.submit_attempt(form_id, attempt_id, [])
+        self.assertEqual(rejected.status_code, 409, rejected.text)
+        detail = await self.request("GET", f"/forms/{form_id}/responses/{attempt_id}")
+        self.assertEqual((detail.status_code, detail.json()), (200, result))
+        self.assertEqual(await self.db.form_responses.count_documents({"_id": attempt_id}), 1)
+
+    async def test_submission_rejects_malformed_or_invalid_answers_before_writing(self):
+        form_id = await self.add_item(questions=[STORED_QUESTION])
+        attempt_id = ObjectId((await self.start_attempt(form_id))["attempt_id"])
+        selection = {"question_id": 1, "option_ids": [1]}
+        for body in (
+            {}, {"answers": [], "finish_time": 0}, {"answers": [], "score": 100}, {"answers": [], "questions_version": 1},
+            {"answers": [selection, selection]}, {"answers": [{**selection, "question_id": True}]},
+            {"answers": [{**selection, "question_id": 2}]}, {"answers": [{**selection, "question_id": 2, "option_ids": []}]},
+            {"answers": [{**selection, "option_ids": [3]}]}, {"answers": [{**selection, "option_ids": [1, 1]}]},
+            {"answers": [{**selection, "option_ids": [1, 2]}]}, {"answers": [{**selection, "option_ids": ["1"]}]},
+        ):
+            with self.subTest(body=body):
+                result = await self.request("POST", f"/forms/{form_id}/attempts/{attempt_id}/submit", json=body)
+                self.assertEqual(result.status_code, 422, result.text)
+        self.assertEqual(await self.db.form_responses.count_documents({}), 0)
+        self.assertIsNotNone(await self.db.form_attempts.find_one({"_id": attempt_id}))
+
+        unanswered = await self.submit_attempt(form_id, attempt_id, [])
+        self.assertEqual(unanswered.status_code, 201, unanswered.text)
+        result = unanswered.json()
+        self.assertEqual((result["earned_points"], result["max_points"], result["score"]), (0, 1, 0))
+        self.assertEqual(result["answers"], [])
+        self.assertEqual(result["questions"][0]["selected_option_ids"], [])
+
+    async def test_submission_and_results_enforce_ownership_and_form_scope(self):
+        form_id = await self.add_item(questions=[STORED_QUESTION])
+        other_form = await self.add_item()
+        attempt_id = (await self.start_attempt(form_id))["attempt_id"]
+        for request_form, request_attempt, owner, status_code in (
+            (form_id, attempt_id, None, 401),
+            (form_id, attempt_id, OTHER, 404),
+            (other_form, attempt_id, OWNER, 404),
+            (form_id, ObjectId(), OWNER, 404),
+            (form_id, "invalid", OWNER, 422),
+        ):
+            result = await self.submit_attempt(request_form, request_attempt, [], owner=owner)
+            self.assertEqual(result.status_code, status_code, result.text)
+        self.assertEqual(await self.db.form_responses.count_documents({}), 0)
+
+        submitted = await self.submit_attempt(form_id, attempt_id, [])
+        self.assertEqual(submitted.status_code, 201, submitted.text)
+        for path, owner, status_code in (
+            (f"/forms/{form_id}/responses", OTHER, 404),
+            (f"/forms/{form_id}/responses/{attempt_id}", OTHER, 404),
+            (f"/forms/{other_form}/responses/{attempt_id}", OWNER, 404),
+            (f"/forms/{form_id}/responses/{attempt_id}", None, 401),
+            (f"/forms/{form_id}/responses/invalid", OWNER, 422),
+        ):
+            response = await self.request("GET", path, owner=owner)
+            self.assertEqual(response.status_code, status_code, response.text)
+        replay = await self.submit_attempt(form_id, attempt_id, [], owner=OTHER)
+        self.assertEqual(replay.status_code, 404, replay.text)
+
+    async def test_stale_attempts_conflict_and_completed_results_keep_saved_totals(self):
+        form_id = await self.add_item(questions=[STORED_QUESTION])
+        completed_id = (await self.start_attempt(form_id))["attempt_id"]
+        active_id = ObjectId((await self.start_attempt(form_id))["attempt_id"])
+        choices = [{"question_id": 1, "option_ids": [1]}]
+        complete = await self.submit_attempt(form_id, completed_id, choices)
+        self.assertEqual(complete.status_code, 201, complete.text)
+        original = complete.json()
+        legacy = await self.add_response(form_id)
+        await self.db.forms.update_one(
+            {"_id": form_id}, {"$inc": {"questions_version": 1}, "$set": {"questions.0.correct_options": [2]}},
+        )
+
+        stale = await self.submit_attempt(form_id, active_id, choices)
+        self.assertEqual(stale.status_code, 409, stale.text)
+        self.assertIsNotNone(await self.db.form_attempts.find_one({"_id": active_id}))
+        mismatched = await self.request("GET", f"/forms/{form_id}/responses/{completed_id}")
+        self.assertEqual((mismatched.status_code, mismatched.json()), (200, {**original, "questions": None}))
+        replay = await self.submit_attempt(form_id, completed_id, choices)
+        self.assertEqual((replay.status_code, replay.json()), (200, mismatched.json()))
+        prior = await self.request("GET", f"/forms/{form_id}/responses/{legacy['_id']}")
+        self.assertEqual(prior.status_code, 200, prior.text)
+        self.assertEqual(prior.json()["score"], 0)
+        for field in ("questions_version", "questions", "earned_points", "max_points", "finish_time"):
+            self.assertIsNone(prior.json()[field])
+
+    async def test_submission_timing_respects_deadline_and_exact_expiry(self):
+        form_id = await self.add_item(questions=[STORED_QUESTION], time_to_finish=45)
+        # Freeze ahead of real time so MongoDB's TTL monitor cannot race the boundary checks.
+        started = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=5)
+        deadline = started + timedelta(seconds=45)
+        expiry = deadline + timedelta(seconds=10)
+        cases = (
+            (deadline - timedelta(milliseconds=1), 201, 44),
+            (deadline, 201, 45),
+            (expiry - timedelta(milliseconds=1), 201, 45),
+            (expiry, 410, None),
+        )
+        with patch.object(form_attempts, "datetime", wraps=datetime) as start_clock:
+            start_clock.now.return_value = started
+            attempt_ids = [(await self.start_attempt(form_id))["attempt_id"] for _ in cases]
+        changed = await self.request("PATCH", f"/forms/{form_id}", json={"time_to_finish": None})
+        self.assertEqual(changed.status_code, 200, changed.text)
+        with (
+            patch.object(form_attempts, "datetime", wraps=datetime) as start_clock,
+            patch.object(form_responses, "datetime", wraps=datetime) as submit_clock,
+        ):
+            start_clock.now.return_value = started
+            untimed = await self.start_attempt(form_id)
+            for attempt_id, (time, expected_status, finish_time) in zip(attempt_ids, cases, strict=True):
+                submit_clock.now.return_value = time
+                submitted = await self.submit_attempt(form_id, attempt_id, [])
+                self.assertEqual(submitted.status_code, expected_status, submitted.text)
+                stored = await self.db.form_responses.find_one({"_id": ObjectId(attempt_id)})
+                if expected_status == 201:
+                    self.assertEqual(submitted.json()["finish_time"], finish_time)
+                    self.assertEqual(stored["finish_time"], finish_time)
+                else:
+                    self.assertIsNone(stored)
+                    self.assertIsNotNone(await self.db.form_attempts.find_one({"_id": ObjectId(attempt_id)}))
+                    await self.db.form_attempts.delete_one({"_id": ObjectId(attempt_id)})
+                    removed = await self.submit_attempt(form_id, attempt_id, [])
+                    self.assertEqual(removed.status_code, 404, removed.text)
+            submit_clock.now.return_value = started + timedelta(seconds=65, milliseconds=999)
+            submitted = await self.submit_attempt(form_id, untimed["attempt_id"], [])
+            self.assertEqual(submitted.status_code, 201, submitted.text)
+            self.assertEqual(submitted.json()["finish_time"], 65)
+            submit_clock.now.return_value = expiry + timedelta(hours=25)
+            replay = await self.submit_attempt(form_id, untimed["attempt_id"], [])
+            self.assertEqual((replay.status_code, replay.json()), (200, submitted.json()))
+
+    async def test_concurrent_inserts_return_the_same_saved_response(self):
+        form_id = await self.add_item(questions=[STORED_QUESTION])
+        attempt_id = (await self.start_attempt(form_id))["attempt_id"]
+        barrier = asyncio.Barrier(2)
+
+        async def insert_together(document):
+            await asyncio.wait_for(barrier.wait(), timeout=3)
+            return await self.db.form_responses.insert_one(document)
+
+        responses = SimpleNamespace(
+            find_one=self.db.form_responses.find_one,
+            insert_one=insert_together,
+            write_concern=self.db.form_responses.write_concern,
+        )
+        data = FormAttemptSubmit(answers=[{"question_id": 1, "option_ids": [1]}])
+        # Call the core path directly so both writes reach MongoDB without the single-process writer lock.
+        with patch.object(form_responses, "db", {"form_responses": responses, "form_attempts": self.db.form_attempts}):
+            first, second = await asyncio.gather(*(
+                form_responses.submit_form_attempt(str(OWNER), str(form_id), attempt_id, data) for _ in range(2)
+            ))
+        self.assertCountEqual([first[1], second[1]], [True, False])
+        self.assertEqual(first[0], second[0])
+        self.assertEqual(await self.db.form_responses.count_documents({"_id": ObjectId(attempt_id)}), 1)
+        self.assertEqual(await self.db.form_attempts.count_documents({"_id": ObjectId(attempt_id)}), 0)
+
+    async def test_uncertain_insert_can_be_replayed_and_does_not_discard_the_temporary_attempt(self):
+        form_id = await self.add_item(questions=[STORED_QUESTION])
+        for committed in (False, True):
+            with self.subTest(committed=committed):
+                attempt_id = ObjectId((await self.start_attempt(form_id))["attempt_id"])
+
+                async def uncertain_insert(document):
+                    if committed:
+                        await self.db.form_responses.insert_one(document)
+                    raise AutoReconnect("attempt outcome unknown")
+
+                find = AsyncMock(side_effect=[None, AutoReconnect("read temporarily unavailable")]) if committed else (
+                    self.db.form_responses.find_one
+                )
+                responses = SimpleNamespace(
+                    find_one=find, insert_one=uncertain_insert, write_concern=self.db.form_responses.write_concern,
+                )
+                with (
+                    patch.object(form_responses, "db", {"form_responses": responses, "form_attempts": self.db.form_attempts}),
+                    patch.object(response_routes.logger, "exception"),
+                ):
+                    failed = await self.submit_attempt(form_id, attempt_id, [])
+                self.assertEqual(failed.status_code, 503, failed.text)
+                self.assertIsNotNone(await self.db.form_attempts.find_one({"_id": attempt_id}))
+                self.assertEqual(await self.db.form_responses.count_documents({"_id": attempt_id}), int(committed))
+
+                retry = await self.submit_attempt(form_id, attempt_id, [])
+                self.assertEqual(retry.status_code, 200 if committed else 201, retry.text)
+                self.assertEqual(await self.db.form_responses.count_documents({"_id": attempt_id}), 1)
+                self.assertIsNone(await self.db.form_attempts.find_one({"_id": attempt_id}))
+
+    async def test_cleanup_failure_still_returns_saved_result_and_replay_removes_attempt(self):
+        form_id = await self.add_item(questions=[STORED_QUESTION])
+        attempt_id = ObjectId((await self.start_attempt(form_id))["attempt_id"])
+        attempts = SimpleNamespace(
+            find_one=self.db.form_attempts.find_one, delete_one=AsyncMock(side_effect=AutoReconnect),
+        )
+        with (
+            patch.object(form_responses, "db", {"form_responses": self.db.form_responses, "form_attempts": attempts}),
+            patch.object(form_responses.logger, "warning"),
+        ):
+            first = await self.submit_attempt(form_id, attempt_id, [])
+        self.assertEqual(first.status_code, 201, first.text)
+        self.assertIsNotNone(await self.db.form_attempts.find_one({"_id": attempt_id}))
+        retry = await self.submit_attempt(form_id, attempt_id, [])
+        self.assertEqual((retry.status_code, retry.json()), (200, first.json()))
+        self.assertIsNone(await self.db.form_attempts.find_one({"_id": attempt_id}))
+
+    async def test_response_history_paginates_tied_dates_and_limits_the_cursor_to_a_form(self):
+        form_id = await self.add_item(questions=[STORED_QUESTION])
+        other_form = await self.add_item()
+        path = f"/forms/{form_id}/responses"
+        empty = await self.request("GET", path)
+        self.assertEqual(empty.json(), {"items": [], "next_cursor": None, "has_more": False, "results_revision": 0})
+        await self.start_attempt(form_id)
+        history = [await self.add_response(form_id) for _ in range(3)]
+        inconsistent = await self.add_response(form_id, owner=OTHER)
+        await self.add_response(other_form)
+        first_page = await self.request("GET", path, params={"limit": 1})
+        old_cursor = first_page.json()["next_cursor"]
+        self.assertIsNotNone(old_cursor)
+        cursor = None
+        for row in reversed(history):
+            params = {"limit": 1, "cursor": cursor} if cursor is not None else {"limit": 1}
+            page = await self.request("GET", path, params=params)
+            self.assertEqual(page.status_code, 200, page.text)
+            item, = page.json()["items"]
+            self.assertEqual(item["id"], str(row["_id"]))
+            self.assertEqual(set(item), {
+                "id", "form_id", "questions_version", "earned_points", "max_points", "score", "finish_time", "created_at",
+            })
+            cursor = page.json()["next_cursor"]
+            self.assertEqual(page.json()["has_more"], cursor is not None)
+            if cursor is not None:
+                unrelated = await self.request("GET", f"/forms/{other_form}/responses", params={"cursor": cursor})
+                self.assertEqual(unrelated.status_code, 422, unrelated.text)
+        self.assertIsNone(cursor)
+        self.assertEqual((await self.request("GET", path, params={"limit": 101})).status_code, 422)
+        await self.db.form_responses.delete_one({"_id": inconsistent["_id"]})
+        self.assertEqual((await self.reset_results(form_id, 0)).status_code, 204)
+        old_page = await self.request("GET", path, params={"cursor": old_cursor})
+        self.assertEqual(old_page.status_code, 422, old_page.text)
 
     async def test_attempt_start_requires_authentication_ownership_and_questions(self):
         empty_id = await self.add_item()
@@ -187,7 +714,7 @@ class FormApiTests(unittest.IsolatedAsyncioTestCase):
             attempt_id = ObjectId(public["attempt_id"])
             self.assertEqual(await self.db.form_attempts.find_one({"_id": attempt_id}), {
                 "_id": attempt_id, "user_id": OWNER, "form_id": form_id, "questions_version": 7,
-                "started_at": started, "deadline": expected_deadline, "expires_at": expires,
+                "started_at": started, "deadline": expected_deadline, "expires_at": expires, "results_revision": 0,
             })
         self.assertEqual(await self.db.form_responses.count_documents({}), 0)
 

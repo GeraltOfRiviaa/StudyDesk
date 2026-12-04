@@ -7,13 +7,14 @@ from pymongo import ReturnDocument
 from pymongo.errors import PyMongoError
 
 from core.collections import ITEM_COLLECTIONS
-from core.form_attempts import start_form_attempt
+from core.form_attempts import abandon_form_attempt, start_form_attempt
+from core.form_maintenance import CLEANUP_PROJECTION, replace_form_questions, resume_form_cleanup
 from core.items import delete_item, get_item, prepare_item_create, prepare_item_update
 from core.pagination import HAS_MORE_HEADER, NEXT_CURSOR_HEADER
 from core.search import ItemSort, TagMatch, filtered_item_page
 from core.security import get_account_writer, get_current_user
 from database import db
-from models.form import EmptyFormCreate, FormCreated, FormListItem, FormMetadataUpdate, FormPublic
+from models.form import EmptyFormCreate, FormCreated, FormListItem, FormMetadataUpdate, FormPublic, FormQuestionsReplace
 from models.form_attempt import FormAttemptStarted
 from models.types import PyObjectId, Title, TypesEnum
 from models.users import UserPublic
@@ -82,15 +83,44 @@ async def start_attempt(
 
 @router.patch("/{form_id}", response_model=FormPublic)
 async def update_form(form_id: PyObjectId, data: FormMetadataUpdate, user: UserPublic = Depends(get_account_writer)):
+    try:
+        form = await get_item(
+            user.id, TypesEnum.form, form_id, not_found_detail="Form not found", projection=CLEANUP_PROJECTION,
+        )
+        await resume_form_cleanup(form)
+    except PyMongoError:
+        logger.exception("Could not prepare metadata update for user %s, form %s", user.id, form_id)
+        raise HTTPException(status_code=503, detail="Could not prepare the form update. Retry to finish pending work.") from None
     query = {"_id": ObjectId(form_id), "user_id": ObjectId(user.id)}
-    # Check ownership before looking up supplied tag IDs so unavailable forms always return 404.
-    if data.tags and await forms_collection.find_one(query, {"_id": 1}) is None:
-        raise HTTPException(status_code=404, detail="Form not found")
     changes = await prepare_item_update(user.id, data)
     result = await forms_collection.find_one_and_update(query, {"$set": changes}, return_document=ReturnDocument.AFTER)
     if result is None:
         raise HTTPException(status_code=404, detail="Form not found")
     return result
+
+
+@router.put("/{form_id}/questions", response_model=FormPublic)
+async def replace_questions(
+    form_id: PyObjectId, data: FormQuestionsReplace, user: UserPublic = Depends(get_account_writer),
+):
+    try:
+        return await replace_form_questions(user.id, form_id, data)
+    except PyMongoError:
+        logger.exception("Could not confirm question edit for user %s, form %s", user.id, form_id)
+        raise HTTPException(
+            status_code=503, detail="Could not finish the question edit. Retry to finish cleanup.",
+        ) from None
+
+
+@router.delete("/{form_id}/attempts/{attempt_id}", status_code=204)
+async def abandon_attempt(
+    form_id: PyObjectId, attempt_id: PyObjectId, user: UserPublic = Depends(get_account_writer),
+) -> None:
+    try:
+        await abandon_form_attempt(user.id, form_id, attempt_id)
+    except PyMongoError:
+        logger.exception("Could not confirm abandonment for user %s, attempt %s", user.id, attempt_id)
+        raise HTTPException(status_code=503, detail="Could not confirm attempt abandonment. Try again.") from None
 
 
 @router.delete("/{form_id}")

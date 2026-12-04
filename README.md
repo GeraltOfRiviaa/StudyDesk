@@ -179,12 +179,40 @@ Individual routes return `404` for missing or foreign-owned forms. Individual, b
 
 Send an authenticated `POST /forms/{form_id}/attempts` without a request body. An owned, nonempty form returns `201` with `attempt_id`, `form_id`, `title`, `description`, `questions_version`, `started_at`, `deadline`, `expires_at`, and the shuffled `questions`. Question and option IDs stay stable. The attempt includes only question IDs, titles, input types, and options with their IDs, answer text, and optional descriptions.
 
-- Timed attempts return a `deadline` for the client timer and an `expires_at` 10 seconds later for CP4 submission. The timer will trigger automatic submission at the deadline.
+- Timed attempts return a `deadline` for the client timer and an `expires_at` 10 seconds later for submission. The future client timer will trigger automatic submission at the deadline.
 - Untimed attempts return `deadline: null` and expire 24 hours after starting. Metadata edits leave the stored times for existing attempts intact.
 - Starting an empty form returns `409`. Missing or foreign-owned forms return `404`. An unconfirmed attempt write returns `503`. A retry starts a new attempt, and any earlier unconfirmed write ages out.
-- Attempts are temporary. MongoDB removes expired attempts, and form or account deletion removes the associated owned attempts. Completed response records are reserved for the future submission workflow.
+- Attempts are temporary. MongoDB removes expired attempts, and form or account deletion removes the associated owned attempts.
 
-CP3 starts tests from forms that already contain questions. Question editing, submission, scoring, result history, and the Forms UI are deferred.
+Starting a test requires a form that contains questions.
+
+#### Submitting a test and reading results
+
+| Endpoint | Behavior |
+| --- | --- |
+| `POST /forms/{form_id}/attempts/{attempt_id}/submit` | Send `{"answers": [{"question_id": 1, "option_ids": [2]}]}` or `{"answers": []}`. Returns `201` with the scored result, or `200` with the saved outcome on a matching retry. |
+| `GET /forms/{form_id}/responses` | Returns the owner's completed attempts in `items`, plus `next_cursor`, `has_more`, and `results_revision`. Results are newest first. The default `limit` is 30 and the maximum is 100. |
+| `GET /forms/{form_id}/responses/{response_id}` | Returns the owner's completed result by its ID, which is the original attempt ID. |
+
+The server validates selections and computes `earned_points`, `max_points`, `score` as a percentage rounded to two decimal places, and `finish_time` in elapsed seconds. A correct single-choice or true/false answer earns one point. Multiple choice earns one point per correct selection and loses one point per incorrect selection, with a floor of zero per question. Unanswered questions earn zero points. The maximum is the number of correct options across all questions.
+
+Submission must be checked before `expires_at`. A timed attempt submitted during the grace period records completion time capped at its stored deadline. An expired temporary record returns `410` while it exists. Once MongoDB removes it, a submission without a completed response returns `404`. Expired attempts with a completed response still support matching retries.
+
+A matching retry can reorder questions or selected options and can omit empty selections. Changed selections or a stale active attempt return `409`. If a write cannot be confirmed, retry the same attempt and answers after `503`. A confirmed result remains available if temporary cleanup fails.
+
+Detailed results reconstruct question text, options, correct option IDs, and per-question points from the current form when its question version matches the saved result. Mismatched and older unversioned results return `questions: null` with their saved selections and totals.
+
+#### Editing questions, resetting results, and discarding attempts
+
+| Endpoint | Behavior |
+| --- | --- |
+| `PUT /forms/{form_id}/questions` | Send `expected_questions_version` from the form and the full `questions` array. Use `[]` to clear it. A changed edit with saved results returns `409` with `confirmation_required` and `result_count` before cleanup. Resend the edit with `confirm: true` to delete those results and invalidate earlier attempts. |
+| `DELETE /forms/{form_id}/responses?expected_results_revision=N` | Use `results_revision` from history. Delete all earlier results and discard earlier attempts while preserving the form's questions, version, metadata, and timestamps. Returns `204`. |
+| `DELETE /forms/{form_id}/attempts/{attempt_id}` | Discard the temporary attempt. Returns `204` for an owned form even if the attempt was already removed. Completed results stay available. |
+
+Question and option order are saved as supplied. A reorder is an edit. A request that only reorders correct-option IDs is a no-op, since those IDs represent a set. No-op edits preserve versions, timestamps, attempts, and results. An outdated question version returns `409` with the current version.
+
+Edits and resets advance the results revision before cleanup. Old results disappear from history and old attempts become ineligible for submission at that point. Interrupted cleanup returns `503`. The next form or test write resumes cleanup. A reset retry can return `204` for the immediately preceding revision only if the stored operation type is a reset. A question edit that advanced the revision returns `409` to that reset request. Reload history after a revision change to get a new cursor.
 
 ### Frontend reliability checks
 
@@ -225,7 +253,7 @@ b2C8Rr6hs
 
 ## Project status
 
-The app currently supports password authentication, the Library, Notes, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. The API supports Files, Forms CRUD, and starting Forms attempts. The dedicated Files UI, Events, the Forms UI and submission workflow, Dashboard containers, and Google sign-in are planned. The [audit reconciliation](docs/technical-audit-reconciliation.md) records the status of Checkpoints 1–6. The [progress journal](docs/progress.md) and design examples below describe the broader project.
+The app currently supports password authentication, the Library, Notes, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. The API supports Files, Forms CRUD, question editing, result resets, and starting, submitting, reviewing, and discarding Forms attempts. The dedicated Files UI, Events, Forms UI, Dashboard containers, and Google sign-in are planned. The [audit reconciliation](docs/technical-audit-reconciliation.md) records the status of Checkpoints 1–6. The [progress journal](docs/progress.md) and design examples below describe the broader project.
 
 
 

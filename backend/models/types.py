@@ -79,8 +79,10 @@ Score = Annotated[float, Field(ge=0, le=100)]
 MAX_FORM_QUESTIONS = 500
 MAX_FORM_OPTIONS = 10
 MAX_BSON_INT32 = 2**31 - 1
+MAX_BSON_INT64 = 2**63 - 1
 FormEntryId = Annotated[int, Field(strict=True, ge=1, le=MAX_BSON_INT32)]
 QuestionsVersion = Annotated[int, Field(strict=True, ge=1, le=MAX_BSON_INT32)]
+ResultsRevision = Annotated[int, Field(strict=True, ge=0, le=MAX_BSON_INT64)]
 OptionIds = Annotated[
     list[FormEntryId],
     Field(max_length=MAX_FORM_OPTIONS),
