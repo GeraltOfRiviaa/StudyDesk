@@ -43,8 +43,8 @@ class WeekdayEnum(str, Enum):
     sunday = "sunday"
 
 class QuestionInputTypeEnum(str, Enum):
-    single = "single"
-    multiple = "multiple"
+    single_choice = "single_choice"
+    multiple_choice = "multiple_choice"
     true_false = "true_false"
 
 PyObjectId = Annotated[str, BeforeValidator(_validate_object_id)]
@@ -72,10 +72,20 @@ Title = Annotated[str, StringConstraints(min_length=1, max_length=150)]
 FileName = Annotated[str, StringConstraints(min_length=1, max_length=255)]
 Interval = Annotated[int, Field(ge=1, le=365)]
 Description = Annotated[str, StringConstraints(min_length=1, max_length=600)]
-QuestionTitle = Annotated[str, StringConstraints(min_length=1,max_length=300)]
-GenericId = Annotated[str, StringConstraints(min_length=1, max_length=50)]
-TimeToFinish = Annotated[int, Field(ge=1, le=36000)]
+QuestionTitle = Annotated[str, StringConstraints(min_length=1, max_length=300)]
+TimeToFinish = Annotated[int, Field(strict=True, ge=1, le=36000)]
 Score = Annotated[float, Field(ge=0, le=100)]
+
+MAX_FORM_QUESTIONS = 500
+MAX_FORM_OPTIONS = 10
+MAX_BSON_INT32 = 2**31 - 1
+FormEntryId = Annotated[int, Field(strict=True, ge=1, le=MAX_BSON_INT32)]
+QuestionsVersion = Annotated[int, Field(strict=True, ge=1, le=MAX_BSON_INT32)]
+OptionIds = Annotated[
+    list[FormEntryId],
+    Field(max_length=MAX_FORM_OPTIONS),
+    AfterValidator(_no_duplicates),
+]
 
 
 Exceptions = Annotated[

@@ -1,93 +1,120 @@
-from pydantic import BaseModel, ConfigDict, AwareDatetime, Field, model_validator
-from models.types import PyObjectId, Title, QuestionTitle, QuestionInputTypeEnum, GenericId, Description, Tags, TimeToFinish, UpdateModel
-from typing import Annotated
+from collections.abc import Sequence
+from typing import Annotated, Self
+
+from pydantic import AfterValidator, AliasChoices, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+
+from models.types import (
+    MAX_FORM_OPTIONS,
+    MAX_FORM_QUESTIONS,
+    Description,
+    FormEntryId,
+    OptionIds,
+    PyObjectId,
+    QuestionInputTypeEnum,
+    QuestionsVersion,
+    QuestionTitle,
+    Tags,
+    TimeToFinish,
+    Title,
+    UpdateModel,
+)
+
+
+def _require_non_blank(text: str) -> str:
+    if not text.strip():
+        raise ValueError("text must contain a non-whitespace character")
+    return text
+
+
+FormTitle = Annotated[Title, AfterValidator(_require_non_blank)]
+FormDescription = Annotated[Description, AfterValidator(_require_non_blank)]
+QuestionPrompt = Annotated[QuestionTitle, AfterValidator(_require_non_blank)]
 
 
 class Option(BaseModel):
-    id: GenericId
-    title: Title
-    description: Description | None = None
+    model_config = ConfigDict(extra="forbid")
+
+    id: FormEntryId
+    answer: FormTitle
+    description: FormDescription | None = None
 
 
 class Question(BaseModel):
-    id: GenericId
-    title: QuestionTitle
+    model_config = ConfigDict(extra="forbid")
+
+    id: FormEntryId
+    title: QuestionPrompt
     input_type: QuestionInputTypeEnum
-    options: Annotated[list[Option], Field(min_length=2, max_length=10)]
-    correct_options: Annotated[list[GenericId], Field(min_length=1, max_length=10)]
+    options: Annotated[list[Option], Field(min_length=2, max_length=MAX_FORM_OPTIONS)]
+    correct_options: Annotated[OptionIds, Field(min_length=1)]
 
-    # check for all option rules
     @model_validator(mode="after")
-    def check_options(self):
-        option_ids = [o.id for o in self.options]
-        
-        #check if options and correct options have no duplicates
-        if len(option_ids) != len(set(option_ids)):
-            raise ValueError("option ids must be unique")
-
-        if len(self.correct_options) != len(set(self.correct_options)):
-            raise ValueError("correct_options must be unique")
-
-        # check if correct_ids are present in the options_ids
-        existing = set(option_ids)
+    def check_options(self) -> Self:
+        # Option IDs only identify answers within this question.
+        option_ids = {option.id for option in self.options}
+        if len(option_ids) != len(self.options):
+            raise ValueError("option IDs must be unique within the question")
         for correct_id in self.correct_options:
-            if correct_id not in existing:
-                raise ValueError(f"Correct option ID '{correct_id}' does not exist in options.")
+            if correct_id not in option_ids:
+                raise ValueError(f"correct option ID {correct_id} is missing from options")
 
-        # check if single type question has two options
         if self.input_type == QuestionInputTypeEnum.true_false and len(self.options) != 2:
             raise ValueError("true_false must have exactly two options")
-
-        #check if single and true_false have exactly one correct option
-        if self.input_type in {QuestionInputTypeEnum.single, QuestionInputTypeEnum.true_false}:
-            if len(self.correct_options) != 1:
-                raise ValueError("single and true_false must have exactly one correct option")
-
+        if self.input_type != QuestionInputTypeEnum.multiple_choice and len(self.correct_options) != 1:
+            raise ValueError(f"{self.input_type.value} must have exactly one correct option")
         return self
 
 
-Questions = Annotated[list[Question], Field(min_length=1, max_length=500)]
+class QuestionDB(Question):
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
 
-#check if each question in the list is unique
-def _check_unique_question_ids(questions: list[Question]) -> None:
-    ids = [q.id for q in questions]
-    if len(ids) != len(set(ids)):
-        raise ValueError("question ids must be unique")
+
+def _check_unique_question_ids(questions: Sequence[Question]) -> Sequence[Question]:
+    if len({question.id for question in questions}) != len(questions):
+        raise ValueError("question IDs must be unique within the form")
+    return questions
+
+
+Questions = Annotated[
+    list[Question],
+    Field(max_length=MAX_FORM_QUESTIONS),
+    AfterValidator(_check_unique_question_ids),
+]
+StoredQuestions = Annotated[
+    list[QuestionDB],
+    Field(max_length=MAX_FORM_QUESTIONS),
+    AfterValidator(_check_unique_question_ids),
+]
 
 
 class FormBase(BaseModel):
-    title: Title
+    title: FormTitle
+    description: FormDescription | None = None
     questions: Questions
     tags: Tags
     time_to_finish: TimeToFinish | None = None
-
-    #public questions id unique check
-    @model_validator(mode="after")
-    def check_unique_question_ids(self):
-        _check_unique_question_ids(self.questions)
-        return self
 
 
 class FormCreate(FormBase):
     model_config = ConfigDict(extra="forbid")
 
+    questions: Questions = Field(default_factory=list)
+
 
 class FormUpdate(UpdateModel):
-    title: Title | None = None
-    questions: Questions | None = None
-    tags: Tags | None = None
+    # Omitted fields stay out of the update. Explicit nulls only clear optional fields.
+    title: FormTitle = Field(default_factory=lambda: None)
+    description: FormDescription | None = None
+    questions: Questions = Field(default_factory=lambda: None)
+    tags: Tags = Field(default_factory=lambda: None)
     time_to_finish: TimeToFinish | None = None
-
-    #public questions id unique check
-    @model_validator(mode="after")
-    def check_unique_question_ids(self):
-        if self.questions is not None:
-            _check_unique_question_ids(self.questions)
-        return self
 
 
 class FormDB(FormBase):
-    id: PyObjectId
+    id: PyObjectId = Field(validation_alias=AliasChoices("_id", "id"), serialization_alias="_id")
     user_id: PyObjectId
+    questions: StoredQuestions
+    questions_version: QuestionsVersion = 1
     created_at: AwareDatetime
     updated_at: AwareDatetime
