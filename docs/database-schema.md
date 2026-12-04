@@ -84,15 +84,17 @@ Only `title` and `tags` are user-editable. Public file models omit `storage_path
 | `_id` | ObjectId | Primary key |
 | `user_id` | ObjectId | References users |
 | `title` | string | Form title |
-| `questions` | object[] | Embedded form_questions |
+| `description` | string or null | Optional form description |
+| `questions` | object[] | Embedded form_questions in editing order; may be empty |
+| `questions_version` | int | Revision of the question content; increases when questions or answers change, not when metadata changes |
 | `tags` | ObjectId[] | References tags |
-| `time_to_finish` | int | Time to finish |
+| `time_to_finish` | int or null | Optional time limit in seconds; null for untimed tests |
 | `created_at` | date | Creation date |
 | `updated_at` | date | Last update |
 
 ### form_responses
 
-Separate collection; responses are not embedded in forms.
+Separate collection; each document represents one completed test attempt. Responses are not embedded in forms.
 
 | Field | Type | Description |
 |---|---|---|
@@ -100,9 +102,9 @@ Separate collection; responses are not embedded in forms.
 | `form_id` | ObjectId | References forms |
 | `user_id` | ObjectId | References users |
 | `answers` | object[] | Embedded form_answer objects |
-| `score` | number | Score |
+| `score` | number | Percentage score (0–100) |
 | `result` | string | Result |
-| `finish_time` | int | Finish time |
+| `finish_time` | int | Elapsed completion time in seconds |
 | `created_at` | date | Creation date |
 
 ### links
@@ -162,11 +164,11 @@ Parent: `forms.questions[]`.
 
 | Field | Type | Description |
 |---|---|---|
-| `id` | string | Question ID |
-| `input_type` | enum | single, multiple, yes/no |
+| `id` | int | Stable question ID, unique within the form |
+| `input_type` | enum | `single_choice`, `multiple_choice`, `true_false` |
 | `title` | string | Question title |
-| `options` | array | Embedded form_options |
-| `correct_options` | string[] | Correct option IDs; excluded from test-taking projection |
+| `options` | object[] | Embedded form_options in editing order |
+| `correct_options` | int[] | Correct option IDs within the question; excluded from test-taking projection |
 | `created_at` | date | Creation date |
 | `updated_at` | date | Last update |
 
@@ -176,9 +178,9 @@ Parent: `forms.questions[].options[]`.
 
 | Field | Type | Description |
 |---|---|---|
-| `id` | string | Option ID |
+| `id` | int | Stable option ID, unique within the question |
 | `answer` | string | Answer text |
-| `description` | string | Option description |
+| `description` | string or null | Optional option description |
 
 ### form_answer
 
@@ -186,8 +188,8 @@ Parent: `form_responses.answers[]`.
 
 | Field | Type | Description |
 |---|---|---|
-| `question_id` | string | References embedded question ID |
-| `option_id` | string | References embedded option ID |
+| `question_id` | int | References embedded question ID |
+| `option_ids` | int[] | Selected option IDs within the question; empty array for unanswered questions |
 
 ### layout
 
@@ -259,4 +261,4 @@ The following rules supplement the diagram; they are not claims that future feat
 
 ## Open design details
 
-The diagram does not specify all validation rules, defaults, indexes, time units for form timing fields, file size units, or storage implementation. Do not invent these as established requirements. Consult current code and confirm unresolved decisions before implementing new features.
+The diagram does not specify all validation rules, defaults, indexes, file size units, or storage implementation. Do not invent these as established requirements. Consult current code and confirm unresolved decisions before implementing new features.
