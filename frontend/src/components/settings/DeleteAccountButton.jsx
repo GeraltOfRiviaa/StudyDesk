@@ -70,7 +70,7 @@ export function DeleteAccountButton() {
             <DialogTrigger
                 render={<Button variant="destructive" size="sm" className="rounded-md" type="button" />}
             >
-                Delete account
+                Delete
             </DialogTrigger>
             <DialogContent showCloseButton={false}>
                 <DialogHeader>
