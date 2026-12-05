@@ -61,7 +61,7 @@ Only `title` and `tags` are user-editable. Public file models omit `storage_path
 
 ### events
 
-Events V1 CP1 defines the Pydantic models and BSON document format. One document represents an event or an entire repeating series. Recurrence calculation starts in CP2.
+Events V1 uses one MongoDB document for an event or an entire repeating series. CP1 defines the models and BSON format. CP2 calculates occurrences on demand from the original event.
 
 | Field | Type | Description |
 |---|---|---|
@@ -83,7 +83,17 @@ Events V1 CP1 defines the Pydantic models and BSON document format. One document
 
 `EventDB.to_mongo()` writes the document shape above. `EventPublic` exposes the event ID as `id` and omits the owner ID. CP1 has no Event write endpoints. Future Event writes must scope by owner and check tag ownership and existence through the shared tag helper.
 
-CP2 will calculate historical and future occurrences from the same series. Series edits apply to all occurrences, and changing the rule can change the historical dates it produces. Individual occurrences can be excluded or restored through the local date array. Calendar dates are stored as strings so they retain the same date label even when the series timezone changes.
+#### Calculating occurrences
+
+`get_occurrences(event, range_start, range_end)` returns calculated `EventOccurrence` records in ascending UTC start order. Each record contains the event ID, the occurrence's local calendar date, and its UTC start and end. The event document remains the source of metadata, and the service performs no database reads or writes.
+
+- The original start fixes the local anchor date and wall-clock time. Daily intervals count from that date. Weekly intervals count from its Monday-start week and include only selected weekdays. The original start appears only if it matches the rule. Monthly and yearly rules preserve the original day, skipping invalid dates such as February 31 or February 29 in a non-leap year.
+- `until` includes the given local date. `null` allows the series to continue indefinitely. `exceptions` removes specific local dates from results, including historical occurrences. A rule change can leave stored exclusions that no longer match the schedule.
+- Generated starts use the event's IANA timezone. The service skips nonexistent local times during clock changes and uses the first instant (`fold=0`) for ambiguous wall times. When the original occurrence qualifies, it keeps its stored UTC instant even if it is in the second fold. Durations are added in UTC as elapsed minutes.
+- Query bounds must be aware UTC datetimes with the start before the end. Ranges are half-open and span at most 366 days. An occurrence overlaps when its start is before the range end and its end is after the range start. The service uses the event duration to look back for already-running occurrences and jumps directly into the relevant recurrence periods.
+- The calculation checks at most 10,000 scheduled candidates per event, including candidates examined in the extra local dates used around UTC boundaries. Invalid bounds, too many candidates, and an overlapping occurrence end beyond Python's datetime range raise `ValueError`. A failed calculation returns no partial list.
+
+`is_occurrence_date(event, occurrence_date)` checks the underlying schedule, including its start, inclusive cutoff, and DST rules. It accepts a Python `date` and returns `True` for a valid date even if that date is already in `exceptions`. CP3 can use it for both excluding and restoring a date. The helper also recognizes the local start date of a one-time event.
 
 ### forms
 
