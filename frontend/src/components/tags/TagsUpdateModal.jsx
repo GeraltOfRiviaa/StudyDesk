@@ -6,6 +6,7 @@ import { UpdateTagSchema } from "@/schemas";
 import { api } from "@/api/client";
 import { toast } from "@/lib/toast";
 import { TagFields } from "@/components/tags/TagsFields"
+import { ItemModalLayout } from "@/components/items/shared/ItemModalLayout"
 import { useState } from "react";
 import { deleteWithToast } from "@/utils/deleteWithToast";
 import { useModalWork } from "@/hooks/useModalWork";
@@ -78,59 +79,43 @@ export function UpdateTag({ tag, onUpdated, onClose }) {
     const { total, by_collection } = tag.usage;
 
     return (
-        <>
-            <DialogHeader>
-                <DialogTitle className="text-2xl">Edit Tag</DialogTitle>
-            </DialogHeader>
-
-            <form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col gap-4">
-                <TagFields form={form} prefix="edit-tag" />
-
-                {/* usage */}
-                <div className="text-sm text-muted-foreground">
-                    {total === 0
-                        ? "Not used anywhere yet."
-                        : `Used on ${total} item${total === 1 ? "" : "s"}: ` +
-                        Object.entries(by_collection)
-                            .filter(([, n]) => n > 0)
-                            .map(([coll, n]) => `${coll} (${n})`)
-                            .join(", ")}
-                </div>
-
-                {confirmingDelete ? (
-                    <div className="flex flex-col gap-2">
+        <form onSubmit={event => {
+            if (confirmingDelete) event.preventDefault()
+            else void form.handleSubmit(onSubmit)(event)
+        }} className="flex min-h-0 flex-1 flex-col">
+            <ItemModalLayout
+                header={<DialogHeader className="shrink-0 pb-3"><DialogTitle className="text-2xl">Edit Tag</DialogTitle></DialogHeader>}
+                footer={<DialogFooter className="shrink-0 sm:justify-start">
+                    {confirmingDelete ? <>
+                        <Button type="button" size="sm" variant="destructive" disabled={isDeleting} onClick={handleDelete}>
+                            Confirm delete
+                        </Button>
+                        <Button type="button" size="sm" variant="outline" disabled={isDeleting} onClick={() => {
+                            setConfirmingDelete(false);
+                            setDeleteError(null);
+                        }}>Back</Button>
+                    </> : <>
+                        <Button type="submit" size="sm" disabled={form.formState.isSubmitting}>Save changes</Button>
+                        <Button type="button" size="sm" variant="destructive" onClick={() => setConfirmingDelete(true)}>Delete</Button>
+                        <Button type="button" size="sm" variant="outline" onClick={onClose}>Cancel</Button>
+                    </>}
+                </DialogFooter>}>
+                <div className="flex flex-col gap-4">
+                    <TagFields form={form} prefix="edit-tag" />
+                    <div className="text-sm text-muted-foreground">
+                        {total === 0
+                            ? "Not used anywhere yet."
+                            : `Used on ${total} item${total === 1 ? "" : "s"}: ` +
+                            Object.entries(by_collection).filter(([, n]) => n > 0).map(([coll, n]) => `${coll} (${n})`).join(", ")}
+                    </div>
+                    {confirmingDelete && <div className="flex flex-col gap-2">
                         <p className="text-sm">
-                            {total > 0
-                                ? `Used on ${total} item${total === 1 ? "" : "s"}, delete anyway?`
-                                : "Delete this tag?"}
+                            {total > 0 ? `Used on ${total} item${total === 1 ? "" : "s"}, delete anyway?` : "Delete this tag?"}
                         </p>
                         {deleteError && <p role="alert" className="text-destructive">{deleteError}</p>}
-                        <DialogFooter className="sm:justify-start">
-                            <Button type="button" size="sm" variant="destructive" disabled={isDeleting} onClick={handleDelete}>
-                                Confirm delete
-                            </Button>
-                            <Button type="button" size="sm" variant="outline" disabled={isDeleting} onClick={() => {
-                                setConfirmingDelete(false);
-                                setDeleteError(null);
-                            }}>
-                                Back
-                            </Button>
-                        </DialogFooter>
-                    </div>
-                ) : (
-                    <DialogFooter className="sm:justify-start">
-                        <Button type="submit" size="sm" disabled={form.formState.isSubmitting}>
-                            Save changes
-                        </Button>
-                        <Button type="button" size="sm" variant="destructive" onClick={() => setConfirmingDelete(true)}>
-                            Delete
-                        </Button>
-                        <Button type="button" size="sm" variant="outline" onClick={onClose}>
-                            Cancel
-                        </Button>
-                    </DialogFooter>
-                )}
-            </form>
-        </>
+                    </div>}
+                </div>
+            </ItemModalLayout>
+        </form>
     );
 }

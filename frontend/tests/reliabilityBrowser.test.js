@@ -37,10 +37,11 @@ function makeFixture() {
         const url = new URL(req.url, "http://fixture")
         if (!url.pathname.startsWith("/fixture-api/")) return next()
         const route = url.pathname.slice("/fixture-api".length)
-        fixture.requests.push({ route, cursor: url.searchParams.get("cursor"), owner: fixture.owner, method: req.method })
-        function send(data, status = 200) {
+        const reminderCheck = route === "/auth/user" && req.headers["cache-control"] === "no-cache"
+        fixture.requests.push({ route, cursor: url.searchParams.get("cursor"), owner: fixture.owner, method: req.method, reminderCheck })
+        function send(data, status = 200, headers = {}) {
             if (res.destroyed) return
-            res.writeHead(status, { "Content-Type": "application/json" })
+            res.writeHead(status, { "Content-Type": "application/json", ...headers })
             res.end(JSON.stringify(data))
         }
         if (route === "/auth/user") {
@@ -48,7 +49,7 @@ function makeFixture() {
             const result = authStatus === 200
                 ? { id: id(owner === "alice" ? 901 : 902), username: owner, email: owner + "@example.com", created_at: stamp }
                 : { detail: "Fixture status" }
-            if (!fixture.holdChecks) return send(result, authStatus)
+            if (!fixture.holdChecks || reminderCheck) return send(result, authStatus)
             const check = { closed: false, release: () => send(result, authStatus) }
             res.on("close", () => { check.closed = true })
             fixture.heldChecks.push(check)
@@ -68,6 +69,7 @@ function makeFixture() {
             return send(null, 204)
         }
         if (route === "/library") return send({ items: [note(fixture.owner)], has_more: false })
+        if (route === "/events/occurrences") return send([], 200, { "X-Has-More": "false" })
         if (route.startsWith("/fixture-protected/")) {
             const name = route.split("/").at(-1)
             fixture.probes.set(name, () => send({ detail: name }, 401))
@@ -326,11 +328,13 @@ test("shared pickers, modal cancellation, and authentication transitions in Chro
             return true
         }, selector, value, act)
         const clickText = (selector, value) => waitFor(() => text(selector, value, true), value)
-        const input = (selector, value) => evaluate((selector, value) => {
+        const input = (selector, value) => waitFor(() => evaluate((selector, value) => {
             const el = document.querySelector(selector)
+            if (!el || el.disabled) return false
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, value)
             el.dispatchEvent(new Event("input", { bubbles: true }))
-        }, selector, value)
+            return true
+        }, selector, value), selector)
         const dialogs = () => evaluate(() => document.querySelectorAll('[data-slot="dialog-content"]').length)
         const search = '[role=dialog] [aria-label="Search tags"]'
         const options = '[role=dialog] [role=option]'
@@ -348,7 +352,7 @@ test("shared pickers, modal cancellation, and authentication transitions in Chro
             await click('[role=dialog] [data-slot="dialog-close"]')
             await waitFor(async () => !(await dialogs()), "closed filter dialog")
         }
-        const authChecks = () => fixture.requests.filter(request => request.route === "/auth/user").length
+        const authChecks = () => fixture.requests.filter(request => request.route === "/auth/user" && !request.reminderCheck).length
         const startProbe = async name => {
             await evaluate(name => {
                 window.reliabilityProbes ??= {}
@@ -414,6 +418,12 @@ test("shared pickers, modal cancellation, and authentication transitions in Chro
         await clickText("button", "Topic 0")
         await waitFor(() => text('[data-slot="dialog-title"]', "Edit Tag"), "tag detail modal")
         await assertButtonRadius(evaluate, '[role="dialog"]')
+        await click('[aria-label="Pick color"]')
+        await click('[aria-label="Blue #3b82f6"]')
+        assert.equal(await evaluate(() => document.getElementById("edit-tag-color").value), "#3b82f6")
+        await input("#edit-tag-color", "#123abc")
+        assert.equal(await evaluate(() => document.querySelector('[aria-label="Pick color"] span').style.backgroundColor), "rgb(18, 58, 188)")
+        assert.equal(await evaluate(() => !!document.querySelector('[role="dialog"] input[type="color"]')), false)
         await clickText('[role=dialog] button', "Cancel")
         await waitFor(async () => !(await dialogs()), "tag modal closed")
         await click('[role="switch"]')
@@ -1685,5 +1695,605 @@ test("Forms Library and metadata modals reconcile writes in Chrome", {
         assert.equal(createPayloads.length, 2)
         await clickText(`${dialog} button`, "Back to Library")
         await closed()
+    })
+})
+
+test("Events can be filtered, linked, and bulk deleted from the Library in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
+    timeout: 65_000,
+}, async () => {
+    const fixture = makeFixture()
+    fixture.authStatus = 200
+    const sharedId = id(1000)
+    const series = { id: sharedId, type: "event", title: "Study series", tags: [id(33)], created_at: stamp, updated_at: stamp }
+    const note = { id: sharedId, type: "note", title: "Linked note", tags: [], content: "Note details", created_at: stamp, updated_at: stamp }
+    const otherNote = { ...note, id: id(1001), title: "Selected note" }
+    let rows = [series, note, otherNote]
+    let linked = false
+    const libraryReads = []
+    const linkWrites = []
+    const bulkDeletes = []
+
+    function middleware(req, res, next) {
+        const url = new URL(req.url, "http://fixture")
+        if (!url.pathname.startsWith("/fixture-api/")) return next()
+        const route = url.pathname.slice("/fixture-api".length)
+        const send = (payload, status = 200) => {
+            if (res.destroyed) return
+            res.writeHead(status, { "Content-Type": "application/json" })
+            res.end(JSON.stringify(payload))
+        }
+        const readBody = async handler => {
+            let body = ""
+            for await (const chunk of req) body += chunk
+            handler(JSON.parse(body))
+        }
+
+        if (route === "/library") {
+            const collections = url.searchParams.getAll("collections")
+            libraryReads.push(collections)
+            const items = rows.filter(row => !collections.length || collections.includes(`${row.type}s`))
+            return send({ items, has_more: false, next_cursor: null })
+        }
+        if (route === `/notes/${sharedId}`) return send(note)
+        if (route === `/events/${sharedId}`) return send({
+            ...series, description: null, start_time: "2026-01-02T10:00:00Z", duration_minutes: 60,
+            timezone: "UTC", repetition: null, exceptions: [], reminders: [],
+        })
+        if (route === `/links/event/${sharedId}`) {
+            return send(linked ? [{ item_type: "note", item_id: sharedId, title: note.title, link_id: id(2000) }] : [])
+        }
+        if (route === "/links/items") return send(linked ? [] : [series])
+        if (route === `/links/note/${sharedId}`) {
+            return send(linked ? [{ item_type: "event", item_id: sharedId, title: series.title, link_id: id(2000) }] : [])
+        }
+        if (route === "/links/" && req.method === "POST") {
+            return void readBody(body => {
+                linkWrites.push(body)
+                linked = true
+                send({ id: id(2000) }, 201)
+            })
+        }
+        if (route === "/bulk/delete" && req.method === "POST") {
+            return void readBody(({ items }) => {
+                bulkDeletes.push(items)
+                rows = rows.filter(row => !items.some(item => item.type === row.type && item.id === row.id))
+                if (!rows.includes(series)) linked = false
+                send({ deleted: items.length, skipped: 0 })
+            })
+        }
+        return fixture.middleware(req, res, next)
+    }
+
+    await withReliabilityBrowser(middleware, async ({ evaluate, command }, libraryUrl) => {
+        const dialog = '[data-slot="dialog-content"]'
+        const eventCheckbox = '[aria-label="Select Event Study series"]'
+        const noteCheckbox = '[aria-label="Select Note Linked note"]'
+        const otherCheckbox = '[aria-label="Select Note Selected note"]'
+        const click = (selector, label) => waitFor(() => evaluate((selector, label) => {
+            const elements = [...document.querySelectorAll(selector)]
+            const element = label === null ? elements[0] : elements.find(el => el.textContent.trim() === label)
+            if (!element || element.disabled || element.getAttribute("aria-disabled") === "true") return false
+            element.click()
+            return true
+        }, selector, label ?? null), label ?? selector)
+        const escape = () => command("Input.dispatchKeyEvent", {
+            type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27,
+        })
+        const ensureTypesOpen = () => waitFor(() => evaluate(() => {
+            const button = [...document.querySelectorAll("button")].find(el => el.textContent.trim().startsWith("Types"))
+            if (!button) return false
+            if (button.getAttribute("aria-expanded") !== "true") button.click()
+            return true
+        }), "open Types menu")
+
+        await command("Page.navigate", { url: libraryUrl })
+        await waitFor(() => evaluate(selector => {
+            const title = [...document.querySelectorAll("span.truncate")].find(el => el.textContent === "Study series")
+            const row = document.querySelector(selector)?.closest(".grid")
+            return !!title?.closest("button") && row?.textContent.includes("Late tag") && !!row.querySelector("svg")
+        }, eventCheckbox), "Event title, icon, and tag in the Library")
+        await click('button[aria-label="Add item"]')
+        await click('[role="menuitem"]', "Event")
+        await waitFor(() => evaluate(dialog => document.querySelector(`${dialog} [data-slot="dialog-title"]`)?.textContent === "Create Event", dialog), "Event creation modal")
+        await click(`${dialog} button`, "Cancel")
+
+        await ensureTypesOpen()
+        await click('[role="menuitemcheckbox"]', "Event")
+        await waitFor(() => evaluate((eventCheckbox, noteCheckbox) =>
+            new URLSearchParams(location.search).get("collections") === "events" &&
+            !!document.querySelector(eventCheckbox) && !document.querySelector(noteCheckbox),
+        eventCheckbox, noteCheckbox), "Event type filter")
+        assert.ok(libraryReads.some(collections => collections.join() === "events"))
+        await ensureTypesOpen()
+        await click('[role="menuitemcheckbox"]', "All")
+        await escape()
+
+        await click("button", "Linked note")
+        await click(`${dialog} [data-slot="switch"]`)
+        await waitFor(() => evaluate(dialog => {
+            const input = document.querySelector(`${dialog} [placeholder="Search items to link..."]`)
+            if (!input) return false
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "Study")
+            input.dispatchEvent(new Event("input", { bubbles: true }))
+            return true
+        }, dialog), "Event link search")
+        await click(`${dialog} [role="option"] span.truncate`, "Study series")
+        await waitFor(() => evaluate(dialog => {
+            const badge = [...document.querySelectorAll(`${dialog} [data-slot="dialog-header"] [data-slot="badge"]`)]
+                .find(el => el.textContent.trim() === "Study series")
+            return !!badge?.closest("button")
+        }, dialog), "a linked Event badge that can open the editor")
+        await click(`${dialog} button`, "Save changes")
+        await waitFor(() => evaluate(dialog => !document.querySelector(dialog), dialog), "note editor closed after saving")
+        assert.deepEqual(linkWrites, [{ item_a_type: "note", item_a_id: sharedId, item_b_type: "event", item_b_id: sharedId }])
+        await click("button", "Linked note")
+        await click(`${dialog} [data-slot="dialog-header"] button`, "Study series")
+        await waitFor(() => evaluate(dialog => document.querySelector(`${dialog} [data-slot="dialog-title"]`)?.textContent === "Study series", dialog), "Event editor opened from its linked badge")
+        await click(`${dialog} button`, "Cancel")
+        await waitFor(() => evaluate(dialog => !document.querySelector(dialog), dialog), "Event editor closed")
+
+        await click(eventCheckbox)
+        await click(otherCheckbox)
+        assert.deepEqual(await evaluate((...selectors) => selectors.map(selector =>
+            document.querySelector(selector)?.getAttribute("aria-checked")), eventCheckbox, noteCheckbox, otherCheckbox),
+        ["true", "false", "true"])
+        await click("button", "Bulk actions")
+        await click('[role="menuitem"]', "Delete")
+        const readsBeforeDelete = libraryReads.length
+        await click(`${dialog} button`, "Delete")
+        await waitFor(() => libraryReads.length > readsBeforeDelete, "Library refetch after deleting an Event")
+        await waitFor(() => evaluate((eventCheckbox, noteCheckbox, otherCheckbox) =>
+            !document.querySelector(eventCheckbox) && !!document.querySelector(noteCheckbox) && !document.querySelector(otherCheckbox),
+        eventCheckbox, noteCheckbox, otherCheckbox), "deleted rows gone and same-ID note preserved")
+        assert.deepEqual(bulkDeletes, [[{ type: "event", id: sharedId }, { type: "note", id: otherNote.id }]])
+    })
+})
+
+test("Event editor saves the series and preserves the draft across exclusions and partial writes in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
+    timeout: 65_000,
+}, async () => {
+    const fixture = makeFixture()
+    fixture.authStatus = 200
+    const eventId = id(1010)
+    const note = { id: id(1011), type: "note", title: "Reference note with a long title that must fit on a narrow screen" }
+    const secondNote = { id: id(1012), type: "note", title: "Second reference" }
+    const created = []
+    const patches = []
+    const exceptions = []
+    const linkWrites = []
+    const eventPath = `/events/${eventId}`
+    const linkPath = `/links/event/${eventId}`
+    let saved, links = [], rejectSecondLink = true, uncertainCreate = false, deleted = 0, libraryReads = 0
+
+    function middleware(req, res, next) {
+        const url = new URL(req.url, "http://fixture")
+        if (!url.pathname.startsWith("/fixture-api/")) return next()
+        const route = url.pathname.slice("/fixture-api".length)
+        const method = req.method
+        const send = (payload, status = 200) => {
+            if (res.destroyed) return
+            res.writeHead(status, { "Content-Type": "application/json" })
+            res.end(JSON.stringify(payload))
+        }
+        const readBody = async handler => {
+            let body = ""
+            for await (const chunk of req) body += chunk
+            handler(JSON.parse(body))
+        }
+
+        if (route === "/library") {
+            libraryReads++
+            return send({ items: saved ? [{ ...saved, type: "event" }] : [], has_more: false, next_cursor: null })
+        }
+        if (route === "/events/" && method === "POST") {
+            return void readBody(body => {
+                created.push(body)
+                saved = { id: eventId, exceptions: [], ...body, created_at: stamp, updated_at: stamp }
+                setTimeout(() => {
+                    if (uncertainCreate) send({ detail: "Could not confirm creation" }, 503)
+                    else send({ inserted_id: eventId }, 201)
+                }, 150)
+            })
+        }
+        if (route === eventPath && method === "GET") return saved ? send(saved) : send({ detail: "Event not found" }, 404)
+        if (route === eventPath && method === "PATCH") {
+            return void readBody(body => {
+                patches.push(body)
+                saved = { ...saved, ...body }
+                send(saved)
+            })
+        }
+        if (route === eventPath && method === "DELETE") {
+            deleted++
+            saved = undefined
+            links = []
+            return send({ deleted: 1 })
+        }
+        if (route.startsWith(`${eventPath}/exceptions/`)) {
+            const date = route.split("/").at(-1)
+            exceptions.push([method, date])
+            if (date === "2099-06-30") return send({ detail: "2099-06-30 is not an occurrence of this event" }, 422)
+            saved = { ...saved, exceptions: method === "PUT" ? [date] : [] }
+            return send(saved)
+        }
+        if (route === "/links/items") return send([note, secondNote])
+        if (route === linkPath) return send(links)
+        if (route === "/links/" && method === "POST") {
+            return void readBody(body => {
+                linkWrites.push(body)
+                if (body.item_b_id === secondNote.id && rejectSecondLink) {
+                    rejectSecondLink = false
+                    return send({ detail: "Could not confirm the link" }, 503)
+                }
+                const target = body.item_b_id === note.id ? note : secondNote
+                links = [...links, { item_type: "note", item_id: target.id, title: target.title, link_id: id(2000 + links.length) }]
+                return send({ id: links.at(-1).link_id }, 201)
+            })
+        }
+        return fixture.middleware(req, res, next)
+    }
+
+    await withReliabilityBrowser(middleware, async ({ evaluate, command }, libraryUrl) => {
+        const dialog = '[data-slot="dialog-content"]'
+        const title = `${dialog} input[name="title"]`
+        const zone = `${dialog} select[id$="-zone"]`
+        const button = `${dialog} button`
+        const parts = '[data-slot="field-popover"]'
+        const click = (selector, label) => waitFor(() => evaluate((selector, label) => {
+            const elements = [...document.querySelectorAll(selector)].filter(el => el.getClientRects().length)
+            const element = label === null ? elements[0] : elements.find(el => el.textContent.trim() === label)
+            if (!element || element.disabled || element.getAttribute("aria-disabled") === "true") return false
+            element.click()
+            return true
+        }, selector, label ?? null), label ?? selector)
+        const fill = (selector, value) => waitFor(() => evaluate((selector, value) => {
+            const el = document.querySelector(selector)
+            if (!el || el.disabled) return false
+            const prototype = el.tagName === "SELECT" ? HTMLSelectElement.prototype
+                : el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+            Object.getOwnPropertyDescriptor(prototype, "value").set.call(el, value)
+            const accepted = el.value === value || (el.type === "time" && el.value.startsWith(value))
+            el.dispatchEvent(new Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }))
+            return accepted
+        }, selector, value), selector)
+        const text = value => waitFor(() => evaluate((dialog, value) =>
+            document.querySelector(dialog)?.textContent.includes(value), dialog, value), value)
+        const closed = () => waitFor(() => evaluate(dialog => !document.querySelector(dialog), dialog), "Event dialog closed")
+        const chooseLink = async name => {
+            await fill(`${dialog} [placeholder="Search items to link..."]`, name)
+            await click(`${dialog} [role="option"] span.truncate`, name)
+        }
+
+        await command("Page.navigate", { url: libraryUrl })
+        await click("header button", "Toggle theme")
+        await click('[role="menuitem"]', "Light")
+        await click('button[aria-label="Add item"]')
+        await click('[role="menuitem"]', "Event")
+        await text("Create Event")
+        await click(button, "Create")
+        await text("Enter a title of 1 to 150 characters.")
+        await waitFor(() => evaluate(() => document.documentElement.classList.contains("light")), "light theme")
+        assert.deepEqual(await evaluate(dialog => [getComputedStyle(document.documentElement).colorScheme,
+            getComputedStyle(document.querySelector(`${dialog} .overflow-y-auto.flex-1`)).scrollbarWidth], dialog), ["light", "thin"])
+        await fill(title, "Study session")
+        await fill(zone, "Europe/Prague")
+        await fill(`${dialog} input[name="date"]`, "2099-06-29")
+        await click(`${dialog} [aria-label="Choose start date"]`)
+        const selectedDay = '[data-slot="calendar"] [data-day="2099-06-29"] button'
+        await waitFor(() => evaluate(selector => {
+            const day = document.querySelector(selector)
+            if (!day) return false
+            day.focus()
+            return document.activeElement === day
+        }, selectedDay), "calendar day focused")
+        await command("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 })
+        await command("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 })
+        await waitFor(() => evaluate(() => document.activeElement?.closest("[data-day]")?.getAttribute("data-day") === "2099-06-30"), "calendar moves to the next day by keyboard")
+        const space = { key: " ", code: "Space", windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 }
+        await command("Input.dispatchKeyEvent", { ...space, type: "keyDown", text: " " })
+        await command("Input.dispatchKeyEvent", { ...space, type: "keyUp" })
+        await waitFor(() => evaluate(dialog => document.querySelector(`${dialog} input[name="date"]`).value === "2099-06-30", dialog), "keyboard date selection")
+        await fill(`${dialog} input[name="date"]`, "2099-06-29")
+        await fill(`${dialog} input[name="time"]`, "9:30")
+        await click(button, "Create")
+        await text("Enter a 24-hour time in HH:mm format.")
+        assert.equal(await evaluate(dialog => document.querySelector(`${dialog} input[name="time"]`).value, dialog), "9:30")
+        await click(`${dialog} [aria-label="Choose start time"]`)
+        await fill(`${parts} input[id$="-hours"]`, "10")
+        await fill(`${parts} input[id$="-minutes"]`, "30")
+        await click(`${parts} button`, "Done")
+        await text("No duration")
+        assert.equal(await evaluate(() => !!document.querySelector('[aria-label="Calculated end"]')), false)
+        await click(`${dialog} button[aria-label^="Duration,"]`)
+        await fill(`${parts} input[id$="-days"]`, "1")
+        await fill(`${parts} input[id$="-hours"]`, "2")
+        await fill(`${parts} input[id$="-minutes"]`, "15")
+        await click(`${parts} button`, "Done")
+        await text("1 d 2 h 15 min")
+
+        await click(`${dialog} [data-slot="switch"]`)
+        await fill(`${dialog} select[name="repeat.type"]`, "weekly")
+        await click(`${dialog} [aria-label="Monday"]`)
+        await click(`${dialog} [aria-label="Wednesday"]`)
+        await fill(`${dialog} input[name="repeat.interval"]`, "2")
+        await fill(`${dialog} select[name="repeat.end"]`, "until")
+        await fill(`${dialog} input[name="repeat.until"]`, "2099-06-29")
+        await click(`${dialog} [aria-label="Choose until date"]`)
+        await waitFor(() => evaluate(() => document.querySelector('[data-slot="calendar"] [data-day="2099-06-28"] button')?.disabled), "cutoff picker disables dates before start")
+        await click('[data-slot="calendar"] [data-day="2099-06-29"] button')
+        await fill(`${dialog} input[name="repeat.until"]`, "2099-07-14")
+        await text("Repeats every 2 weeks on Monday and Wednesday")
+
+        await fill(`${dialog} select[id$="-reminder"]`, "0")
+        await click(button, "Custom offset")
+        await fill(`${parts} input[id$="-hours"]`, "0")
+        await click(`${parts} button`, "Done")
+        await waitFor(() => evaluate(parts => document.querySelector(parts)?.textContent.includes("This reminder is already set."), parts),
+            "custom zero cannot duplicate the at-start preset")
+        await fill(`${parts} input[id$="-hours"]`, "1")
+        await fill(`${parts} input[id$="-minutes"]`, "15")
+        await click(`${parts} button`, "Done")
+        await text("75 minutes before")
+        await fill(`${dialog} [aria-label="Search tags"]`, "Late tag")
+        await click(`${dialog} [role="option"]`, "Late tag")
+        await chooseLink(note.title)
+        await evaluate(() => { window.confirm = () => false })
+        await click(button, "Cancel")
+        await text("Create Event")
+        await waitFor(() => evaluate(dialog => {
+            const create = [...document.querySelectorAll(`${dialog} button`)].find(el => el.textContent.trim() === "Create")
+            if (!create || create.disabled) return false
+            create.click()
+            create.click()
+            return true
+        }, dialog), "submit twice in one browser turn")
+        await closed()
+        assert.deepEqual(created, [{
+            title: "Study session", description: null, start_time: "2099-06-29T08:30:00Z", duration_minutes: 1575,
+            timezone: "Europe/Prague", repetition: { repetition_type: "weekly", interval: 2, target_day: ["mo", "we"], until: "2099-07-14" },
+            reminders: [0, 75], tags: [id(33)],
+        }])
+        assert.equal(linkWrites.length, 1)
+
+        await command("Emulation.setDeviceMetricsOverride", { width: 360, height: 585, deviceScaleFactor: 1, mobile: false })
+        await click("header button", "Toggle theme")
+        await click('[role="menuitem"]', "Dark")
+        await waitFor(() => evaluate(() => document.documentElement.classList.contains("dark")), "dark theme")
+        await click("button", "Study session")
+        await text("Saved schedule in Europe/Prague")
+        await text(note.title)
+        assert.equal(await evaluate(dialog => {
+            const popup = document.querySelector(dialog)
+            const body = popup.querySelector(".overflow-y-auto.flex-1")
+            const footer = popup.querySelector('[data-slot="dialog-footer"]')
+            const before = footer.getBoundingClientRect()
+            body.scrollTop = body.scrollHeight
+            const after = footer.getBoundingClientRect()
+            return getComputedStyle(document.documentElement).colorScheme === "dark" && getComputedStyle(body).scrollbarWidth === "thin" &&
+                popup.getBoundingClientRect().width <= innerWidth && body.scrollWidth <= body.clientWidth &&
+                body.scrollTop > 0 && before.top === after.top && after.bottom <= innerHeight
+        }, dialog), true)
+        assert.deepEqual(await evaluate(dialog => [...document.querySelectorAll(`${dialog} [data-slot="field-description"].sr-only`)]
+            .map(help => help.offsetWidth), dialog), [1, 1])
+        await fill(title, "Edited series")
+        await fill(zone, "UTC")
+        await waitFor(() => evaluate(dialog => document.querySelector(`${dialog} input[name="time"]`).value.startsWith("08:30"), dialog), "timezone keeps the original instant")
+        await fill(`${dialog} input[id$="-date"]:not([name])`, "2099-06-30")
+        await click(button, "Exclude")
+        await text("2099-06-30 is not an occurrence")
+        await fill(`${dialog} input[id$="-date"]:not([name])`, "2099-06-29")
+        await click(`${dialog} [aria-label="Choose occurrence date"]`)
+        await click('[data-slot="calendar"] [data-day="2099-06-29"] button')
+        await click(button, "Exclude")
+        await click(`${dialog} [aria-label="Restore 2099-06-29"]`)
+        await waitFor(() => exceptions.length === 3 && saved.exceptions.length === 0, "exclusion restored")
+        assert.deepEqual(exceptions, [["PUT", "2099-06-30"], ["PUT", "2099-06-29"], ["DELETE", "2099-06-29"]])
+        assert.equal(await evaluate(selector => document.querySelector(selector).value, title), "Edited series")
+
+        await chooseLink(secondNote.title)
+        await click(button, "Save changes")
+        await text("Review the remaining link changes")
+        assert.deepEqual(patches, [{ title: "Edited series", timezone: "UTC" }])
+        assert.equal(await evaluate(selector => document.querySelector(selector).value, title), "Edited series")
+        await click(button, "Save changes")
+        await closed()
+        assert.equal(patches.length, 1)
+        assert.equal(links.length, 2)
+        await click("button", "Edited series")
+        await evaluate(() => { window.confirm = () => true })
+        const readsBeforeDelete = libraryReads
+        await click(button, "Delete")
+        await closed()
+        await waitFor(() => libraryReads > readsBeforeDelete, "Library refreshed after deleting the series")
+        assert.equal(deleted, 1)
+        assert.equal(links.length, 0)
+
+        const historicalStart = "2025-10-26T01:30:21.123Z"
+        saved = { ...created[0], id: eventId, title: "Historical appointment", start_time: historicalStart,
+            duration_minutes: null, repetition: null, reminders: [], exceptions: [], created_at: stamp, updated_at: stamp }
+        await command("Page.reload")
+        await click("button", "Historical appointment")
+        await text("No duration")
+        await fill(zone, "America/New_York")
+        await waitFor(() => evaluate(dialog => {
+            const form = document.querySelector(dialog)
+            return form.querySelector('input[name="date"]').value === "2025-10-25" &&
+                form.querySelector('input[name="time"]').value === "21:30"
+        }, dialog), "historical timezone change crosses a local date boundary")
+        await click(button, "Save changes")
+        await closed()
+        assert.deepEqual(patches.at(-1), { timezone: "America/New_York" })
+        assert.equal(saved.start_time, historicalStart)
+
+        await click("button", "Historical appointment")
+        await click(`${dialog} button[aria-label="Duration, No duration"]`)
+        await fill(`${parts} input[id$="-minutes"]`, "30")
+        await click(`${parts} button`, "Done")
+        await text("Calculated end")
+        await click(button, "Save changes")
+        await closed()
+        assert.deepEqual(patches.at(-1), { duration_minutes: 30 })
+
+        await click("button", "Historical appointment")
+        await click(`${dialog} button[aria-label="Duration, 30 min"]`)
+        await click(`${parts} button`, "Remove duration")
+        await text("No duration")
+        assert.equal(await evaluate(() => !!document.querySelector('[aria-label="Calculated end"]')), false)
+        await click(button, "Save changes")
+        await closed()
+        assert.deepEqual(patches.at(-1), { duration_minutes: null })
+        assert.equal(saved.start_time, historicalStart)
+
+        uncertainCreate = true
+        await click('button[aria-label="Add item"]')
+        await click('[role="menuitem"]', "Event")
+        await fill(title, "Unconfirmed draft")
+        await fill(`${dialog} input[name="date"]`, "2099-06-29")
+        await fill(`${dialog} input[name="time"]`, "10:30")
+        await click(button, "Create")
+        await text("Check the Library before creating another event")
+        assert.deepEqual(await evaluate((dialog, title) => [
+            document.querySelector(title).value,
+            document.querySelector(`${dialog} button[type="submit"]`).disabled,
+        ], dialog, title), ["Unconfirmed draft", true])
+        assert.equal(created.length, 2)
+        assert.equal(created.at(-1).duration_minutes, null)
+        assert.equal(linkWrites.length, 3)
+    })
+})
+
+test("Event reminders wait for complete pages, open the editor, and recover after inactivity in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
+    timeout: 90_000,
+}, async () => {
+    const fixture = makeFixture()
+    fixture.authStatus = 200
+    const minute = 60_000
+    const duration = 28 * 24 * 60 * minute
+    const eventId = id(1110)
+    const eventPath = `/events/${eventId}`
+    const queries = []
+    let holdPage = true, releasePage, returned = 0, patches = 0
+    let saved = {
+        id: eventId, title: "Math exam", description: "", tags: [], reminders: [40320],
+        start_time: new Date(Date.now() + duration - 4 * minute).toISOString(), duration_minutes: null, end_time: null,
+        timezone: "Europe/Prague", repetition: null, exceptions: [], created_at: stamp, updated_at: stamp,
+    }
+    let extra
+
+    function middleware(req, res, next) {
+        const url = new URL(req.url, "http://fixture")
+        const route = url.pathname.slice("/fixture-api".length)
+        function send(data, headers = {}) {
+            if (res.destroyed) return
+            res.writeHead(200, { "Content-Type": "application/json", ...headers })
+            res.end(JSON.stringify(data))
+        }
+        if (route === "/events/occurrences") {
+            queries.push(Object.fromEntries(url.searchParams))
+            const occurrence = { ...saved, event_id: eventId, is_repeating: false }
+            if (!url.searchParams.has("cursor")) return send([occurrence], { "X-Has-More": "true", "X-Next-Cursor": "second" })
+            const finish = () => { returned++; send(extra ? [extra] : [], { "X-Has-More": "false" }) }
+            if (holdPage) { releasePage = finish; return }
+            return finish()
+        }
+        if (route === eventPath && req.method === "GET") return send(saved)
+        if (route === eventPath && req.method === "PATCH") {
+            void (async () => {
+                let body = ""
+                for await (const chunk of req) body += chunk
+                saved = { ...saved, ...JSON.parse(body) }
+                patches++
+                send(saved)
+            })()
+            return
+        }
+        return fixture.middleware(req, res, next)
+    }
+
+    await withReliabilityBrowser(middleware, async ({ command, evaluate }, libraryUrl) => {
+        const toastSelector = '[data-slot="toast"]:not([data-ending-style])'
+        const dialog = '[data-slot="dialog-content"]'
+        const ledgerKey = `studydesk:event-reminders:delivered:v1:${id(901)}`
+        const delivered = () => evaluate(key => JSON.parse(localStorage.getItem(key) ?? "[]").length, ledgerKey)
+        const hasToast = name => evaluate((selector, name) => [...document.querySelectorAll(selector)].some(el =>
+            el.querySelector('[data-slot="toast-title"]')?.textContent === name), toastSelector, name)
+        const click = (selector, label) => waitFor(() => evaluate((selector, label) => {
+            const element = [...document.querySelectorAll(selector)].find(el =>
+                el.getClientRects().length && !el.disabled && (label == null || el.textContent.trim() === label))
+            if (!element) return false
+            element.click()
+            return true
+        }, selector, label), label ?? selector)
+        const fill = (selector, value) => evaluate((selector, value) => {
+            const element = document.querySelector(selector)
+            if (element instanceof HTMLSelectElement) element.value = value
+            else Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(element, value)
+            element.dispatchEvent(new Event(element.tagName === "SELECT" ? "change" : "input", { bubbles: true }))
+        }, selector, value)
+
+        await command("Page.navigate", { url: libraryUrl })
+        await waitFor(() => releasePage, "second occurrence page")
+        assert.equal(await hasToast("Math exam"), false)
+        assert.equal(await delivered(), 0)
+        assert.equal(queries[0].range_start, queries[1].range_start)
+        assert.equal(queries[0].range_end, queries[1].range_end)
+        assert.equal(queries[1].limit, "250")
+        assert.ok(Date.parse(queries[0].range_end) > Date.parse(saved.start_time))
+        holdPage = false
+        releasePage()
+        await waitFor(async () => await delivered() === 1, "visible missed reminder")
+        assert.match(await evaluate(selector => document.querySelector(selector)?.textContent, toastSelector), /Missed reminder.*Starts in 28 days/)
+        await click(`${toastSelector} button`, "Open Event")
+        await waitFor(() => evaluate(selector => document.querySelector(selector)?.value === "Math exam", `${dialog} input[name="title"]`), "Event modal from reminder")
+
+        await fill(`${dialog} input[name="title"]`, "Updated exam")
+        await click(`${dialog} button`, "Custom offset")
+        const parts = '[data-slot="field-popover"]'
+        await waitFor(() => evaluate(selector => !!document.querySelector(selector), `${parts} input[id$="-days"]`), "custom reminder control")
+        await fill(`${parts} input[id$="-days"]`, "27")
+        await fill(`${parts} input[id$="-hours"]`, "23")
+        await fill(`${parts} input[id$="-minutes"]`, "59")
+        await click(`${parts} button`, "Done")
+        await click(`${dialog} button`, "Save changes")
+        await waitFor(() => patches === 1, "Event schedule update")
+        await waitFor(() => evaluate(selector => !document.querySelector(selector), dialog), "Event modal closed after save")
+        await waitFor(async () => await hasToast("Updated exam") && await delivered() === 2, "new offset delivered after edit")
+        assert.deepEqual(saved.reminders, [40320, 40319])
+
+        const beforeReload = returned
+        await command("Page.reload")
+        await waitFor(() => returned > beforeReload, "schedule refreshed after reopening")
+        await waitFor(() => evaluate(() => [...document.querySelectorAll('h1')].some(el => el.textContent === 'Library')), "Library after reload")
+        assert.equal(await hasToast("Updated exam"), false)
+        assert.equal(await delivered(), 2)
+
+        await evaluate(() => {
+            Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+            document.dispatchEvent(new Event("visibilitychange"))
+        })
+        extra = { ...saved, event_id: id(1111), title: "While away", start_time: new Date(Date.now() - 3 * minute).toISOString(), reminders: [0] }
+        await evaluate(() => window.dispatchEvent(new Event("focus")))
+        assert.equal(await hasToast("While away"), false)
+        await evaluate(() => {
+            delete document.visibilityState
+            document.dispatchEvent(new Event("visibilitychange"))
+        })
+        await waitFor(async () => await hasToast("While away") && await delivered() === 3, "missed reminder on return")
+        assert.match(await evaluate(selector => document.querySelector(selector)?.textContent, toastSelector), /Started 3 minutes ago/)
+        await evaluate(() => {
+            const readClock = Date.now.bind(Date)
+            Date.now = () => readClock() + 120_000
+        })
+        await waitFor(() => evaluate(selector => document.querySelector(selector)?.textContent.includes("Started 5 minutes ago"), toastSelector),
+            "relative text updates while the reminder is visible")
+        await evaluate(() => window.reliabilitySession.logout())
+        await waitFor(() => evaluate(() => location.pathname === "/login"), "session logout")
+        assert.equal(await hasToast("While away"), false)
+        const afterLogout = returned
+        await evaluate(() => window.dispatchEvent(new Event("focus")))
+        assert.equal(returned, afterLogout)
     })
 })

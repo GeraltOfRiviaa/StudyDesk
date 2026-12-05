@@ -1,5 +1,6 @@
 from pydantic import  Field, BeforeValidator,  StringConstraints, AwareDatetime, AfterValidator, BaseModel, ConfigDict, model_validator
 from bson import ObjectId
+from datetime import date
 from typing import Annotated
 from enum import Enum
 
@@ -15,6 +16,21 @@ def _no_duplicates(v: list) -> list:
     if len(set(v)) != len(v):
         raise ValueError("duplicate items are not allowed")
     return v
+
+
+def _validate_event_date(value: object) -> date:
+    # Calendar dates carry no time or offset. Reject timestamps instead of truncating them.
+    if type(value) is date:
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = date.fromisoformat(value)
+        except ValueError:
+            pass
+        else:
+            if parsed.isoformat() == value:
+                return parsed
+    raise ValueError("expected a calendar date in YYYY-MM-DD format")
 
 class TypesEnum(str, Enum):
     note = "note"
@@ -34,13 +50,13 @@ class RepetitionTypesEnum(str, Enum):
     yearly = "yearly"
     
 class WeekdayEnum(str, Enum):
-    monday = "monday" 
-    tuesday = "tuesday"
-    wednesday = "wednesday"
-    thursday = "thursday"
-    friday = "friday"
-    saturday = "saturday"
-    sunday = "sunday"
+    monday = "mo"
+    tuesday = "tu"
+    wednesday = "we"
+    thursday = "th"
+    friday = "fr"
+    saturday = "sa"
+    sunday = "su"
 
 class QuestionInputTypeEnum(str, Enum):
     single_choice = "single_choice"
@@ -70,7 +86,7 @@ Tag = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_
 HexColor = Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$")]
 Title = Annotated[str, StringConstraints(min_length=1, max_length=150)]
 FileName = Annotated[str, StringConstraints(min_length=1, max_length=255)]
-Interval = Annotated[int, Field(ge=1, le=365)]
+Interval = Annotated[int, Field(strict=True, ge=1, le=365)]
 Description = Annotated[str, StringConstraints(min_length=1, max_length=600)]
 QuestionTitle = Annotated[str, StringConstraints(min_length=1, max_length=300)]
 TimeToFinish = Annotated[int, Field(strict=True, ge=1, le=36000)]
@@ -90,20 +106,22 @@ OptionIds = Annotated[
 ]
 
 
+EventDate = Annotated[date, BeforeValidator(_validate_event_date)]
+MAX_EVENT_EXCEPTIONS = 300
 Exceptions = Annotated[
-    list[AwareDatetime],
+    list[EventDate],
     AfterValidator(_no_duplicates),
-    Field(default_factory=list, max_length=300),
+    Field(max_length=MAX_EVENT_EXCEPTIONS),
 ]
 Reminders = Annotated[
-    list[Annotated[int, Field(ge=0, le=40320)]],
+    list[Annotated[int, Field(strict=True, ge=0, le=40320)]],
     AfterValidator(_no_duplicates),
-    Field(default_factory=list, max_length=5),
+    Field(max_length=5),
 ]
 TargetDays = Annotated[
     list[WeekdayEnum],
     AfterValidator(_no_duplicates),
-    Field(default_factory=list, max_length=7),
+    Field(max_length=7),
 ]
 MAX_TAGS_PER_ITEM = 100
 TagIdInput = Annotated[list[PyObjectId], Field(max_length=MAX_TAGS_PER_ITEM)]

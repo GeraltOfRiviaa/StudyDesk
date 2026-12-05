@@ -26,7 +26,7 @@ This report covers the finding IDs assigned to Checkpoints 1–6. It records imp
 ## Remaining items
 
 - **Unresolved** · The previously identified dangling link requires a separately approved data repair. Checkpoint 6 used disposable databases and made no change to that record.
-- **Intentionally deferred** · Google sign-in, Files, Events, Forms, Dashboard containers, physical file cleanup, Form Response deletion workflows, and specialized calendar indexes.
+- **Deferred at the time of this audit** · Google sign-in, Files, Events, Forms, Dashboard containers, physical file cleanup, Form Response deletion workflows, and specialized calendar indexes. See the [current Events documentation](Database%20Queries.md#events).
 - **Intentionally deferred** · Server-side JWT revocation and cross-process locking. A copied JWT can be valid until expiry, and per-user write locks and rate counters coordinate a single API process.
 - Case-insensitive substring regex can scan owner-scoped candidates. Cursor traversal assumes an unchanged dataset for stable membership across pages. MongoDB Search was removed from the design.
 

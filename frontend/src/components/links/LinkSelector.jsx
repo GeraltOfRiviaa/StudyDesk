@@ -162,13 +162,14 @@ export function LinkSelector({
                 {value.map(link => (
                     <div
                         key={`${link.item_type}-${link.item_id}`}
-                        className="flex items-center gap-1"
+                        className="flex min-w-0 max-w-full items-center gap-1"
                     >
+                        {/* Let long titles shrink so the item type and remove button stay visible. */}
                         <Badge
                             variant="outline"
-                            className="flex items-center gap-2"
+                            className="min-w-0 shrink! gap-2"
                         >
-                            <Link2 className="size-3"/>
+                            <Link2 className="size-3 shrink-0" aria-hidden="true" />
                             {ITEM_TYPES[link.item_type]?.canOpen === false ? (
                                 <span className="truncate">{link.title}</span>
                             ) : (
@@ -177,19 +178,20 @@ export function LinkSelector({
                                     onClick={() => openItem(link.item_type, link.item_id)}
                                     variant="ghost"
                                     disabled={disabled}
+                                    className="min-w-0 shrink!"
                                 >
-                                    {link.title}
+                                    <span className="min-w-0 truncate">{link.title}</span>
                                 </Button>
                             )}
 
-                            <span className="text-muted-foreground" title={ITEM_TYPES[link.item_type]?.label}>
+                            <span className="shrink-0 text-muted-foreground" title={ITEM_TYPES[link.item_type]?.label}>
                                 {link.item_type}
                             </span>
                         </Badge>
 
                         <button
                             type="button"
-                            className="rounded-md"
+                            className="shrink-0 rounded-md"
                             onClick={() => removeLink(link)}
                             aria-label={`Remove ${link.title}`}
                             disabled={disabled}

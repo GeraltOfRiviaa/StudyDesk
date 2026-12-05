@@ -1,4 +1,5 @@
 import { Toast as ToastPrimitive } from "@base-ui/react/toast"
+import { useEffect, useRef } from "react"
 import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
@@ -194,12 +195,34 @@ function ToastIcon({
   )
 }
 
-function ToastList() {
-  const { toasts } = ToastPrimitive.useToastManager()
+function ToastEntry({ toastItem }) {
+  const content = useRef(null)
+  const onPresented = toastItem.data?.onPresented
 
-  return toasts.map((toastItem) => (
-    <Toast key={toastItem.id} toast={toastItem}>
-      <ToastContent>
+  useEffect(() => {
+    if (!onPresented) return
+    let frame = requestAnimationFrame(checkVisibility)
+    function checkVisibility() {
+      const body = content.current
+      const root = body?.closest('[data-slot="toast"]')
+      if (!root || root.hasAttribute("data-ending-style")) return
+      const bounds = body.getBoundingClientRect()
+      // Base UI may queue a toast or animate it in from outside the viewport.
+      if (document.visibilityState === "visible" && !root.matches("[data-limited], [data-starting-style]") &&
+          (!body.hasAttribute("data-behind") || body.hasAttribute("data-expanded")) &&
+          bounds.height > 0 && bounds.bottom <= window.innerHeight && bounds.top >= 0 &&
+          bounds.right > 0 && bounds.left < window.innerWidth && Number(getComputedStyle(body).opacity) > 0) {
+        onPresented()
+        return
+      }
+      frame = requestAnimationFrame(checkVisibility)
+    }
+    return () => cancelAnimationFrame(frame)
+  }, [onPresented])
+
+  return (
+    <Toast toast={toastItem}>
+      <ToastContent ref={content}>
         <ToastIcon type={toastItem.type} />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <ToastTitle />
@@ -209,7 +232,12 @@ function ToastList() {
         <ToastClose />
       </ToastContent>
     </Toast>
-  ))
+  )
+}
+
+function ToastList() {
+  const { toasts } = ToastPrimitive.useToastManager()
+  return toasts.map(toastItem => <ToastEntry key={toastItem.id} toastItem={toastItem} />)
 }
 
 function Toaster({

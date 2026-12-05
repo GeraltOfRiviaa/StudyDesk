@@ -58,18 +58,4 @@ export function metadataPatch(fields, saved) {
     return patch
 }
 
-const linkKey = link => `${link.item_type}:${link.item_id.toLowerCase()}`
-
-export function sameFormLinks(first, second) {
-    const keys = new Set(second.map(linkKey))
-    return first.length === keys.size && first.every(link => keys.has(linkKey(link)))
-}
-
-export function rebaseFormLinks(latest, previous, draft) {
-    // Reapply the user's additions and removals to the refreshed list after a partial save.
-    const before = new Set(previous.map(linkKey))
-    const selected = new Set(draft.map(linkKey))
-    const remaining = latest.filter(link => !before.has(linkKey(link)) || selected.has(linkKey(link)))
-    const retained = new Set(remaining.map(linkKey))
-    return [...remaining, ...draft.filter(link => !before.has(linkKey(link)) && !retained.has(linkKey(link)))]
-}
+export { sameItemLinks as sameFormLinks, rebaseItemLinks as rebaseFormLinks } from "./itemLinks.js"

@@ -1,0 +1,76 @@
+import { useCallback, useRef, useState } from "react"
+import { useMutation, useQuery } from "@tanstack/react-query"
+import { getEvent } from "@/api/eventsApi"
+import { getItemLinks } from "@/api/linkApi"
+import { useUser } from "@/context/AuthContext"
+import { useItemModal } from "@/context/ItemsModalContext"
+import { useModalWork } from "@/hooks/useModalWork"
+import { eventScheduleMutationKey } from "@/lib/reminderMonitor"
+
+export const eventKey = (userId, id, part) => ["events", userId, id, part]
+export const getEventLinks = (id, options) => getItemLinks("event", id, options)
+
+export function useEventQuery(id, part) {
+    const { session } = useUser()
+    const { activeItem } = useItemModal()
+    const load = part === "links" ? getEventLinks : getEvent
+    return useQuery({
+        queryKey: eventKey(session.userId, id, part),
+        queryFn: ({ signal }) => load(id, { signal: AbortSignal.any([signal, session.signal, activeItem.signal]) }),
+        retry: false, gcTime: 0, refetchOnMount: "always", refetchOnWindowFocus: false, refetchOnReconnect: false,
+    })
+}
+
+export function useEventWork() {
+    const { session } = useUser()
+    const { signal, write } = useModalWork()
+    const lock = useRef(false)
+    const [working, setWorking] = useState(false)
+    const isWorking = useCallback(() => lock.current, [])
+    const mutation = useMutation({ mutationKey: eventScheduleMutationKey(session), mutationFn: write, retry: false, networkMode: "always" })
+
+    async function run(task) {
+        if (signal.aborted || lock.current) return false
+        // Keep the lock through readback and reconciliation, before React can render a disabled control.
+        lock.current = true
+        setWorking(true)
+        try {
+            return await task(mutation.mutateAsync)
+        } finally {
+            lock.current = false
+            if (!signal.aborted) setWorking(false)
+        }
+    }
+
+    return { signal, working, isWorking, run }
+}
+
+export function definiteEventFailure(error) {
+    return error instanceof Response && [400, 401, 403, 404, 409, 422].includes(error.status)
+}
+
+export async function readEventState(load, id, signal) {
+    try {
+        return { value: await load(id, { signal }) }
+    } catch (error) {
+        return { missing: error instanceof Response && error.status === 404 }
+    }
+}
+
+export async function eventErrorMessage(error, fallback, setError) {
+    const body = error instanceof Response ? await error.clone().json().catch(() => null) : null
+    const detail = body?.detail
+    if (typeof detail === "string") return detail.replace(/^Value error, /, "")
+    if (!Array.isArray(detail)) return fallback
+
+    const fields = {
+        title: "title", description: "description", start_time: "time", duration_minutes: "duration",
+        timezone: "timezone", reminders: "reminders", tags: "tags", interval: "interval", until: "until",
+        target_day: "weekdays",
+    }
+    for (const issue of detail) {
+        const field = issue.loc?.map(key => fields[key]).find(Boolean)
+        if (field && issue.msg) setError?.(field, { type: "server", message: issue.msg.replace(/^Value error, /, "") })
+    }
+    return detail[0]?.msg?.replace(/^Value error, /, "") || fallback
+}

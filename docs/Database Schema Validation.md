@@ -246,73 +246,61 @@ db.createCollection("files", {
 
 # Events
 
-Stores scheduled events, durations, timezone metadata, and optional recurrence rules.
+Events V1 CP1 validates the models in Pydantic. The [Events schema](database-schema.md#events) documents the full model behavior and defaults. The draft below checks BSON field shapes. The application validates IANA identifiers, actual calendar dates, past-start restrictions, and rules that depend on the complete event.
 
-**Validation Overview**
-
-| Field                   | Validation Rules & Type                                      | Description / Business Purpose                                      |
-| ----------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------- |
-| `_id`                   | `objectId`, Required                                         | Unique primary key for calendar event.                              |
-| `user_id`               | `objectId`, Required                                         | Owner ID (`users._id`).                                             |
-| `title`                 | `string`, Required, Max length: 150                          | Event title/summary.                                                |
-| `description`           | `string` or `null`, Optional                                 | Detailed notes/description for event.                               |
-| `start_time`            | `date`, Required                                             | Event start timestamp (UTC).                                        |
-| `end_time`              | `date`, Required                                             | Event end timestamp (UTC).                                          |
-| `timezone`              | `string`, Required                                           | IANA timezone string (e.g., `Europe/Prague`).                       |
-| `repetition`            | Object or `null`, Optional                                   | Rule definition object (`freq`, `interval`, `by_weekday`, `until`). |
-| `repetition.type`       | Enum: `["DAILY", "WEEKLY", "MONTHLY", "YEARLY"]`             | Recurrence frequency unit.                                          |
-| `repetition.interval`   | `int`, Minimum: 1                                            | Interval step multiplier (e.g. every 2 weeks).                      |
-| `repetition.target_day` | Array of Enums: `["MO", "TU", "WE", "TH", "FR", "SA", "SU"]` | Target days of week for repetition.                                 |
-| `repetition.until`      | `date` or `null`                                             | Cutoff date for repeating event series.                             |
-| `exceptions`            | Array of `date` items, Optional                              | Exception dates skipped or modified in recurring series.            |
-| `reminders`             | Array of `int` items (Min: 0), Optional                      | Notification lead times in minutes.                                 |
-| `tags`                  | Array of `objectId` items, Required                          | Master tags assigned to calendar event.                             |
-| `created_at`            | `date`, Required                                             | Event creation timestamp.                                           |
-| `updated_at`            | `date`, Required                                             | Last update timestamp.                                              |
-
- **MongoDB `$jsonSchema` Code**
+**Draft MongoDB `$jsonSchema`**
 
 ```javascript
 db.createCollection("events", {
   validator: {
     $jsonSchema: {
       bsonType: "object",
-      required: ["_id", "user_id", "title", "start_time", "end_time", "timezone", "tags", "created_at", "updated_at"],
+      required: ["_id", "user_id", "title", "start_time", "timezone", "tags", "created_at", "updated_at"],
       additionalProperties: false,
       properties: {
         _id: { bsonType: "objectId" },
         user_id: { bsonType: "objectId" },
-        title: { bsonType: "string", maxLength: 150 },
-        description: { bsonType: ["string", "null"] },
+        title: { bsonType: "string", minLength: 1, maxLength: 150, pattern: "\\S" },
+        description: { bsonType: ["string", "null"], minLength: 1, maxLength: 600, pattern: "\\S" },
         start_time: { bsonType: "date" },
-        end_time: { bsonType: "date" },
+        duration_minutes: {
+          anyOf: [{ bsonType: ["int", "long"], minimum: 1 }, { bsonType: "null" }],
+        },
         timezone: { bsonType: "string", description: "e.g. Europe/Prague" },
         repetition: {
           bsonType: ["object", "null"],
-          required: ["type", "interval"],
+          required: ["repetition_type", "interval", "target_day", "until"],
           additionalProperties: false,
           properties: {
-            type: { enum: ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"] },
-            interval: { bsonType: "int", minimum: 1 },
-            by_weekday: {
+            repetition_type: { enum: ["daily", "weekly", "monthly", "yearly"] },
+            interval: { bsonType: "int", minimum: 1, maximum: 365 },
+            target_day: {
               bsonType: "array",
-              items: { enum: ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] }
+              maxItems: 7,
+              uniqueItems: true,
+              items: { enum: ["mo", "tu", "we", "th", "fr", "sa", "su"] }
             },
-            until: { bsonType: ["date", "null"] }
+            until: { bsonType: ["string", "null"], pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
           }
         },
         exceptions: {
           bsonType: "array",
-          items: { bsonType: "date" },
-          description: "Skipped repetition timestamps"
+          maxItems: 300,
+          uniqueItems: true,
+          items: { bsonType: "string", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+          description: "Excluded local calendar dates"
         },
         reminders: {
           bsonType: "array",
-          items: { bsonType: "int", minimum: 0 },
+          maxItems: 5,
+          uniqueItems: true,
+          items: { bsonType: "int", minimum: 0, maximum: 40320 },
           description: "Lead times in minutes"
         },
         tags: {
           bsonType: "array",
+          maxItems: 100,
+          uniqueItems: true,
           items: { bsonType: "objectId" }
         },
         created_at: { bsonType: "date" },

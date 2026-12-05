@@ -6,6 +6,7 @@ import { useUser } from '@/context/AuthContext'
 import { ThemeProvider } from "@/providers/ThemeProvider"
 import { ItemModalProvider } from "@/providers/ItemModalProvider"
 import { Button } from "@/components/ui/button"
+import { EventReminderManager } from "@/components/events/EventReminderManager"
 
 const Layout = () => {
   const { user, session, loading, accountDeleted, verificationFailed, refreshUser } = useUser()
@@ -35,6 +36,7 @@ const Layout = () => {
             <Outlet context={registerLogoutGuard} />
           </main>
           <Toaster />
+          <EventReminderManager />
         </div>
       </ItemModalProvider>
     </ThemeProvider>

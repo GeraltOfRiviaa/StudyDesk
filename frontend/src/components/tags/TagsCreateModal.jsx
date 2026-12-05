@@ -8,6 +8,7 @@ import { CreateTagSchema } from "@/schemas";
 import { api } from "@/api/client";
 import { toast } from "@/lib/toast";
 import { TagFields } from "@/components/tags/TagsFields"
+import { ItemModalLayout } from "@/components/items/shared/ItemModalLayout"
 import { useModalWork } from "@/hooks/useModalWork"
 
 // CREATE TAG MODAL
@@ -40,24 +41,14 @@ export function TagCreateModal({ onClose }) {
     }
 
     return (
-        <div className="flex min-h-0 flex-1 flex-col">
-            <DialogHeader className="shrink-0 pb-3">
-                    <DialogTitle>Create Tag</DialogTitle>
-                </DialogHeader>
-
-                <form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col gap-4">
-                    <div className="min-h-0 flex-1 overflow-y-auto">
-                        <TagFields form={form} prefix="create-tag" />
-                    </div>
-                    <DialogFooter className="shrink-0 border-t pt-3 sm:justify-start">
-                        <Button type="submit" size="sm" disabled={form.formState.isSubmitting}>
-                            Create
-                        </Button>
-                        <DialogClose
-                            render={<Button type="button" size="sm" variant="outline">Cancel</Button>}
-                        />
-                    </DialogFooter>
-                </form>
-        </div>
+        <form onSubmit={form.handleSubmit(onSubmit)} className="flex min-h-0 flex-1 flex-col">
+            <ItemModalLayout header={<DialogHeader className="shrink-0 pb-3"><DialogTitle>Create Tag</DialogTitle></DialogHeader>}
+                footer={<DialogFooter className="shrink-0 border-t pt-3 sm:justify-start">
+                    <Button type="submit" size="sm" disabled={form.formState.isSubmitting}>Create</Button>
+                    <DialogClose render={<Button type="button" size="sm" variant="outline">Cancel</Button>} />
+                </DialogFooter>}>
+                <TagFields form={form} prefix="create-tag" />
+            </ItemModalLayout>
+        </form>
     );
 }
