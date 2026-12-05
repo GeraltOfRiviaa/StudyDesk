@@ -168,3 +168,46 @@ class EventUpdate(UpdateModel):
         if event.start_time != stored.start_time and event.start_time < datetime.now(timezone.utc):
             raise ValueError("a changed start_time cannot be in the past")
         return event
+
+
+class EventCreated(BaseModel):
+    inserted_id: EventObjectId
+
+
+class EventDeleted(BaseModel):
+    deleted: int
+
+
+class EventListItem(BaseModel):
+    id: EventObjectId = Field(validation_alias=AliasChoices("_id", "id"))
+    title: EventTitle
+    tags: EventTags
+    created_at: UTCDateTime
+    updated_at: UTCDateTime
+
+
+class EventOccurrencePublic(BaseModel):
+    event_id: EventObjectId
+    occurrence_date: EventDate
+    start_time: UTCDateTime
+    end_time: UTCDateTime
+    title: EventTitle
+    description: EventDescription | None
+    tags: EventTags
+    timezone: EventTimezone
+    reminders: Reminders
+    is_repeating: bool
+
+
+class EventError(BaseModel):
+    detail: str
+
+
+class EventInputIssue(BaseModel):
+    loc: list[str | int]
+    msg: str
+    type: str
+
+
+class EventValidationResponse(BaseModel):
+    detail: str | list[EventInputIssue]

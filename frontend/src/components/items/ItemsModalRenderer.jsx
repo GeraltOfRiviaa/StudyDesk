@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/api/client";
 import { getFile } from "@/api/filesApi";
 import { useItemModal } from "@/context/ItemsModalContext";
-import { ITEM_TYPES } from "@/lib/itemTypes";
+import { ITEM_TYPES, isItemModalAvailable } from "@/lib/itemTypes";
 import { NoteCreateModal } from "@/components/notes/NoteCreateModal";
 import { FileCreateModal } from "@/components/files/FileCreateModal";
 import { FileUpdateModal } from "@/components/files/FileUpdateModal";
@@ -119,7 +119,7 @@ function ItemModalContent({ activeItem, onClose }) {
 export function ItemModalRenderer() {
     const { activeItem, closeItem } = useItemModal();
 
-    if (!activeItem || activeItem.signal.aborted) return null;
+    if (!activeItem || activeItem.signal.aborted || !isItemModalAvailable(activeItem.type, activeItem.action)) return null;
     const close = () => closeItem(activeItem);
 
     return (

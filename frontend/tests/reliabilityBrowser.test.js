@@ -1687,3 +1687,144 @@ test("Forms Library and metadata modals reconcile writes in Chrome", {
         await closed()
     })
 })
+
+test("Events can be filtered, linked, and bulk deleted from the Library in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
+    timeout: 65_000,
+}, async () => {
+    const fixture = makeFixture()
+    fixture.authStatus = 200
+    const sharedId = id(1000)
+    const series = { id: sharedId, type: "event", title: "Study series", tags: [id(33)], created_at: stamp, updated_at: stamp }
+    const note = { id: sharedId, type: "note", title: "Linked note", tags: [], content: "Note details", created_at: stamp, updated_at: stamp }
+    const otherNote = { ...note, id: id(1001), title: "Selected note" }
+    let rows = [series, note, otherNote]
+    let linked = false
+    const libraryReads = []
+    const linkWrites = []
+    const bulkDeletes = []
+
+    function middleware(req, res, next) {
+        const url = new URL(req.url, "http://fixture")
+        if (!url.pathname.startsWith("/fixture-api/")) return next()
+        const route = url.pathname.slice("/fixture-api".length)
+        const send = (payload, status = 200) => {
+            if (res.destroyed) return
+            res.writeHead(status, { "Content-Type": "application/json" })
+            res.end(JSON.stringify(payload))
+        }
+        const readBody = async handler => {
+            let body = ""
+            for await (const chunk of req) body += chunk
+            handler(JSON.parse(body))
+        }
+
+        if (route === "/library") {
+            const collections = url.searchParams.getAll("collections")
+            libraryReads.push(collections)
+            const items = rows.filter(row => !collections.length || collections.includes(`${row.type}s`))
+            return send({ items, has_more: false, next_cursor: null })
+        }
+        if (route === `/notes/${sharedId}`) return send(note)
+        if (route === "/links/items") return send(linked ? [] : [series])
+        if (route === `/links/note/${sharedId}`) {
+            return send(linked ? [{ item_type: "event", item_id: sharedId, title: series.title, link_id: id(2000) }] : [])
+        }
+        if (route === "/links/" && req.method === "POST") {
+            return void readBody(body => {
+                linkWrites.push(body)
+                linked = true
+                send({ id: id(2000) }, 201)
+            })
+        }
+        if (route === "/bulk/delete" && req.method === "POST") {
+            return void readBody(({ items }) => {
+                bulkDeletes.push(items)
+                rows = rows.filter(row => !items.some(item => item.type === row.type && item.id === row.id))
+                if (!rows.includes(series)) linked = false
+                send({ deleted: items.length, skipped: 0 })
+            })
+        }
+        return fixture.middleware(req, res, next)
+    }
+
+    await withReliabilityBrowser(middleware, async ({ evaluate, command }, libraryUrl) => {
+        const dialog = '[data-slot="dialog-content"]'
+        const eventCheckbox = '[aria-label="Select Event Study series"]'
+        const noteCheckbox = '[aria-label="Select Note Linked note"]'
+        const otherCheckbox = '[aria-label="Select Note Selected note"]'
+        const click = (selector, label) => waitFor(() => evaluate((selector, label) => {
+            const elements = [...document.querySelectorAll(selector)]
+            const element = label === null ? elements[0] : elements.find(el => el.textContent.trim() === label)
+            if (!element || element.disabled || element.getAttribute("aria-disabled") === "true") return false
+            element.click()
+            return true
+        }, selector, label ?? null), label ?? selector)
+        const escape = () => command("Input.dispatchKeyEvent", {
+            type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27,
+        })
+        const ensureTypesOpen = () => waitFor(() => evaluate(() => {
+            const button = [...document.querySelectorAll("button")].find(el => el.textContent.trim().startsWith("Types"))
+            if (!button) return false
+            if (button.getAttribute("aria-expanded") !== "true") button.click()
+            return true
+        }), "open Types menu")
+
+        await command("Page.navigate", { url: libraryUrl })
+        await waitFor(() => evaluate(selector => {
+            const title = [...document.querySelectorAll("span.truncate")].find(el => el.textContent === "Study series")
+            const row = document.querySelector(selector)?.closest(".grid")
+            return !!title && !title.closest("button,a") && row?.textContent.includes("Late tag") && !!row.querySelector("svg")
+        }, eventCheckbox), "Event title, icon, and tag in the Library")
+        await click('button[aria-label="Add item"]')
+        await waitFor(() => evaluate(() => [...document.querySelectorAll('[role="menuitem"]')].some(item =>
+            item.textContent.trim() === "Event" && item.getAttribute("aria-disabled") === "true")), "disabled Add Event entry")
+        await escape()
+
+        await ensureTypesOpen()
+        await click('[role="menuitemcheckbox"]', "Event")
+        await waitFor(() => evaluate((eventCheckbox, noteCheckbox) =>
+            new URLSearchParams(location.search).get("collections") === "events" &&
+            !!document.querySelector(eventCheckbox) && !document.querySelector(noteCheckbox),
+        eventCheckbox, noteCheckbox), "Event type filter")
+        assert.ok(libraryReads.some(collections => collections.join() === "events"))
+        await ensureTypesOpen()
+        await click('[role="menuitemcheckbox"]', "All")
+        await escape()
+
+        await click("button", "Linked note")
+        await click(`${dialog} [data-slot="switch"]`)
+        await waitFor(() => evaluate(dialog => {
+            const input = document.querySelector(`${dialog} [placeholder="Search items to link..."]`)
+            if (!input) return false
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "Study")
+            input.dispatchEvent(new Event("input", { bubbles: true }))
+            return true
+        }, dialog), "Event link search")
+        await click(`${dialog} [role="option"] span.truncate`, "Study series")
+        await waitFor(() => evaluate(dialog => {
+            const badge = [...document.querySelectorAll(`${dialog} [data-slot="dialog-header"] [data-slot="badge"]`)]
+                .find(el => el.textContent.trim() === "Study series")
+            return !!badge && !badge.closest("button,a")
+        }, dialog), "a linked Event badge without a modal button")
+        await click(`${dialog} button`, "Save changes")
+        await waitFor(() => evaluate(dialog => !document.querySelector(dialog), dialog), "note editor closed after saving")
+        assert.deepEqual(linkWrites, [{ item_a_type: "note", item_a_id: sharedId, item_b_type: "event", item_b_id: sharedId }])
+
+        await click(eventCheckbox)
+        await click(otherCheckbox)
+        assert.deepEqual(await evaluate((...selectors) => selectors.map(selector =>
+            document.querySelector(selector)?.getAttribute("aria-checked")), eventCheckbox, noteCheckbox, otherCheckbox),
+        ["true", "false", "true"])
+        await click("button", "Bulk actions")
+        await click('[role="menuitem"]', "Delete")
+        const readsBeforeDelete = libraryReads.length
+        await click(`${dialog} button`, "Delete")
+        await waitFor(() => libraryReads.length > readsBeforeDelete, "Library refetch after deleting an Event")
+        await waitFor(() => evaluate((eventCheckbox, noteCheckbox, otherCheckbox) =>
+            !document.querySelector(eventCheckbox) && !!document.querySelector(noteCheckbox) && !document.querySelector(otherCheckbox),
+        eventCheckbox, noteCheckbox, otherCheckbox), "deleted rows gone and same-ID note preserved")
+        assert.deepEqual(bulkDeletes, [[{ type: "event", id: sharedId }, { type: "note", id: otherNote.id }]])
+        assert.ok(!fixture.requests.some(request => request.route.startsWith("/events/")))
+    })
+})

@@ -1,6 +1,6 @@
 # Database queries and workflows
 
-This catalog includes implemented workflows and planned Files, Events, Forms, and Dashboard containers. The API serves interactive documentation at `/docs` and the OpenAPI schema at `/openapi.json`.
+This catalog includes implemented and planned item workflows. The API serves interactive documentation at `/docs` and the OpenAPI schema at `/openapi.json`.
 
 - `GET /library` returns cursor pages. `GET /notes/` returns a list with `X-Has-More` and, when applicable, `X-Next-Cursor`.
 - Tag pickers use cursor pages from `GET /tags/library`. `POST /tags/lookup` resolves up to 100 owned IDs per request.
@@ -44,20 +44,29 @@ This catalog includes implemented workflows and planned Files, Events, Forms, an
 - **C2** Add or remove one tag/link on an item
 -  **D1** Delete an item (its links and file from disk)
 
-## Events (planned)
+## Events
 
-- **F1** Show everything of that type (tag or not)
-- **F2** Show only items with no tags
-- **F3** Show items that have at least one of the chosen tags
-- **F4** Show items that have all of the chosen tags
-- **F5** Show items that have exactly the chosen tags and no others
-- **F6** Search by title: the user types a word and gets items whose title contains it (can be combined with tags)
-- **F7** Get one item by its ID
-- **F8** Show events that fall in a time range (a single moment works the same way)
--  **A1** Create a new item (check its tags first to see if they exist or need to be created)
-- **C1** Edit an item (title, content, tags, event times)
-- **C2** Add or remove one tag/link on an item
-- **D1** Delete an item (and its links)
+| Method and path | Request | Success |
+|---|---|---|
+| `POST /events/` | Event fields, including an aware start datetime and an IANA timezone. Starts must be current or future | `201` with `{inserted_id}` |
+| `GET /events/` | Optional `q`, `ids`, `tags`, `match`, `sort`, `order`, `limit`, and `cursor`. The default limit is 50 and the maximum is 100 | `200` with event summaries and cursor headers |
+| `GET /events/{event_id}` | Event ID | `200` with the full public event |
+| `PATCH /events/{event_id}` | Fields to update on the whole event or series. Omitted fields keep their values | `200` with the updated public event |
+| `DELETE /events/{event_id}` | Event ID | `200` with `{deleted: 1}` after removing the event and its links |
+| `GET /events/occurrences` | UTC `range_start` and `range_end`, plus optional `limit` and `cursor`. The default limit is 100 and the maximum is 250 | `200` with calculated occurrences and cursor headers |
+| `PUT /events/{event_id}/exceptions/{occurrence_date}` | Local date in `YYYY-MM-DD` form | `200` with the public event after exclusion |
+| `DELETE /events/{event_id}/exceptions/{occurrence_date}` | Local date in `YYYY-MM-DD` form | `200` with the public event after restoration |
+
+All routes require the `access_token` session cookie. Browser mutations follow the same origin checks as other item routes. The API returns `404` for missing or foreign events, `400` for missing or foreign assigned tags, and `422` for invalid input, schedule conflicts, or calculation limits. A `503` during a write can mean the outcome is uncertain. Refresh the event or check the list before retrying. If link cleanup is interrupted, retry deletion to finish it.
+
+Both lists return `X-Has-More` and send `X-Next-Cursor` only when another page is available. Pass that cursor with the same filters or exact UTC bounds. Occurrence pages are ordered by UTC start time and then event ID. The cursor is scoped to the owner and window. Changes to events between requests can change subsequent pages.
+
+Each occurrence contains `event_id`, `occurrence_date`, `start_time`, `end_time`, `title`, `description`, `tags`, `timezone`, `reminders`, and `is_repeating`. The range is half-open and includes earlier starts that still overlap it. Per request, the window can span at most 366 days and expand at most 250 candidate event documents and 20,000 calculated occurrences. CP2 also limits each event to 10,000 scheduled candidates. An exceeded limit returns `422` without a partial page. The candidate query has a three-second MongoDB execution limit.
+
+Create and update validate newly added exclusions against the resulting schedule. A series edit can leave existing exclusions on dates that no longer occur. The restore endpoint can remove such a date. Excluding an already saved date or restoring an already active date leaves `updated_at` unchanged. The event stores up to 300 exclusions. See the [database schema and recurrence rules](database-schema.md#events).
+
+The unified `GET /library` includes Events by default and accepts `collections=events` for Event-only queries. Each row represents a stored event or series. Shared bulk requests identify an Event with `{ "type": "event", "id": "<event_id>" }`. Tag usage counts include Events, and tag deletion clears their references. Shared Link routes connect owned Event documents in either direction and preserve those links when an occurrence is excluded. Individual, bulk, and account deletion remove the stored series and its links.
+
 ## Forms (planned)
 
 - **F1** Show everything of that type (tag or not)

@@ -22,8 +22,8 @@ class EventOccurrence:
     end_time: datetime
 
 
-def get_occurrences(event: EventPublic, range_start: datetime, range_end: datetime) -> list[EventOccurrence]:
-    """Return the event's visible occurrences that overlap a bounded UTC range."""
+def validate_occurrence_range(range_start: datetime, range_end: datetime) -> tuple[datetime, datetime]:
+    """Check and normalize the UTC bounds shared by the engine and the API."""
     if any(not isinstance(bound, datetime) or bound.utcoffset() != timedelta(0) for bound in (range_start, range_end)):
         raise ValueError("range_start and range_end must be timezone-aware UTC datetimes")
     range_start = range_start.astimezone(timezone.utc)
@@ -32,6 +32,12 @@ def get_occurrences(event: EventPublic, range_start: datetime, range_end: dateti
         raise ValueError("range_start must be before range_end")
     if range_end - range_start > timedelta(days=MAX_RANGE_DAYS):
         raise ValueError(f"occurrence ranges cannot exceed {MAX_RANGE_DAYS} days")
+    return range_start, range_end
+
+
+def get_occurrences(event: EventPublic, range_start: datetime, range_end: datetime) -> list[EventOccurrence]:
+    """Return the event's visible occurrences that overlap a bounded UTC range."""
+    range_start, range_end = validate_occurrence_range(range_start, range_end)
 
     # CP1 permits BSON-sized durations. Compare integer minutes before constructing a timedelta.
     duration_minutes = event.duration_minutes

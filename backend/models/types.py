@@ -107,10 +107,11 @@ OptionIds = Annotated[
 
 
 EventDate = Annotated[date, BeforeValidator(_validate_event_date)]
+MAX_EVENT_EXCEPTIONS = 300
 Exceptions = Annotated[
     list[EventDate],
     AfterValidator(_no_duplicates),
-    Field(max_length=300),
+    Field(max_length=MAX_EVENT_EXCEPTIONS),
 ]
 Reminders = Annotated[
     list[Annotated[int, Field(strict=True, ge=0, le=40320)]],

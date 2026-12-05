@@ -11,7 +11,7 @@ This document transcribes the MongoDB database design diagram. It is a design re
 | `archive` | `files` |
 | `master_tags` | `tags` |
 
-The diagram's container types are `note`, `archive`, `calendar`, and `form`. The current item and planned container models use `note`, `file`, `event`, and `form`. Users, notes, files, forms, tags, and links have implemented API workflows. Collections for planned features have baseline indexes.
+The diagram's container types are `note`, `archive`, `calendar`, and `form`. The current item and planned container models use `note`, `file`, `event`, and `form`. Users, notes, files, events, forms, tags, and links have implemented API workflows. Collections for planned features have baseline indexes.
 
 ## Collections
 
@@ -61,7 +61,7 @@ Only `title` and `tags` are user-editable. Public file models omit `storage_path
 
 ### events
 
-Events V1 uses one MongoDB document for an event or an entire repeating series. CP1 defines the models and BSON format. CP2 calculates occurrences on demand from the original event.
+Events V1 uses one MongoDB document for an event or an entire repeating series. The backend calculates occurrences on demand from the original event and exposes authenticated CRUD, occurrence, and exclusion routes. See the [Events API](Database%20Queries.md#events).
 
 | Field | Type | Description |
 |---|---|---|
@@ -81,7 +81,9 @@ Events V1 uses one MongoDB document for an event or an entire repeating series. 
 
 `EventCreate` rejects past starts. `EventUpdate.apply_to()` validates a patch against the stored `EventDB`. Omitted fields keep their values, including historical start times. Changing a start requires a current or future instant. A supplied recurrence rule replaces the previous rule. Send `repetition: null` and `exceptions: []` together when removing recurrence from an event with exclusions.
 
-`EventDB.to_mongo()` writes the document shape above. `EventPublic` exposes the event ID as `id` and omits the owner ID. CP1 has no Event write endpoints. Future Event writes must scope by owner and check tag ownership and existence through the shared tag helper.
+`EventDB.to_mongo()` writes the document shape above. `EventPublic` exposes the event ID as `id` and omits the owner ID. Event writes use the authenticated owner's ID, validate newly assigned tags, and acquire the existing single-process per-user mutation lock. Series deletion cleans up Links before removing the event.
+
+The Library, tag usage and cleanup, Links, bulk operations, and account deletion all reach `events` through the shared item collection mapping. An occurrence exclusion changes the original document's `exceptions` array. The series retains its links and tag references.
 
 #### Calculating occurrences
 
@@ -93,7 +95,9 @@ Events V1 uses one MongoDB document for an event or an entire repeating series. 
 - Query bounds must be aware UTC datetimes with the start before the end. Ranges are half-open and span at most 366 days. An occurrence overlaps when its start is before the range end and its end is after the range start. The service uses the event duration to look back for already-running occurrences and jumps directly into the relevant recurrence periods.
 - The calculation checks at most 10,000 scheduled candidates per event, including candidates examined in the extra local dates used around UTC boundaries. Invalid bounds, too many candidates, and an overlapping occurrence end beyond Python's datetime range raise `ValueError`. A failed calculation returns no partial list.
 
-`is_occurrence_date(event, occurrence_date)` checks the underlying schedule, including its start, inclusive cutoff, and DST rules. It accepts a Python `date` and returns `True` for a valid date even if that date is already in `exceptions`. CP3 can use it for both excluding and restoring a date. The helper also recognizes the local start date of a one-time event.
+`is_occurrence_date(event, occurrence_date)` checks the underlying schedule, including its start, inclusive cutoff, and DST rules. It accepts a Python `date` and returns `True` for a valid date even if that date is already in `exceptions`. The API uses it to validate new exclusions and to recognize active dates during restoration. A saved stale exclusion can still be removed after a rule change. The helper also recognizes the local start date of a one-time event.
+
+The occurrence endpoint queries owner-scoped event documents with starts before the window end. It checks one-time durations and conservatively bounds a finite series using the inclusive local cutoff, a timezone allowance, and the duration. Indefinite series can qualify regardless of their age. The recurrence service then calculates exact overlaps. MongoDB stores neither occurrence pages nor their cursors.
 
 ### forms
 

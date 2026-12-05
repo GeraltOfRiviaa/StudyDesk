@@ -161,6 +161,12 @@ Clients of `GET /notes/` still receive a JSON array. Check `X-Has-More` and pass
 
 Cursor ordering is stable while the data is unchanged. Editing an item's sort value between requests can move it across a page boundary. Run the backend suite against disposable MongoDB and `node --test tests/libraryPagination.test.js` from `frontend` to rerun the pagination regressions.
 
+#### Events in the Library
+
+Each event or repeating series has one Library row. Choose **Types → Event** to browse Events by themselves. Select one or more rows and use **Bulk actions** to assign or clear tags, remove links, or delete an entire series. Existing item editors can link to Events through the shared link picker. Event titles and link badges are plain text until the Event editor is available.
+
+The frontend Event CRUD client is ready for CP5. Enable the Event creation and editing flags in the [item-type configuration](frontend/src/lib/itemTypes.js) when registering the corresponding components. Send modal writes through the existing account-scoped refresh lifecycle. See the [Events API](docs/Database%20Queries.md#events).
+
 ### Forms API
 
 Forms appear in `/library` by default and can be selected with `collections=forms`. They also participate in Tags, Links, and bulk actions. Forms routes use the session cookie and the same browser write protection as Notes. See the API reference for request bodies, response fields, and error statuses. [Generated API reference](http://localhost:8000/docs#/Forms)
@@ -263,7 +269,7 @@ b2C8Rr6hs
 
 ## Project status
 
-The app supports password authentication, the Library, Notes, Files, Forms, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. In the Library, Files support upload, preview, and download. Forms support question editing, timed and untimed tests, detailed results, attempt history, statistics, and result resets. Events, configurable Dashboard containers, and Google sign-in are planned. The [audit reconciliation](docs/technical-audit-reconciliation.md) records the status of Checkpoints 1–6. The [progress journal](docs/progress.md) and design examples below describe the broader project.
+The app supports password authentication, the Library, Notes, Files, Forms, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. In the Library, Files support upload, preview, and download. Forms support question editing, timed and untimed tests, detailed results, attempt history, statistics, and result resets. Events appear in the Library, tag usage, link search, and bulk actions. Their backend supports CRUD, occurrence queries, and exclusions. The Event editor, calendar, configurable Dashboard containers, and Google sign-in are planned. See the [Events API](docs/Database%20Queries.md#events), [audit reconciliation](docs/technical-audit-reconciliation.md), and [progress journal](docs/progress.md).
 
 
 
