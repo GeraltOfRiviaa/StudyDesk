@@ -61,21 +61,29 @@ Only `title` and `tags` are user-editable. Public file models omit `storage_path
 
 ### events
 
+Events V1 CP1 defines the Pydantic models and BSON document format. One document represents an event or an entire repeating series. Recurrence calculation starts in CP2.
+
 | Field | Type | Description |
 |---|---|---|
 | `_id` | ObjectId | Primary key |
 | `user_id` | ObjectId | References users |
-| `title` | string | Event title |
-| `description` | string | Event description |
-| `start_time` | date | Start |
-| `end_time` | date | End |
-| `timezone` | string | IANA timezone string |
-| `repetition` | object or null | Embedded repetition object |
-| `exceptions` | array | Dates excluded from repetition |
-| `reminders` | int[] | Minutes |
-| `tags` | ObjectId[] | References tags |
-| `created_at` | date | Creation date |
-| `updated_at` | date | Last update |
+| `title` | string | Required, nonblank, up to 150 characters |
+| `description` | string or null | Nonblank when supplied, up to 600 characters. Defaults to `null` |
+| `start_time` | BSON date | Required UTC instant. Model input must be timezone-aware |
+| `duration_minutes` | BSON int or long | Required positive integer up to 2⁶³ − 1 |
+| `timezone` | string | Required IANA timezone used for local recurrence dates and times |
+| `repetition` | object or null | Embedded recurrence rule. Defaults to `null` |
+| `exceptions` | string[] | Up to 300 distinct local dates in `YYYY-MM-DD` form. Defaults to `[]`. Requires repetition when populated |
+| `reminders` | int[] | Up to five distinct lead times from 0 to 40,320 minutes. `0` means at the start. Defaults to `[]` |
+| `tags` | ObjectId[] | Up to 100 distinct references to tags. Defaults to `[]` |
+| `created_at` | BSON date | UTC creation timestamp |
+| `updated_at` | BSON date | UTC last update timestamp |
+
+`EventCreate` rejects past starts. `EventUpdate.apply_to()` validates a patch against the stored `EventDB`. Omitted fields keep their values, including historical start times. Changing a start requires a current or future instant. A supplied recurrence rule replaces the previous rule. Send `repetition: null` and `exceptions: []` together when removing recurrence from an event with exclusions.
+
+`EventDB.to_mongo()` writes the document shape above. `EventPublic` exposes the event ID as `id` and omits the owner ID. CP1 has no Event write endpoints. Future Event writes must scope by owner and check tag ownership and existence through the shared tag helper.
+
+CP2 will calculate historical and future occurrences from the same series. Series edits apply to all occurrences, and changing the rule can change the historical dates it produces. Individual occurrences can be excluded or restored through the local date array. Calendar dates are stored as strings so they retain the same date label even when the series timezone changes.
 
 ### forms
 
@@ -180,10 +188,10 @@ Parent: `events.repetition`.
 
 | Field | Type | Description |
 |---|---|---|
-| `repetition_type` | enum | daily, weekly, monthly, yearly |
-| `interval` | int | Repetition interval |
-| `target_day` | enum | mo, tu, we, th, fr, sa, su |
-| `until` | date or null | End date of repetition |
+| `repetition_type` | string enum | `daily`, `weekly`, `monthly`, `yearly` |
+| `interval` | int | Integer from 1 to 365. Defaults to `1` |
+| `target_day` | string enum[] | Distinct `mo`, `tu`, `we`, `th`, `fr`, `sa`, `su`. Weekly rules require at least one weekday. Other rules use `[]` |
+| `until` | string or null | Inclusive local date in `YYYY-MM-DD` form. Can equal the starting local date. Defaults to `null` for indefinite repetition |
 
 ### form_questions
 
