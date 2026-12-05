@@ -244,6 +244,42 @@ async function withReliabilityBrowser(middleware, run) {
     }
 }
 
+test("desktop and mobile navigation open each item creation modal in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
+    timeout: 45_000,
+}, async () => {
+    const fixture = makeFixture()
+    fixture.authStatus = 200
+    await withReliabilityBrowser(fixture.middleware, async ({ command, evaluate }, libraryUrl) => {
+        const dialog = '[data-slot="dialog-content"]'
+        const menu = '[data-slot="dropdown-menu-content"][data-open]'
+        const click = (selector, label) => waitFor(() => evaluate((selector, label) => {
+            const element = [...document.querySelectorAll(selector)].find(el =>
+                el.getClientRects().length && (label == null || el.textContent.trim() === label))
+            if (!element || element.disabled) return false
+            element.click()
+            return true
+        }, selector, label), label ?? selector)
+        const items = [["Note", "Create Note"], ["Form", "Create Form"], ["File", "Upload File"], ["Event", "Create Event"]]
+
+        await command("Page.navigate", { url: new URL("/", libraryUrl).href })
+        for (const width of [1024, 390]) {
+            await command("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false })
+            for (const [label, title] of items) {
+                const mobile = width === 390
+                if (mobile) await click('header button[aria-label="Navigation menu"]', null)
+                await click(mobile ? `${menu} [role="menuitem"]` : "header button", label)
+                await waitFor(() => evaluate((dialog, title) =>
+                    document.querySelector(`${dialog} [data-slot="dialog-title"]`)?.textContent === title, dialog, title), title)
+                assert.equal(await evaluate(menu => !!document.querySelector(menu), menu), false)
+                await click(`${dialog} button`, "Cancel")
+                await waitFor(() => evaluate(dialog => !document.querySelector(dialog), dialog), "creation modal closed")
+                assert.equal(await evaluate(() => location.pathname), "/")
+            }
+        }
+    })
+})
+
 async function assertButtonRadius(evaluate, scope = "body") {
     const measurements = await evaluate(scope => {
         const root = document.documentElement

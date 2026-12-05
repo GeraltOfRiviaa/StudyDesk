@@ -6,17 +6,26 @@ import {
     DropdownMenuContent,
     DropdownMenuGroup,
     DropdownMenuItem,
+    DropdownMenuLabel,
+    DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Link } from "react-router-dom";
 import { useUser } from "@/context/AuthContext"
+import { useItemModal } from "@/context/ItemsModalContext"
 import { Spinner } from "./ui/spinner";
+import { ITEM_TYPES } from "@/lib/itemTypes"
 import { toast } from "@/lib/toast"
 import {ModeToggle} from '@/components/ThemeToggle'
 
+const createItems = [ITEM_TYPES.note, ITEM_TYPES.form, ITEM_TYPES.file, ITEM_TYPES.event]
+    .filter(({ canCreate }) => canCreate)
 
 function Navbar({ canLogout }) {
     const { user, loading, session, logout } = useUser()
+    const { openItem } = useItemModal()
+    const openCreate = type => openItem(type, null, "create")
+
     async function handleLogout() {
         try {
             if (await canLogout?.() === false || session.signal.aborted) return
@@ -48,8 +57,17 @@ function Navbar({ canLogout }) {
             <div className="flex flex-row gap-2.5 items-center md:hidden">
                 <ModeToggle/>
                 <DropdownMenu>
-                    <DropdownMenuTrigger render={<Button variant="default" size="sm" className="px-2" render={<button type="button" />}> <Menu /> </Button>} />
+                    <DropdownMenuTrigger render={<Button type="button" variant="default" size="sm" className="px-2" aria-label="Navigation menu">
+                        <Menu aria-hidden="true" />
+                    </Button>} />
                     <DropdownMenuContent>
+                        <DropdownMenuGroup>
+                            <DropdownMenuLabel>Create</DropdownMenuLabel>
+                            {createItems.map(({ type, label }) => (
+                                <DropdownMenuItem key={type} onClick={() => openCreate(type)}>{label}</DropdownMenuItem>
+                            ))}
+                        </DropdownMenuGroup>
+                        <DropdownMenuSeparator />
                         <DropdownMenuGroup>
                             <DropdownMenuItem render={<Link to="/library" />}>
                                 Library
@@ -67,18 +85,12 @@ function Navbar({ canLogout }) {
 
             {/* Desktop nav buttons (hidden on mobile) */}
             <div className="flex-row gap-2.5 items-center hidden md:flex shrink-0 whitespace-nowrap">
-                <Button variant="ghost" size="xs" className="font-semibold" render={<button type="button" />}>
-                    Note
-                </Button>
-                <Button variant="ghost" size="xs" className="font-semibold" render={<button type="button" />}>
-                    Form
-                </Button>
-                <Button variant="ghost" size="xs" className="font-semibold" render={<button type="button" />}>
-                    File
-                </Button>
-                <Button variant="ghost" size="xs" className="font-semibold" render={<button type="button" />}>
-                    Event
-                </Button>
+                {createItems.map(({ type, label }) => (
+                    <Button key={type} type="button" variant="ghost" size="xs" className="font-semibold"
+                        onClick={() => openCreate(type)}>
+                        {label}
+                    </Button>
+                ))}
                 <Button variant="ghost" size="xs" className="font-semibold" render={<button type="button" ></button>}>
                     <Link to="/library">
                         Library

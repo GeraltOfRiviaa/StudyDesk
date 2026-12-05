@@ -235,7 +235,7 @@ function Library() {
                         <p className="hidden lg:block">Updated at</p>
                     </div>
                 ) : (
-                    <div className="grid grid-cols-[minmax(0,1fr)] sm:grid-cols-[minmax(0,1fr)_7rem] md:grid-cols-[minmax(0,1fr)_8rem_8rem] items-center gap-2 px-2 h-10 shrink-0 bg-card border-b overflow-y-hidden [scrollbar-gutter:stable]">
+                    <div className="grid grid-cols-[minmax(0,1fr)] sm:grid-cols-[minmax(0,1fr)_7rem] md:grid-cols-[minmax(0,1fr)_8rem_8rem] items-center gap-2 px-2 h-10 shrink-0 bg-card border-b overflow-y-hidden scrollbar-gutter-stable">
                         <div className="flex min-w-0 items-center gap-2">
                             {selectAll}
                             <p className="text-lg">Name</p>
