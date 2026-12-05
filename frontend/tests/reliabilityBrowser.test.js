@@ -1,15 +1,18 @@
 import assert from "node:assert/strict"
+import { Buffer } from "node:buffer"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises"
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import process from "node:process"
 import { test } from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
 import { createServer } from "vite"
+import { sameQuestions } from "../src/lib/questionBuilder.js"
 
 const executable = process.env.STUDYDESK_TEST_CHROME
+const designScreenshots = process.env.STUDYDESK_FORM_DESIGN_SCREENSHOTS
 const stamp = "2026-01-01T00:00:00Z"
 const id = number => number.toString(16).padStart(24, "0")
 
@@ -100,6 +103,10 @@ function makeFixture() {
         }
         if (route === "/links/items") return send([{ id: id(1002), title: "Fixture link", type: "note" }])
         if (route.startsWith("/links/")) return send([])
+        if (route.startsWith("/tags/")) {
+            const tag = fixture.tags.find(tag => route === "/tags/" + tag.id)
+            if (tag) return send({ ...tag, usage: { total: 0, by_collection: {} } })
+        }
         return send({ detail: "Unknown fixture path" }, 404)
     }
     return fixture
@@ -185,6 +192,10 @@ async function openChrome(profile) {
             if (error) request.reject(new Error(error.message))
             else request.resolve(result)
         })
+        socket.addEventListener("close", () => {
+            for (const request of pending.values()) request.reject(new Error("Chromium disconnected"))
+            pending.clear()
+        })
         const command = (method, params = {}) => new Promise((resolve, reject) => {
             const id = ++sequence
             pending.set(id, { resolve, reject })
@@ -203,18 +214,14 @@ async function openChrome(profile) {
     }
 }
 
-test("shared pickers, modal cancellation, and authentication transitions in Chrome", {
-    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
-    timeout: 65_000,
-}, async () => {
-    const fixture = makeFixture()
+async function withReliabilityBrowser(middleware, run) {
     const profile = await mkdtemp(path.join(os.tmpdir(), "studydesk-reliability-chrome-"))
     const server = await createServer({
         cacheDir: path.join(profile, "vite-cache"),
         define: { "import.meta.env.VITE_API_URL": JSON.stringify("/fixture-api") },
         plugins: [sessionBridge(), {
             name: "reliability-fixture-api",
-            configureServer(vite) { vite.middlewares.use(fixture.middleware) },
+            configureServer(vite) { vite.middlewares.use(middleware) },
         }],
         server: { host: "127.0.0.1", port: 0, ws: false, watch: null },
     })
@@ -222,6 +229,88 @@ test("shared pickers, modal cancellation, and authentication transitions in Chro
     try {
         await server.listen()
         browser = await openChrome(profile)
+        const libraryUrl = "http://127.0.0.1:" + server.httpServer.address().port + "/library"
+        await run(browser, libraryUrl)
+    } finally {
+        await browser?.close()
+        await server.close()
+        const resolved = await realpath(profile)
+        const temporaryRoot = await realpath(os.tmpdir())
+        if (path.dirname(resolved) === temporaryRoot && path.basename(resolved).startsWith("studydesk-reliability-chrome-")) {
+            await rm(resolved, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }).catch(() => {})
+        }
+    }
+}
+
+async function assertButtonRadius(evaluate, scope = "body") {
+    const measurements = await evaluate(scope => {
+        const root = document.documentElement
+        const original = root.className
+        const reference = document.createElement("span")
+        reference.className = "rounded-md"
+        document.body.append(reference)
+        const results = []
+        try {
+            for (const theme of ["light", "dark"]) {
+                root.classList.remove("light", "dark")
+                root.classList.add(theme)
+                const expected = getComputedStyle(reference).borderTopLeftRadius
+                const buttons = [...document.querySelector(scope).querySelectorAll('button:not([role="switch"], [role="checkbox"]), a[data-slot="button"]')]
+                    .filter(el => el.getClientRects().length && !el.closest(".tsqd-parent-container"))
+                if (!buttons.length) results.push(`No visible buttons in ${scope}`)
+                for (const el of buttons) {
+                    const style = getComputedStyle(el)
+                    if (style.borderTopLeftRadius !== expected || style.borderBottomRightRadius !== expected) {
+                        results.push(`${theme} ${el.getAttribute("aria-label") || el.textContent.trim() || el.dataset.slot} has radius ${style.borderTopLeftRadius}`)
+                    }
+                }
+            }
+        } finally {
+            root.className = original
+            reference.remove()
+        }
+        return results
+    }, scope)
+    assert.deepEqual(measurements, [])
+}
+
+async function captureFormDesign(command, evaluate, screen) {
+    if (!designScreenshots) return
+    const original = await evaluate(() => {
+        const devtools = document.querySelector(".tsqd-parent-container")
+        if (devtools) devtools.hidden = true
+        return document.documentElement.className
+    })
+    try {
+        for (const [size, width, height] of [["mobile", 390, 844], ["desktop", 1120, 900]]) {
+            await command("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false })
+            for (const theme of ["light", "dark"]) {
+                await evaluate(theme => {
+                    document.documentElement.classList.remove("light", "dark")
+                    document.documentElement.classList.add(theme)
+                    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+                }, theme)
+                await sleep(175)
+                const { data } = await command("Page.captureScreenshot", { format: "png" })
+                await writeFile(path.join(designScreenshots, `${screen}-${size}-${theme}.png`), Buffer.from(data, "base64"))
+            }
+        }
+    } finally {
+        await command("Emulation.clearDeviceMetricsOverride")
+        await evaluate(original => {
+            document.documentElement.className = original
+            const devtools = document.querySelector(".tsqd-parent-container")
+            if (devtools) devtools.hidden = false
+        }, original)
+    }
+}
+
+test("shared pickers, modal cancellation, and authentication transitions in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
+    timeout: 65_000,
+}, async () => {
+    const fixture = makeFixture()
+    await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
         const { evaluate, command } = browser
         const heading = text => evaluate(text => !![...document.querySelectorAll("h1")].find(el => el.textContent === text), text)
         const click = selector => waitFor(() => evaluate(selector => {
@@ -274,13 +363,13 @@ test("shared pickers, modal cancellation, and authentication transitions in Chro
             assert.deepEqual(result, { status: 401, detail: name })
         }
 
-        const libraryUrl = "http://127.0.0.1:" + server.httpServer.address().port + "/library"
         await command("Page.navigate", { url: libraryUrl })
         await waitFor(() => text("[role=alert]", "Could not verify your session."), "transient initial failure")
         assert.equal(await evaluate(() => location.pathname), "/library")
         fixture.authStatus = 200
         await clickText("button", "Retry")
         await waitFor(() => heading("Library"), "verified Library")
+        await assertButtonRadius(evaluate)
 
         await openFilter()
         await waitFor(() => evaluate(selector => document.querySelectorAll(selector).length === 30, options), "immediate suggestions")
@@ -321,9 +410,18 @@ test("shared pickers, modal cancellation, and authentication transitions in Chro
         await waitFor(() => evaluate(() => new URLSearchParams(location.search).getAll("tags").length === 2), "keyboard selection")
         await close()
 
+        await click('[role="switch"]')
+        await clickText("button", "Topic 0")
+        await waitFor(() => text('[data-slot="dialog-title"]', "Edit Tag"), "tag detail modal")
+        await assertButtonRadius(evaluate, '[role="dialog"]')
+        await clickText('[role=dialog] button', "Cancel")
+        await waitFor(async () => !(await dialogs()), "tag modal closed")
+        await click('[role="switch"]')
+
         await click('[aria-label="Add item"]')
         await clickText("[role=menuitem]", "Note")
         await waitFor(dialogs, "note creation modal")
+        await assertButtonRadius(evaluate, '[role="dialog"]')
         const linkSearch = '[role=dialog] [placeholder="Search items to link..."]'
         await input(linkSearch, "Fixture")
         await waitFor(() => evaluate(() => {
@@ -452,13 +550,1140 @@ test("shared pickers, modal cancellation, and authentication transitions in Chro
         fixture.probes.get("disposed")()
         await assertProbe("disposed")
         assert.equal(authChecks(), checksAfterUnmount)
-    } finally {
-        await browser?.close()
-        await server.close()
-        const resolved = await realpath(profile)
-        const temporaryRoot = await realpath(os.tmpdir())
-        if (path.dirname(resolved) === temporaryRoot && path.basename(resolved).startsWith("studydesk-reliability-chrome-")) {
-            await rm(resolved, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }).catch(() => {})
+    })
+})
+
+test("question builder protects drafts and reconciles versioned saves in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
+    timeout: 90_000,
+}, async () => {
+    const fixture = makeFixture()
+    fixture.authStatus = 401
+    const formId = id(2058)
+    const formPath = "/forms/" + formId
+    let form = { id: formId, title: "Builder quiz", type: "form", tags: [], time_to_finish: 90,
+        questions: [], questions_version: 1, created_at: stamp, updated_at: stamp }
+    let formReads = 0, failReadback = false, commitWithError = false, resultCount = 2
+    const puts = []
+    let holdWrite = false, releaseWrite
+
+    function middleware(req, res, next) {
+        const url = new URL(req.url, "http://fixture")
+        if (!url.pathname.startsWith("/fixture-api/")) return next()
+        const route = url.pathname.slice("/fixture-api".length)
+        const send = (payload, status = 200) => {
+            if (res.destroyed) return
+            res.writeHead(status, { "Content-Type": "application/json" })
+            res.end(JSON.stringify(payload))
         }
+        if (route === "/library") return send({ items: [form], has_more: false })
+        if (route === formPath) {
+            formReads++
+            return failReadback ? send({ detail: "Read failed" }, 503) : send(form)
+        }
+        if (route !== formPath + "/questions") return fixture.middleware(req, res, next)
+        let body = ""
+        req.on("data", chunk => { body += chunk })
+        req.on("end", () => {
+            const input = JSON.parse(body)
+            puts.push(input)
+            if (input.expected_questions_version !== form.questions_version) {
+                return send({ detail: { questions_version: form.questions_version } }, 409)
+            }
+            if (!sameQuestions(form.questions, input.questions)) {
+                if (resultCount && !input.confirm) return send({ detail: { confirmation_required: true, result_count: resultCount } }, 409)
+                resultCount = 0
+                form = { ...form, questions: input.questions.map(question => ({ ...question, created_at: stamp, updated_at: stamp })),
+                    questions_version: form.questions_version + 1 }
+            }
+            const respond = () => commitWithError ? send({ detail: "Cleanup unavailable" }, 503) : send(form)
+            if (holdWrite) releaseWrite = respond
+            else respond()
+        })
     }
+
+    await withReliabilityBrowser(middleware, async ({ command, evaluate }, libraryUrl) => {
+        const builderPath = formPath + "/questions"
+        const go = path => command("Page.navigate", { url: new URL(path, libraryUrl).href })
+        const at = pathname => evaluate(pathname => location.pathname === pathname, pathname)
+        const text = (selector, value) => evaluate((selector, value) =>
+            [...document.querySelectorAll(selector)].some(element => element.textContent.trim() === value), selector, value)
+        const click = (selector, label) => waitFor(() => evaluate((selector, label) => {
+            const element = [...document.querySelectorAll(selector)].find(el =>
+                (label === undefined || label === null || el.textContent.trim() === label) && !el.matches(":disabled"))
+            if (!element) return false
+            element.click()
+            return true
+        }, selector, label), `click ${label ?? selector}`)
+        const modal = title => waitFor(() => text('[data-slot="dialog-title"]', title), title)
+        const closed = () => waitFor(() => evaluate(() => !document.querySelector('[data-slot="dialog-content"]')), "dialog closed")
+        const fill = (selector, value) => waitFor(() => evaluate((selector, value) => {
+            const field = document.querySelector(selector)
+            if (!field || field.matches(":disabled")) return false
+            const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+            Object.getOwnPropertyDescriptor(proto, "value").set.call(field, value)
+            field.dispatchEvent(new Event("input", { bubbles: true }))
+            return true
+        }, selector, value), selector)
+        const card = id => `main #builder-question-${id}`
+        const titleInput = id => `${card(id)} > fieldset > label input`
+        const questionTitle = "main ol > li:first-child > fieldset > label input"
+        const answer = (id, index) => `${card(id)} [aria-label="Answer ${index}"]`
+        const choose = (id, type) => evaluate((selector, type) => {
+            const select = document.querySelector(selector)
+            select.value = type
+            select.dispatchEvent(new Event("change", { bubbles: true }))
+        }, `${card(id)} select`, type)
+        const add = '[aria-label="Add question"]'
+        const addQuestion = () => click(add)
+        const draftTitle = () => evaluate(selector => document.querySelector(selector)?.value, questionTitle)
+        const save = () => click("main button", "Save questions")
+        const takeTestIsDisabled = () => text("main header button:disabled", "Take test")
+        const build = () => click('[role=dialog] button', "Build questions")
+        const builderReady = () => waitFor(() => evaluate(selector => !!document.querySelector(selector), add), "builder loaded")
+        const unloadIsBlocked = () => evaluate(() =>
+            !window.dispatchEvent(new Event("beforeunload", { cancelable: true })))
+        const signup = () => waitFor(() => at("/register"), "public register route")
+
+        await go(builderPath)
+        await waitFor(() => at("/login"), "guest builder redirect")
+        assert.equal(formReads, 0)
+        await click("button", "Register")
+        await signup()
+        await go("/settings/change/password")
+        await waitFor(() => at("/login"), "guest change-password redirect")
+
+        fixture.authStatus = 200
+        await go("/library?q=Builder&sort=title#forms")
+        await click('button[aria-label="Open form Builder quiz"]')
+        await modal("Builder quiz")
+        await fill('[role=dialog] input[name=title]', "Unsaved metadata")
+        await evaluate(() => {
+            window.confirm = message => {
+                window.confirmMessage = message
+                return !!window.acceptDiscard
+            }
+        })
+        await build()
+        await waitFor(() => evaluate(() => !!window.confirmMessage), "dirty metadata guard")
+        assert.equal(await at("/library"), true)
+        assert.equal(await evaluate(() => document.querySelector('[role=dialog] input[name=title]').value), "Unsaved metadata")
+        await evaluate(() => { window.acceptDiscard = true })
+        await build()
+        await closed()
+        await builderReady()
+        assert.equal(await at(builderPath), true)
+        assert.equal(await unloadIsBlocked(), false)
+        assert.equal(await takeTestIsDisabled(), true)
+
+        assert.equal(await evaluate(() => document.querySelectorAll("main ol > li").length), 0)
+        await addQuestion()
+        await save()
+        await waitFor(() => text("[role=alert]", "Enter a question title from 1 to 300 characters."), "incomplete question rejected")
+        assert.equal(puts.length, 0)
+        await fill(titleInput(1), "Single question")
+        await fill(answer(1, 1), "First")
+        await fill(answer(1, 2), "Second")
+        await click('[aria-label="Option 2 is correct"]')
+        await click('[aria-label="Move option 2 up"]')
+        assert.equal(await evaluate(() => document.querySelector('[aria-label="Option 1 is correct"]').checked), true)
+
+        await addQuestion()
+        await addQuestion()
+        await command("Emulation.setDeviceMetricsOverride", { width: 390, height: 620, deviceScaleFactor: 1, mobile: false })
+        try {
+            await evaluate(() => {
+                document.querySelector("main > section").scrollTop = 0
+            })
+            await save()
+            await waitFor(() => evaluate(() => {
+                const container = document.querySelector("main > section")
+                const card = document.querySelector("#builder-question-2")
+                const header = container.querySelector("header")
+                const heading = card.querySelector("h2")
+                return container.scrollTop > 0 && container.scrollWidth <= container.clientWidth &&
+                    heading.getBoundingClientRect().top >= header.getBoundingClientRect().bottom &&
+                    document.activeElement === card.querySelector("input[data-slot=input]") &&
+                    document.querySelectorAll("main ol > li").length === 3
+            }), "first invalid card scrolled into view and focused")
+        } finally {
+            await command("Emulation.clearDeviceMetricsOverride")
+        }
+        assert.equal(puts.length, 0)
+        await fill(titleInput(2), "Multiple question")
+        await choose(2, "multiple_choice")
+        await fill(answer(2, 1), "One")
+        await fill(answer(2, 2), "Two")
+        await click(`${card(2)} [aria-label="Add a description for answer 1"]`)
+        await fill(`${card(2)} textarea`, "Optional detail")
+        await click(`${card(2)} [aria-label="Option 1 is correct"]`)
+        await click(`${card(2)} [aria-label="Option 2 is correct"]`)
+        await captureFormDesign(command, evaluate, "question-builder")
+        await click(`${card(2)} button`, "Add option")
+        assert.equal(await evaluate(selector => document.querySelector(selector).disabled, `${card(2)} option[value="true_false"]`), true)
+        await click(`${card(2)} [aria-label="Remove option 3"]`)
+        await fill(titleInput(3), "True false question")
+        await choose(3, "true_false")
+        await fill(answer(3, 1), "True")
+        await fill(answer(3, 2), "False")
+        await click(`${card(3)} [aria-label="Option 1 is correct"]`)
+        assert.equal(await text(`${card(3)} button`, "Add option"), false)
+        assert.equal(await evaluate(() => {
+            const fieldset = document.querySelector("#builder-question-3 > fieldset")
+            return fieldset.querySelector("h2")?.id === fieldset.getAttribute("aria-labelledby") && !fieldset.querySelector(":scope > legend")
+        }), true)
+        await evaluate(() => {
+            const rows = document.querySelectorAll("main ol li")
+            const dataTransfer = new DataTransfer()
+            rows[2].querySelector("[draggable]").dispatchEvent(new DragEvent("dragstart", { dataTransfer, bubbles: true }))
+            rows[0].dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }))
+        })
+        assert.equal(await unloadIsBlocked(), true)
+        await click("main a", "Back")
+        await modal("Discard unsaved questions?")
+        await click('[role=dialog] button', "Cancel")
+        await closed()
+        assert.equal(await at(builderPath), true)
+        assert.equal(await draftTitle(), "True false question")
+
+        await save()
+        await modal("Save and delete existing results?")
+        assert.equal(await text('[data-slot="dialog-description"]', "Saving permanently deletes 2 results and invalidates active attempts."), true)
+        await click('[role=dialog] button', "Cancel")
+        assert.deepEqual(puts.map(request => request.confirm), [false])
+        await save()
+        await modal("Save and delete existing results?")
+        holdWrite = true
+        await click('[role=dialog] button', "Save and delete results")
+        await waitFor(() => releaseWrite, "confirmed save is pending")
+        assert.equal(await takeTestIsDisabled(), true)
+        releaseWrite()
+        releaseWrite = undefined
+        holdWrite = false
+        await closed()
+        await waitFor(async () => !(await unloadIsBlocked()), "verified save")
+        assert.equal(await at(builderPath), true)
+        assert.deepEqual(puts[2], { ...puts[1], confirm: true })
+        assert.deepEqual(puts[2].questions.map(({ id, input_type }) => [id, input_type]), [[3, "true_false"], [1, "single_choice"], [2, "multiple_choice"]])
+        assert.deepEqual(puts[2].questions[1].options.map(option => option.id), [2, 1])
+        assert.deepEqual(puts[2].questions[1].correct_options, [2])
+        assert.equal(puts[2].questions[2].options[0].description, "Optional detail")
+        await click("main header button", "Take test")
+        await waitFor(() => at(formPath + "/test"), "builder opens the test route after saving")
+        await waitFor(() => text("main p", "Time limit 1:30. The clock starts when you begin."), "test uses saved metadata")
+        await click("main a", "Back")
+        await builderReady()
+        await click("main a", "Back")
+        await waitFor(() => evaluate(() => location.pathname === "/library" &&
+            location.search === "?q=Builder&sort=title" && location.hash === "#forms"), "originating Library URL")
+        await click('button[aria-label="Open form Builder quiz"]')
+        await build()
+        await builderReady()
+        assert.equal(await draftTitle(), "True false question")
+        assert.equal(await text("main header button:not(:disabled)", "Take test"), true)
+
+        await fill(questionTitle, "Committed with error")
+        await waitFor(takeTestIsDisabled, "draft edits disable Take test")
+        commitWithError = true
+        failReadback = true
+        await save()
+        await waitFor(() => text("main button", "Check saved questions"), "unknown outcome prevents resubmission")
+        assert.equal(await takeTestIsDisabled(), true)
+        assert.equal(await draftTitle(), "Committed with error")
+        assert.equal(puts.length, 4)
+        commitWithError = false
+        failReadback = false
+        await click("main button", "Check saved questions")
+        await waitFor(() => text("main button", "Finish cleanup"), "readback found committed questions")
+        assert.equal(await takeTestIsDisabled(), true)
+        assert.equal(puts.length, 4)
+        await click("main button", "Finish cleanup")
+        await waitFor(async () => !(await text("main button", "Finish cleanup")), "cleanup verified")
+        assert.equal(await text("main header button:not(:disabled)", "Take test"), true)
+        assert.deepEqual(puts[4], { ...puts[3], expected_questions_version: 3 })
+
+        await fill(questionTitle, "Stale draft")
+        form = { ...form, questions_version: 4, questions: [{ ...form.questions[0], title: "Remote update" }, ...form.questions.slice(1)] }
+        await save()
+        await click("main button", "Load latest questions")
+        await modal("Load the latest questions?")
+        await click('[role=dialog] button', "Cancel")
+        assert.equal(await draftTitle(), "Stale draft")
+        await click("main button", "Load latest questions")
+        await click('[role=dialog] button', "Discard draft and reload")
+        await waitFor(async () => (await draftTitle()) === "Remote update", "latest version explicitly loaded")
+
+        for (let count = 0; count < 3; count++) await click('[aria-label="Remove question 1"]')
+        holdWrite = true
+        await save()
+        await waitFor(() => releaseWrite, "empty save dispatched")
+        await click("header a", "Settings")
+        await modal("Questions are being checked")
+        await click('[role=dialog] button', "Stay here")
+        releaseWrite()
+        await waitFor(async () => !(await unloadIsBlocked()), "empty save completed")
+        assert.equal(await takeTestIsDisabled(), true)
+        holdWrite = false
+        assert.deepEqual(puts.at(-1), { expected_questions_version: 4, questions: [], confirm: false })
+        await click("header a", "Settings")
+        await waitFor(() => at("/settings"), "authenticated settings")
+        await click("main button", "Change password")
+        await waitFor(() => at("/settings/change/password"), "protected change-password route")
+        await evaluate(() => history.back())
+        await waitFor(() => at("/settings"), "Back to settings")
+        await evaluate(() => history.back())
+        await builderReady()
+        await evaluate(() => history.forward())
+        await waitFor(() => at("/settings"), "Forward to settings")
+
+        await go(builderPath)
+        await builderReady()
+        assert.equal(await evaluate(() => document.querySelector("main a").getAttribute("href")), "/library")
+        await addQuestion()
+        await evaluate(() => {
+            window.confirm = message => {
+                window.confirmMessage = message
+                return false
+            }
+        })
+        await click('header button:has([data-slot="avatar"])')
+        await click("[role=menuitem]", "Logout")
+        await waitFor(() => evaluate(() => window.confirmMessage?.includes("log out")), "dirty logout warning")
+        assert.equal(fixture.requests.filter(request => request.route === "/auth/logout").length, 0)
+        fixture.authStatus = 401
+        await evaluate(() => window.reliabilitySession.refreshUser())
+        await waitFor(() => at("/login"), "session expiry leaves dirty builder")
+        await closed()
+
+        fixture.authStatus = 200
+        await go("/forms/" + id(2051) + "/questions")
+        await waitFor(() => text("[role=alert]", "This form is unavailable."), "inaccessible form does not open an editor")
+        await go("/forms/" + formId.toUpperCase() + "/questions")
+        await builderReady()
+        await addQuestion()
+        await evaluate(() => { window.confirm = () => true })
+        await click('header button:has([data-slot="avatar"])')
+        await click("[role=menuitem]", "Logout")
+        await waitFor(() => at("/login"), "confirmed logout leaves dirty builder")
+        assert.equal(fixture.requests.filter(request => request.route === "/auth/logout").length, 1)
+    })
+})
+
+test("test taking preserves answers and makes abandonment win over the countdown in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
+    timeout: 95_000,
+}, async () => {
+    const fixture = makeFixture()
+    fixture.authStatus = 401
+    const formId = id(3001)
+    const emptyId = id(3002)
+    const formPath = "/forms/" + formId
+    const makeOption = (id, answer, description = null) => ({ id, answer, description })
+    const questions = [
+        { id: 22, title: "Choose two", input_type: "multiple_choice",
+            options: [makeOption(8, "Beta", "This is the answer description."), makeOption(3, "Alpha"), makeOption(1, "Gamma")] },
+        { id: 10, title: "Is this true?", input_type: "true_false", options: [makeOption(2, "False"), makeOption(1, "True")] },
+        { id: 40, title: "Choose one", input_type: "single_choice", options: [makeOption(9, "Second"), makeOption(4, "First")] },
+    ]
+    const form = {
+        id: formId, title: "Test quiz", type: "form", tags: [], description: null, time_to_finish: null,
+        questions, questions_version: 2, created_at: stamp, updated_at: stamp,
+    }
+    const empty = { ...form, id: emptyId, title: "Empty quiz", questions: [] }
+    const starts = [], submissions = [], deletions = []
+    const savedAttempts = new Set()
+    let duration = null, holdDelete = false, rejectFirst = false, submitError, releaseDelete
+
+    function middleware(req, res, next) {
+        const url = new URL(req.url, "http://fixture")
+        if (!url.pathname.startsWith("/fixture-api/")) return next()
+        const route = url.pathname.slice("/fixture-api".length)
+        const send = (payload, status = 200) => {
+            if (res.destroyed) return
+            res.writeHead(status, { "Content-Type": "application/json" })
+            res.end(status === 204 ? undefined : JSON.stringify(payload))
+        }
+        if (route === "/library") return send({ items: [empty, form], has_more: false })
+        if (route === formPath || route === "/forms/" + emptyId) return send(route === formPath ? form : empty)
+        if (route === "/forms/" + emptyId + "/attempts") return send({ detail: "No questions" }, 409)
+        if (route === formPath + "/attempts" && req.method === "POST") {
+            const now = Date.now()
+            const current = {
+                attempt_id: id(3100 + starts.length), form_id: formId, title: form.title, description: "Test description",
+                questions_version: 2, started_at: new Date(now).toISOString(),
+                deadline: duration === null ? null : new Date(now + duration).toISOString(),
+                expires_at: new Date(now + (duration === null ? 86_400_000 : duration + 10_000)).toISOString(), questions,
+            }
+            starts.push(current)
+            return send(current, 201)
+        }
+        const attempt = starts.find(item => route.startsWith(formPath + "/attempts/" + item.attempt_id))
+        if (!attempt) return fixture.middleware(req, res, next)
+        if (req.method === "DELETE") {
+            deletions.push(attempt.attempt_id)
+            if (holdDelete) {
+                releaseDelete = (status = 204) => send({}, status)
+                return
+            }
+            return send(null, 204)
+        }
+        let body = ""
+        req.on("data", chunk => { body += chunk })
+        req.on("end", () => {
+            const replay = savedAttempts.has(attempt.attempt_id)
+            const receivedAt = Date.now()
+            submissions.push({ attemptId: attempt.attempt_id, body: JSON.parse(body), receivedAt })
+            if (submitError) return send({ detail: submitError.detail }, submitError.status)
+            if (!replay && receivedAt >= Date.parse(attempt.expires_at)) return send({ detail: "Attempt expired" }, 410)
+            savedAttempts.add(attempt.attempt_id)
+            if (rejectFirst && !replay) return send({ detail: "Result written but acknowledgement lost" }, 503)
+            const review = questions.map((question, index) => ({
+                ...question, correct_options: [question.options[0].id],
+                selected_option_ids: submissions.at(-1).body.answers.find(answer => answer.question_id === question.id)?.option_ids ?? [],
+                earned_points: index < 2 ? 1 : 0, max_points: 1,
+            }))
+            send({
+                id: attempt.attempt_id, form_id: formId, earned_points: 2, max_points: 3, score: 66.67,
+                finish_time: 65, created_at: stamp, questions: review,
+            }, replay ? 200 : 201)
+        })
+    }
+
+    await withReliabilityBrowser(middleware, async ({ command, evaluate }, libraryUrl) => {
+        const testPath = formPath + "/test"
+        const go = path => command("Page.navigate", { url: new URL(path, libraryUrl).href })
+        const at = pathname => evaluate(pathname => location.pathname === pathname, pathname)
+        const text = (selector, label) => evaluate((selector, label) =>
+            [...document.querySelectorAll(selector)].some(element => element.textContent.trim() === label), selector, label)
+        const click = (selector, label) => waitFor(() => evaluate((selector, label) => {
+            const element = [...document.querySelectorAll(selector)].find(el =>
+                (label == null || el.textContent.trim() === label) && !el.matches(":disabled") && el.getClientRects().length)
+            if (!element) return false
+            element.click()
+            return true
+        }, selector, label), `click ${label ?? selector}`)
+        const dialog = title => waitFor(() => text('[data-slot="dialog-title"]', title), title)
+        const main = label => click("main button", label)
+        const dialogButton = label => click('[role="dialog"] button', label)
+        const back = () => click("main a", "Back")
+        const question = title => waitFor(() => text('fieldset[data-active] [data-slot="test-question-title"]', title), title)
+        const progress = () => evaluate(() =>
+            [...document.querySelectorAll('[aria-label="Question progress"] div[aria-hidden] > span > span')].map(el => el.style.width))
+        const begin = () => main("Begin test")
+        const hasTimer = () => evaluate(() => !!document.querySelector('[role="timer"]'))
+        const choose = id => click(`fieldset[data-active] input[value="${id}"]`)
+        const selection = () => evaluate(() => [...document.querySelectorAll("fieldset[data-active] input:checked")].map(el => el.value))
+        const completed = () => waitFor(() => text("main h2", "Test complete"), "completion summary")
+        const unloadIsBlocked = () => evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })))
+        const loggedOut = () => fixture.requests.filter(request => request.route === "/auth/logout").length
+        const startFromLibrary = async () => {
+            await click('button[aria-label="Open form Test quiz"]')
+            await dialog("Test quiz")
+            await dialogButton("Take test")
+            await waitFor(() => at(testPath), "test route")
+        }
+        const pastDeadline = async attempt => {
+            await sleep(Math.max(0, Date.parse(attempt.deadline) - Date.now() + 350))
+            await evaluate(() => window.dispatchEvent(new Event("focus")))
+        }
+
+        await go(testPath)
+        await waitFor(() => at("/login"), "guest is redirected")
+        assert.equal(starts.length, 0)
+        fixture.authStatus = 200
+        await go("/library?q=quiz")
+        await click('button[aria-label="Open form Empty quiz"]')
+        await dialog("Empty quiz")
+        assert.equal(await evaluate(() =>
+            [...document.querySelectorAll('[role="dialog"] button:disabled')].some(el => el.textContent.trim() === "Take test")), true)
+        await dialogButton("Cancel")
+        await startFromLibrary()
+        assert.equal(starts.length, 0)
+        assert.equal(await unloadIsBlocked(), false)
+        rejectFirst = true
+        await begin()
+        await question("Choose two")
+        assert.equal(await text("main h2", "Question review"), false)
+        assert.equal(await hasTimer(), false)
+        assert.equal(await unloadIsBlocked(), true)
+        assert.equal(await text('[role="progressbar"]', "Question 1 of 3"), true)
+        assert.deepEqual(await progress(), ["100%", "0%", "0%"])
+        assert.equal(await text("main h1", "Test quiz"), false)
+        assert.equal(await text("main p", "Test description"), false)
+        assert.equal(await text("main header button", "Submit"), true)
+        assert.equal(await text("main form button", "Submit"), false)
+        assert.equal(await text("fieldset[data-active] legend button", "Clear answer"), true)
+        assert.equal(await text("fieldset[data-active] span", "This is the answer description."), true)
+        assert.deepEqual(await evaluate(() =>
+            [...document.querySelectorAll("fieldset[data-active] input")].map(input => [input.type, input.value])),
+        [["checkbox", "8"], ["checkbox", "3"], ["checkbox", "1"]])
+        await choose(8)
+        await choose(3)
+        await main("Next")
+        await question("Is this true?")
+        assert.deepEqual(await progress(), ["100%", "100%", "0%"])
+        const navigationPositions = await evaluate(() => ["Previous", "Next"].map(label => {
+            const button = [...document.querySelectorAll("main form button")].find(el => !el.hidden && el.textContent.trim() === label)
+            const { x, y } = button.getBoundingClientRect()
+            return { x, y }
+        }))
+        assert.ok(navigationPositions[0].x < navigationPositions[1].x)
+        assert.equal(navigationPositions[0].y, navigationPositions[1].y)
+        await main("Next")
+        await question("Choose one")
+        assert.deepEqual(await progress(), ["100%", "100%", "100%"])
+        assert.equal(await text("main form button:disabled", "Next"), true)
+        assert.equal(await text("main form button", "Submit"), false)
+        await choose(9)
+        await choose(4)
+        assert.deepEqual(await selection(), ["4"])
+        assert.equal(await text("main form button", "Next"), false)
+        assert.equal(await text("main header button", "Submit"), true)
+        await click("main form button", "Submit")
+        await dialog("Submit test?")
+        assert.equal(await text('[data-slot="dialog-description"]', "1 question is unanswered."), true)
+        await dialogButton("Cancel")
+        assert.equal(submissions.length, 0)
+        await main("Clear answer")
+        assert.deepEqual(await selection(), [])
+        assert.equal(await text("main form button:disabled", "Next"), true)
+        assert.equal(await text("main form button", "Submit"), false)
+        await main("Previous")
+        await question("Is this true?")
+        assert.equal(await evaluate(() => document.querySelector("fieldset[data-active] input").type), "radio")
+        await choose(2)
+        await main("Previous")
+        await question("Choose two")
+        assert.deepEqual(await progress(), ["100%", "0%", "0%"])
+        assert.deepEqual(await selection(), ["8", "3"])
+        await captureFormDesign(command, evaluate, "test-taking")
+        await main("Submit")
+        await dialog("Submit test?")
+        assert.equal(await text('[data-slot="dialog-description"]', "1 question is unanswered."), true)
+        await dialogButton("Cancel")
+        assert.equal(submissions.length, 0)
+        await main("Submit")
+        await dialogButton("Submit test")
+        await waitFor(() => text("main button", "Retry submission"), "uncertain submission")
+        assert.deepEqual(submissions[0].body, { answers: [{ question_id: 22, option_ids: [8, 3] }, { question_id: 10, option_ids: [2] }] })
+        await main("Retry submission")
+        await completed()
+        assert.deepEqual(submissions[1].body, submissions[0].body)
+        assert.equal(submissions[1].attemptId, submissions[0].attemptId)
+        assert.equal(await text("main dd", "2 / 3"), true)
+        assert.equal(await evaluate(() => document.querySelector('[aria-label="Success rate"]').getAttribute("aria-valuenow")), "66.67")
+        assert.equal(await text("main dd", "1:05"), true)
+        await captureFormDesign(command, evaluate, "test-results")
+        await command("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+        try {
+            await main("Detail")
+            await waitFor(() => evaluate(() => {
+                const heading = document.activeElement?.querySelector("h2")
+                const navbar = document.querySelector("header")
+                return heading?.textContent === "Question review" && navbar.getBoundingClientRect().top >= 0 && window.scrollY === 0
+            }), "result review receives focus without scrolling past the navbar")
+        } finally {
+            await command("Emulation.clearDeviceMetricsOverride")
+        }
+        assert.equal(await text("main h2", "Question review"), true)
+        assert.equal(await text("main span", "Correct answer"), true)
+        assert.equal(await text("main span", "Incorrect answer"), true)
+        assert.equal(await evaluate(() => {
+            const incorrect = [...document.querySelectorAll("main li li span")].find(el => el.textContent === "Incorrect answer")
+            return !!incorrect?.closest("li")?.querySelector("svg.lucide-x")
+        }), true)
+        assert.equal(await evaluate(() => {
+            const missing = [...document.querySelectorAll("main li li span")].find(el => el.textContent === "Missing answer")
+            return missing?.closest("li")?.querySelector("span[aria-hidden]")?.textContent === "!"
+        }), true)
+        assert.equal(await text("main p", "Unanswered"), true)
+        for (const theme of ["Light", "Dark"]) {
+            await click("header button", "Toggle theme")
+            await click("[role=menuitem]", theme)
+            await waitFor(() => evaluate(theme => document.documentElement.classList.contains(theme.toLowerCase()), theme), `${theme} result review`)
+            const colors = await evaluate(() => {
+                const sample = document.createElement("span")
+                document.body.append(sample)
+                const reference = (marker, border, background) => {
+                    Object.assign(sample.style, { color: marker, borderColor: border, backgroundColor: background })
+                    const style = getComputedStyle(sample)
+                    return [style.color, style.borderTopColor, style.backgroundColor]
+                }
+                const green = reference("var(--chart-3)", "color-mix(in oklab, var(--chart-3) 60%, transparent)",
+                    "color-mix(in oklab, var(--chart-3) 10%, transparent)")
+                const red = reference("var(--destructive)", "color-mix(in oklab, var(--destructive) 50%, transparent)",
+                    "color-mix(in oklab, var(--destructive) 15%, transparent)")
+                const yellow = reference(document.documentElement.classList.contains("dark") ? "var(--color-yellow-400)" : "var(--color-yellow-700)",
+                    "color-mix(in oklab, var(--color-yellow-500) 50%, transparent)", "color-mix(in oklab, var(--color-yellow-500) 15%, transparent)")
+                const neutral = reference("var(--foreground)", "var(--border)", "transparent")
+                sample.remove()
+                return [...document.querySelectorAll("main ol > li li")].map(row => {
+                    const marker = getComputedStyle(row.querySelector("[aria-hidden]"))
+                    const style = getComputedStyle(row)
+                    const tone = [["green", green], ["red", red], ["yellow", yellow], ["default", neutral]].find(([, [color, border, background]]) =>
+                        marker.color === color && style.borderTopColor === border && style.backgroundColor === background)?.[0]
+                    return [row.querySelector("p").textContent, tone]
+                })
+            })
+            assert.deepEqual(colors, [["Beta", "green"], ["Alpha", "red"], ["Gamma", "default"],
+                ["False", "green"], ["True", "default"], ["Second", "yellow"], ["First", "default"]], `${theme} answer colors`)
+        }
+        await captureFormDesign(command, evaluate, "test-review")
+        await main("Summary")
+        await completed()
+        const startsBeforeRetry = starts.length
+        await main("Try again")
+        await waitFor(() => text("main button", "Begin test"), "retry returns to the start screen")
+        assert.equal(starts.length, startsBeforeRetry)
+        await back()
+        await waitFor(() => evaluate(() => location.pathname === "/library" && location.search === "?q=quiz"), "Library filters restored")
+
+        duration = 1_800
+        await startFromLibrary()
+        await begin()
+        await waitFor(hasTimer, "timed attempt")
+        await evaluate(() => history.back())
+        await dialog("Discard this test attempt?")
+        await dialogButton("Cancel")
+        await waitFor(() => at(testPath), "canceled browser Back")
+        await main("Submit")
+        await dialog("Submit test?")
+        await waitFor(() => text("main button", "Retry submission"), "timer submits during manual confirmation")
+        const automatic = submissions.at(-1)
+        assert.equal(automatic.attemptId, starts.at(-1).attempt_id)
+        assert.deepEqual(automatic.body, { answers: [] })
+        assert.ok(automatic.receivedAt >= Date.parse(starts.at(-1).deadline) - 200)
+        assert.ok(automatic.receivedAt < Date.parse(starts.at(-1).expires_at))
+        assert.equal(submissions.filter(entry => entry.attemptId === automatic.attemptId).length, 1)
+        assert.deepEqual(deletions, [])
+        // A saved response can still be replayed after its temporary attempt expires.
+        await sleep(Math.max(0, Date.parse(starts.at(-1).expires_at) - Date.now() + 50))
+        await main("Retry submission")
+        await completed()
+        assert.deepEqual(submissions.at(-1).body, automatic.body)
+        assert.equal(submissions.at(-1).attemptId, automatic.attemptId)
+        assert.ok(submissions.at(-1).receivedAt >= Date.parse(starts.at(-1).expires_at))
+        rejectFirst = false
+        const beforeAbandon = submissions.length
+        await back()
+        await waitFor(() => at("/library"), "return from summary")
+
+        holdDelete = true
+        await startFromLibrary()
+        await begin()
+        await waitFor(hasTimer, "timed attempt to abandon")
+        await back()
+        await dialog("Discard this test attempt?")
+        await dialogButton("Discard and leave")
+        await waitFor(() => releaseDelete, "pending DELETE")
+        assert.equal(await hasTimer(), false)
+        await pastDeadline(starts.at(-1))
+        assert.equal(deletions.at(-1), starts.at(-1).attempt_id)
+        assert.equal(submissions.length, beforeAbandon)
+        releaseDelete()
+        releaseDelete = undefined
+        await waitFor(() => at("/library"), "navigation after abandonment")
+
+        await startFromLibrary()
+        await begin()
+        await waitFor(hasTimer, "timed attempt before logout")
+        await evaluate(() => { window.confirm = () => true })
+        await click('header button:has([data-slot="avatar"])')
+        await click("[role=menuitem]", "Logout")
+        await waitFor(() => releaseDelete, "logout waits for deletion")
+        assert.equal(loggedOut(), 0)
+        assert.equal(await hasTimer(), false)
+        await pastDeadline(starts.at(-1))
+        assert.equal(submissions.length, beforeAbandon)
+        releaseDelete(503)
+        await waitFor(() => at("/login"), "logout after unconfirmed abandonment")
+        assert.equal(loggedOut(), 1)
+        assert.deepEqual(deletions, starts.slice(2).map(item => item.attempt_id))
+
+        fixture.authStatus = 200
+        duration = null
+        for (const [status, detail] of [[409, "The form's questions changed. Start a new attempt."],
+            [410, "This test attempt has expired."]]) {
+            submitError = { status, detail }
+            await go(testPath)
+            const prior = starts.length
+            await waitFor(() => text("main button", "Begin test"), "direct visit needs Begin")
+            assert.equal(starts.length, prior)
+            await begin()
+            await question("Choose two")
+            await main("Submit")
+            await dialogButton("Submit test")
+            await waitFor(() => text("main [role=alert]", detail), "definitive submission failure")
+            assert.equal(await unloadIsBlocked(), false)
+        }
+        await main("Start a new attempt")
+        await question("Choose two")
+        submitError = { status: 401, detail: "Session expired" }
+        fixture.authStatus = 401
+        await main("Submit")
+        await dialogButton("Submit test")
+        await waitFor(() => at("/login"), "session expiry leaves the active test")
+        assert.equal(deletions.length, 2)
+    })
+})
+
+test("Forms history publishes complete statistics and safely retries resets in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
+    timeout: 80_000,
+}, async () => {
+    const fixture = makeFixture()
+    fixture.authStatus = 401
+    const formId = id(4001)
+    const formPath = "/forms/" + formId
+    const detailPath = formPath + "/responses"
+    const historyPath = formPath + "/results"
+    const form = {
+        id: formId, title: "Exam", type: "form", tags: [], description: null, time_to_finish: null,
+        questions: [], questions_version: 2, created_at: stamp, updated_at: stamp,
+    }
+    const result = (number, score, day) => ({
+        id: id(number), form_id: formId, score, earned_points: 9, max_points: 10, finish_time: 125,
+        created_at: `2026-01-0${day}T12:00:00Z`,
+    })
+    const recent = result(4103, 90, 3)
+    const legacy = { ...result(4102, 60, 2), earned_points: null, max_points: null, finish_time: null }
+    const earliest = result(4101, 30, 2)
+    const afterConflict = result(4104, 80, 4)
+    const afterReset = result(4105, 95, 5)
+    const review = [{
+        id: 8, title: "Which number is prime?", input_type: "single_choice", earned_points: 0, max_points: 1,
+        selected_option_ids: [3], correct_options: [2],
+        options: [{ id: 2, answer: "Seven", description: "Its only divisors are one and itself." },
+            { id: 3, answer: "Nine", description: null }],
+    }]
+    let rows = [recent, legacy, earliest], revision = 4, holdCursor = true, failCursor = false, releaseCursor
+    let resetMode = "conflict", releaseReset
+    const requests = [], resets = []
+
+    function middleware(req, res, next) {
+        const url = new URL(req.url, "http://fixture")
+        if (!url.pathname.startsWith("/fixture-api/")) return next()
+        const route = url.pathname.slice("/fixture-api".length)
+        const send = (payload, status = 200) => {
+            if (res.destroyed) return
+            res.writeHead(status, { "Content-Type": "application/json" })
+            res.end(status === 204 ? undefined : JSON.stringify(payload))
+        }
+        if (route === "/library") return send({ items: [form], has_more: false, next_cursor: null })
+        if (route === formPath) return send(form)
+        if (route === detailPath && req.method === "GET") {
+            const cursor = url.searchParams.get("cursor")
+            requests.push({ cursor, revision })
+            if (cursor && (failCursor || cursor !== `older-${revision}`)) return send({ detail: "Invalid cursor" }, 422)
+            const page = cursor ? rows.slice(2) : rows.slice(0, 2)
+            const hasMore = !cursor && rows.length > 2
+            const response = { items: page, has_more: hasMore, next_cursor: hasMore ? `older-${revision}` : null, results_revision: revision }
+            if (cursor && holdCursor) {
+                releaseCursor = () => send(response)
+                return
+            }
+            return send(response)
+        }
+        if (route === detailPath && req.method === "DELETE") {
+            const expected = Number(url.searchParams.get("expected_results_revision"))
+            resets.push(expected)
+            if (resetMode === "conflict") {
+                revision++
+                rows = [afterConflict]
+                return send({ detail: { message: "Form changed", results_revision: revision } }, 409)
+            }
+            if (resetMode === "interrupted" && expected === revision) {
+                releaseReset = () => {
+                    revision++
+                    rows = []
+                    send({ detail: "Cleanup could not be confirmed" }, 503)
+                }
+                return
+            }
+            if (resetMode === "interrupted" && expected === revision - 1) return send(null, 204)
+            if (expected !== revision) return send({ detail: { message: "Form changed", results_revision: revision } }, 409)
+            revision++
+            rows = []
+            return send(null, 204)
+        }
+        if (route.startsWith(detailPath + "/")) {
+            const row = rows.find(row => row.id === route.slice(detailPath.length + 1))
+            return row ? send({ ...row, questions: row.id === legacy.id ? null : review, answers: [] }) : send({ detail: "Result not found" }, 404)
+        }
+        return fixture.middleware(req, res, next)
+    }
+
+    await withReliabilityBrowser(middleware, async ({ command, evaluate }, libraryUrl) => {
+        const go = path => command("Page.navigate", { url: new URL(path, libraryUrl).href })
+        const text = (selector, label) => evaluate((selector, label) =>
+            [...document.querySelectorAll(selector)].some(el => el.textContent.trim() === label), selector, label)
+        const see = (selector, label) => waitFor(() => text(selector, label), label)
+        const click = (selector, label) => waitFor(() => evaluate((selector, label) => {
+            const element = [...document.querySelectorAll(selector)].find(el =>
+                (label == null || el.textContent.trim() === label) && !el.matches(":disabled") && el.getClientRects().length)
+            if (!element) return false
+            element.click()
+            return true
+        }, selector, label), `click ${label ?? selector}`)
+        const modal = title => see('[data-slot="dialog-title"]', title)
+        const dialogButton = label => click('[role="dialog"] button', label)
+        const canReset = () => text("main button", "Reset results")
+        const confirmation = async () => {
+            await click("main button", "Reset results")
+            await modal("Reset results?")
+            assert.equal(await text('[data-slot="dialog-description"]',
+                "This permanently deletes all results for this form and invalidates unfinished attempts."), true)
+        }
+
+        await go(historyPath + "/" + recent.id)
+        await waitFor(() => evaluate(() => location.pathname === "/login"), "guest result review redirects")
+        fixture.authStatus = 200
+        await go("/library?q=Exam")
+        await click('button[aria-label="Open form Exam"]')
+        await modal("Exam")
+        await dialogButton("View results")
+        await see("main h2", "Attempt history")
+        await waitFor(() => releaseCursor, "second history page requested automatically")
+        await see("main td", "90%")
+        assert.equal(await text("main h2", "Statistics"), false)
+        holdCursor = false
+        releaseCursor()
+        await see("main h2", "Statistics")
+        assert.deepEqual(await evaluate(() => [...document.querySelectorAll("main dl dd")].map(el => el.textContent)), ["3", "60%", "90%"])
+        await see("main figcaption", "Score progression")
+        await waitFor(() => evaluate(() => document.querySelector(".recharts-line-curve")?.getTotalLength() > 0), "score progression is drawn")
+        const chart = '[data-slot="chart"] svg.recharts-surface[role="application"]'
+        const tooltip = '[data-slot="chart-tooltip"]'
+        const point = await evaluate(() => {
+            const dot = document.querySelector(".recharts-line-dot")
+            dot.scrollIntoView({ block: "nearest" })
+            const { x, y, width, height } = dot.getBoundingClientRect()
+            return { x: x + width / 2, y: y + height / 2 }
+        })
+        await command("Input.dispatchMouseEvent", { type: "mouseMoved", ...point })
+        await see(`${tooltip} span`, "30%")
+
+        await command("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 })
+        await evaluate(selector => document.querySelector(selector).focus(), chart)
+        const arrowRight = () => command("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 })
+        await waitFor(() => evaluate(selector => document.activeElement.matches(selector), chart), "chart receives keyboard focus")
+        // The two oldest attempts share a date but must have separate keyboard positions.
+        if (!(await text(`${tooltip} span`, "30%"))) await arrowRight()
+        await see(`${tooltip} span`, "30%")
+        await arrowRight()
+        await see(`${tooltip} span`, "60%")
+
+        await click("header button", "Toggle theme")
+        await click("[role=menuitem]", "Light")
+        await waitFor(() => evaluate(() => document.documentElement.classList.contains("light")), "history in light theme")
+        const axisColor = () => evaluate(() => getComputedStyle(document.querySelector(".recharts-cartesian-axis-tick-value")).fill)
+        const lightAxis = await axisColor()
+        await click("header button", "Toggle theme")
+        await click("[role=menuitem]", "Dark")
+        await waitFor(() => evaluate(() => document.documentElement.classList.contains("dark")), "history in dark theme")
+        assert.notEqual(await axisColor(), lightAxis)
+        await command("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+        try {
+            await waitFor(() => evaluate(selector => {
+                const bounds = document.querySelector(selector)?.getBoundingClientRect()
+                return bounds?.width > 0 && bounds.right <= innerWidth && document.querySelector("main > section").scrollWidth <= innerWidth
+            }, chart), "chart fits narrow layout")
+        } finally {
+            await command("Emulation.clearDeviceMetricsOverride")
+        }
+        await captureFormDesign(command, evaluate, "score-progression")
+
+        await click(`main a[href="${historyPath}/${recent.id}"]`)
+        await click("main button", "Detail")
+        await see("main h3", "Which number is prime?")
+        await see("main span", "Correct answer")
+        await see("main span", "Selected")
+        await see("main span", "Incorrect answer")
+        await click("main button", "Summary")
+        await see("main dd", "2:05")
+        await click("main a", "Try again")
+        await see("main button", "Begin test")
+        await click("main a", "Back")
+        await waitFor(() => evaluate(path => location.pathname === path, historyPath + "/" + recent.id), "returns to the originating attempt")
+        await click("main a", "Back")
+        await click(`main a[href="${historyPath}/${legacy.id}"]`)
+        await see("main p", "Question details are unavailable for this attempt.")
+        await see("main dd", "Unavailable")
+        await waitFor(() => evaluate(() => document.querySelector('[aria-label="Success rate"]')?.getAttribute("aria-valuenow") === "60"), "legacy score")
+
+        failCursor = true
+        await click("main a", "Back")
+        await see("main button", "Reload history")
+        assert.equal(await text("main h2", "Statistics"), false)
+        assert.equal(await canReset(), false)
+        failCursor = false
+        await click("main button", "Reload history")
+        await see("main h2", "Statistics")
+
+        await confirmation()
+        await dialogButton("Cancel")
+        assert.deepEqual(resets, [])
+        await confirmation()
+        await dialogButton("Reset results")
+        await see("main [role=status]", "The result history changed. Review the latest history before confirming another reset.")
+        await see("main td", "80%")
+        assert.deepEqual(resets, [4])
+
+        resetMode = "interrupted"
+        await confirmation()
+        await dialogButton("Reset results")
+        await waitFor(() => releaseReset, "pending reset")
+        assert.equal(await evaluate(() => !![...document.querySelectorAll("main button:not(:disabled)")].find(el => el.textContent.trim() === "Reset results")), false)
+        releaseReset()
+        await see("main p", "No completed attempts yet.")
+        await see("main button", "Retry same reset")
+        assert.equal(await canReset(), false)
+        assert.deepEqual(resets, [4, 5])
+        rows = [afterReset]
+        await click("main button", "Retry same reset")
+        await see("main [role=status]", "Results reset.")
+        await see("main td", "95%")
+        assert.deepEqual(resets, [4, 5, 5])
+
+        resetMode = "success"
+        await confirmation()
+        await dialogButton("Reset results")
+        await see("main p", "No completed attempts yet.")
+        assert.equal(await canReset(), false)
+        assert.deepEqual(resets, [4, 5, 5, 6])
+        assert.equal(requests.some(entry => entry.revision === 7 && entry.cursor === null), true)
+        await click("main a", "Back")
+        await waitFor(() => evaluate(() => location.pathname === "/library" && location.search === "?q=Exam"), "Library filters restored")
+        await go(historyPath + "/" + recent.id)
+        await see("main [role=alert]", "This result is unavailable. It may have been removed.")
+        await click("main a", "Back")
+        await see("main p", "No completed attempts yet.")
+        await click("main a", "Back")
+        await waitFor(() => evaluate(() => location.pathname === "/library" && !location.search), "direct visit falls back within StudyDesk")
+    })
+})
+
+test("Forms Library and metadata modals reconcile writes in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
+    timeout: 65_000,
+}, async () => {
+    const fixture = makeFixture()
+    fixture.authStatus = 200
+    const note = { id: id(1000), type: "note", title: "Alice note", content: "Note details", tags: [], created_at: stamp, updated_at: stamp }
+    const file = {
+        id: id(1001), type: "file", title: "Alice file", filename: "fixture.pdf", mime_type: "application/pdf",
+        size: 12, tags: [], created_at: stamp, updated_at: stamp,
+    }
+    const formId = id(1004)
+    const formPath = "/forms/" + formId
+    const createPayloads = []
+    const patches = []
+    const linkPayloads = []
+    let form, linked = false, failLinkRead = false, uncertainCreate = false, failPatch = false, failFormRead = false
+
+    function middleware(req, res, next) {
+        const url = new URL(req.url, "http://fixture")
+        if (!url.pathname.startsWith("/fixture-api/")) return next()
+        const route = url.pathname.slice("/fixture-api".length)
+        const method = req.method
+        const send = (payload, status = 200) => {
+            if (res.destroyed) return
+            res.writeHead(status, { "Content-Type": "application/json" })
+            res.end(JSON.stringify(payload))
+        }
+        const readBody = handler => {
+            let body = ""
+            req.on("data", chunk => { body += chunk })
+            req.on("end", () => handler(JSON.parse(body)))
+        }
+        if (route === "/library") {
+            return send({ items: [note, file, ...(form ? [form] : [])], has_more: false, next_cursor: null })
+        }
+        if (route === "/forms/" && method === "POST") {
+            return readBody(body => {
+                createPayloads.push(body)
+                if (uncertainCreate) return send({ detail: "Unknown outcome" }, 503)
+                form = { id: formId, type: "form", ...body, questions: [], questions_version: 1, created_at: stamp, updated_at: stamp }
+                return send({ inserted_id: formId }, 201)
+            })
+        }
+        if (route === formPath) {
+            if (!form) return send({ detail: "Missing form" }, 404)
+            if (method === "PATCH") return readBody(body => {
+                patches.push(body)
+                if (failPatch) {
+                    failFormRead = true
+                    return send({ detail: "Unknown metadata write" }, 503)
+                }
+                form = { ...form, ...body }
+                return send(form)
+            })
+            if (method === "DELETE") {
+                form = undefined
+                linked = false
+                // Simulate a committed deletion followed by a response the client cannot trust.
+                return send({ detail: "Unknown deletion outcome" }, 503)
+            }
+            return failFormRead ? send({ detail: "Unavailable metadata" }, 503) : send(form)
+        }
+        if (route === "/links/items") return send([{ id: note.id, type: note.type, title: note.title }])
+        if (route === "/links/" && method === "POST") return readBody(body => {
+            linkPayloads.push(body)
+            if (linkPayloads.length === 1) return send({ detail: "Unknown link outcome" }, 503)
+            linked = true
+            return send({}, 201)
+        })
+        if (route === "/links/form/" + formId) {
+            if (failLinkRead) return send({ detail: "Unavailable links" }, 503)
+            return send(linked ? [{ item_type: "note", item_id: note.id, title: note.title, link_id: id(2000) }] : [])
+        }
+        if (route === "/links/note/" + note.id) {
+            return send(linked ? [{ item_type: "form", item_id: formId, title: form.title, link_id: id(2000) }] : [])
+        }
+        if (route === "/notes/" + note.id && method === "GET") return send(note)
+        if (route === "/files/" + file.id) return send(file)
+        if (route === "/files/" + file.id + "/preview") {
+            res.writeHead(206, { "Content-Type": "application/pdf", "Content-Range": "bytes 0-0/12" })
+            return res.end("%")
+        }
+        return fixture.middleware(req, res, next)
+    }
+
+    await withReliabilityBrowser(middleware, async ({ evaluate, command }, libraryUrl) => {
+        const dialog = '[data-slot="dialog-content"]'
+        const clickText = (selector, label) => waitFor(() => evaluate((selector, label) => {
+            const element = [...document.querySelectorAll(selector)].find(el => el.textContent.trim() === label)
+            if (!element || element.disabled || element.getAttribute("aria-disabled") === "true") return false
+            element.click()
+            return true
+        }, selector, label), `click ${label}`)
+        const fill = (selector, value) => waitFor(() => evaluate((selector, value) => {
+            const element = document.querySelector(selector)
+            if (!element || element.disabled) return false
+            const proto = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+            Object.getOwnPropertyDescriptor(proto, "value").set.call(element, value)
+            element.dispatchEvent(new Event("input", { bubbles: true }))
+            return true
+        }, selector, value), selector)
+        const waitForTitle = label => waitFor(() => evaluate((dialog, label) =>
+            document.querySelector(`${dialog} [data-slot="dialog-title"]`)?.textContent === label, dialog, label), label)
+        const closed = () => waitFor(() => evaluate(dialog => !document.querySelector(dialog), dialog), "modal closed")
+        const openCreate = async () => {
+            await clickText('button[aria-label="Add item"]', "")
+            await clickText("[role=menuitem]", "Form")
+            await waitForTitle("Create Form")
+        }
+
+        await command("Page.navigate", { url: libraryUrl })
+        await openCreate()
+        await fill(`${dialog} input[name=title]`, "Study quiz")
+        await fill(`${dialog} textarea[name=description]`, "For review")
+        await fill(`${dialog} input[name=minutes]`, "1")
+        await fill(`${dialog} input[name=seconds]`, "15")
+        await fill(`${dialog} [placeholder="Search items to link..."]`, "Alice")
+        await clickText(`${dialog} [role=option] span.truncate`, note.title)
+        await fill(`${dialog} [aria-label="Search tags"]`, "Late tag")
+        await clickText(`${dialog} [role=option]`, "Late tag")
+        await clickText(`${dialog} button`, "Create")
+
+        await waitForTitle("Study quiz")
+        await waitFor(() => evaluate(dialog => !!document.querySelector(`${dialog} [aria-label="Remove Alice note"]:not(:disabled)`), dialog),
+            "link draft in the created form editor")
+        assert.deepEqual(createPayloads, [{ title: "Study quiz", description: "For review", tags: [id(33)], time_to_finish: 75 }])
+        await assertButtonRadius(evaluate, dialog)
+        await command("Emulation.setDeviceMetricsOverride", { width: 360, height: 585, deviceScaleFactor: 1, mobile: false })
+        try {
+            await evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+            const footer = await evaluate(dialog => {
+                const modal = document.querySelector(dialog)
+                const scroll = modal.querySelector(".overflow-y-auto.flex-1")
+                const buttons = [...modal.querySelectorAll('[data-slot="dialog-footer"] button')]
+                const before = buttons.map(button => button.getBoundingClientRect().top)
+                scroll.scrollTop = scroll.scrollHeight
+                return {
+                    labels: buttons.map(button => button.textContent.trim()),
+                    offscreen: buttons.flatMap((button, index) => {
+                        const { left, right, bottom, top } = button.getBoundingClientRect()
+                        return Math.abs(top - before[index]) <= 1 && left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight
+                            ? [] : [{ label: button.textContent, left, right, bottom, top, before: before[index], viewport: [innerWidth, innerHeight] }]
+                    }),
+                    scrolled: scroll.scrollTop > 0,
+                }
+            }, dialog)
+            assert.deepEqual(footer.labels, ["Save changes", "Build questions", "View results", "Take test", "Delete", "Cancel"])
+            assert.deepEqual(footer.offscreen, [])
+            assert.equal(footer.scrolled, true)
+        } finally {
+            await command("Emulation.clearDeviceMetricsOverride")
+        }
+        await evaluate(dialog => { document.querySelector(`${dialog} .overflow-y-auto.flex-1`).scrollTop = 0 }, dialog)
+        await captureFormDesign(command, evaluate, "form-modal")
+        assert.deepEqual(await evaluate(dialog => [...document.querySelectorAll(`${dialog} button:disabled`)]
+            .map(el => el.textContent.trim()).filter(label => ["Build questions", "Take test", "View results"].includes(label)), dialog),
+        ["Take test"])
+        await clickText(`${dialog} button`, "Save changes")
+        await closed()
+        assert.equal(createPayloads.length, 1)
+        assert.deepEqual(patches, [])
+        assert.deepEqual(linkPayloads, Array(2).fill({ item_a_type: "form", item_a_id: formId, item_b_type: "note", item_b_id: note.id }))
+
+        await clickText("button", note.title)
+        await waitForTitle(note.title)
+        failLinkRead = true
+        await clickText(`${dialog} button`, "Study quiz")
+        await waitForTitle("Study quiz")
+        await waitFor(() => evaluate(dialog => [...document.querySelectorAll(`${dialog} button`)]
+            .some(el => el.textContent === "Retry links"), dialog), "link read retry")
+        await fill(`${dialog} textarea[name=description]`, "")
+        await fill(`${dialog} input[name=minutes]`, "")
+        await fill(`${dialog} input[name=seconds]`, "")
+        await clickText(`${dialog} button`, "Save changes")
+        await closed()
+        assert.deepEqual(patches, [{ description: null, time_to_finish: null }])
+        failLinkRead = false
+
+        await clickText('button[aria-label="Open form Study quiz"]', "Study quiz")
+        await waitForTitle("Study quiz")
+        await fill(`${dialog} input[name=title]`, "Revised quiz")
+        failPatch = true
+        await clickText(`${dialog} button`, "Save changes")
+        await waitFor(() => evaluate(dialog => document.querySelector(`${dialog} button[type=submit]`)?.disabled &&
+            [...document.querySelectorAll(`${dialog} button`)].some(el => el.textContent === "Reload form"), dialog), "blocked uncertain edit")
+        assert.equal(await evaluate(dialog => document.querySelector(`${dialog} input[name=title]`).value, dialog), "Revised quiz")
+        failPatch = false
+        failFormRead = false
+        await clickText(`${dialog} button`, "Reload form")
+        await clickText(`${dialog} button`, "Save changes")
+        await closed()
+        assert.deepEqual(patches.slice(1), [{ title: "Revised quiz" }, { title: "Revised quiz" }])
+
+        await clickText("button", file.title)
+        await waitForTitle(file.title)
+        await assertButtonRadius(evaluate, dialog)
+        await clickText(`${dialog} button`, "Cancel")
+        await closed()
+
+        await clickText('button[aria-label="Open form Revised quiz"]', "Revised quiz")
+        await waitForTitle("Revised quiz")
+        await evaluate(() => {
+            window.confirm = message => {
+                window.formConfirmation = message
+                return true
+            }
+        })
+        await clickText(`${dialog} button`, "Delete")
+        await closed()
+        assert.match(await evaluate(() => window.formConfirmation), /links, attempts, and results/)
+        await waitFor(() => evaluate(() => !document.querySelector('[aria-label="Open form Revised quiz"]')), "removed Library row")
+
+        uncertainCreate = true
+        await openCreate()
+        await fill(`${dialog} input[name=title]`, "Unknown result")
+        await clickText(`${dialog} button`, "Create")
+        await waitFor(() => evaluate(dialog => document.querySelector(`${dialog} button[type=submit]`)?.disabled &&
+            document.querySelector(`${dialog} [role=alert]`)?.textContent.includes("Check the Library"), dialog), "uncertain create recovery")
+        assert.equal(createPayloads.length, 2)
+        await clickText(`${dialog} button`, "Back to Library")
+        await closed()
+    })
 })

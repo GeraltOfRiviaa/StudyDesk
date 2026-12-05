@@ -6,12 +6,13 @@ import { ITEM_TYPES } from "@/lib/itemTypes";
 import { NoteCreateModal } from "@/components/notes/NoteCreateModal";
 import { FileCreateModal } from "@/components/files/FileCreateModal";
 import { FileUpdateModal } from "@/components/files/FileUpdateModal";
+import { FormCreateModal } from "@/components/forms/FormCreateModal";
+import { FormUpdateModal } from "@/components/forms/FormUpdateModal";
 import { UpdateNote } from "@/components/notes/NoteUpdateModal";
 import { TagCreateModal } from "@/components/tags/TagsCreateModal";
 import { UpdateTag } from "@/components/tags/TagsUpdateModal";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Button } from "@/components/ui/button";
+import { ItemDetailsState } from "@/components/items/shared/ItemDetailsState";
 
 function ItemDetails({ id, collection, label, signal: modalSignal, loadItem, children }) {
     const [item, setItem] = useState(null);
@@ -35,40 +36,19 @@ function ItemDetails({ id, collection, label, signal: modalSignal, loadItem, chi
         return () => controller.abort();
     }, [attempt, collection, id, label, loadItem, modalSignal]);
 
-    if (error) {
-        const message = `Could not load ${label}`;
-
-        return (
-            <>
-                <DialogTitle className="sr-only">{message}</DialogTitle>
-                <p role="alert">{message}</p>
-                {loadItem && (
-                    <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => {
-                        setError(false);
-                        setAttempt(previous => previous + 1);
-                    }}>Retry</Button>
-                )}
-            </>
-        );
+    function retry() {
+        setError(false);
+        setAttempt(previous => previous + 1);
     }
-
-    if (!item) {
-        return (
-            <>
-                <DialogTitle className="sr-only">Loading {label}</DialogTitle>
-                <div className="flex flex-col gap-2">
-                    <Skeleton className="h-6 w-24" />
-                    <Skeleton className="h-4 w-full" />
-                    <Skeleton className="h-4 w-3/4" />
-                    <Skeleton className="h-40 w-full" />
-                </div>
-            </>
-        );
-    }
-
-    return children(item, updated => {
+    const onUpdated = updated => {
         if (!modalSignal.aborted) setItem(updated);
-    });
+    };
+
+    return (
+        <ItemDetailsState label={label} loading={!item} error={error} onRetry={loadItem ? retry : undefined}>
+            {item && !error ? children(item, onUpdated) : null}
+        </ItemDetailsState>
+    );
 }
 
 function ItemModalContent({ activeItem, onClose }) {
@@ -81,6 +61,14 @@ function ItemModalContent({ activeItem, onClose }) {
 
     if (type === ITEM_TYPES.file.type && action === "create") {
         return <FileCreateModal onClose={onClose} />;
+    }
+
+    if (type === ITEM_TYPES.form.type && action === "create") {
+        return <FormCreateModal onClose={onClose} />;
+    }
+
+    if (type === ITEM_TYPES.form.type && action === "update") {
+        return <FormUpdateModal id={id} onClose={onClose} linkDraft={activeItem.linkDraft} />;
     }
 
     if (type === "tag" && action === "create") {

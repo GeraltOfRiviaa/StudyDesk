@@ -4,8 +4,9 @@ from datetime import datetime, timezone
 from bson import ObjectId
 from fastapi import HTTPException
 from pydantic import BaseModel
+from pymongo.asynchronous.collection import AsyncCollection
 
-from core.collections import ITEM_COLLECTIONS, visible_item_filter
+from core.collections import FORM_ATTEMPTS_COLLECTION, ITEM_COLLECTIONS, visible_item_filter
 from core.links import delete_item_links
 from core.tags import validate_tag_ids
 from database import db
@@ -22,12 +23,13 @@ async def get_item(
     item_id: PyObjectId,
     *,
     not_found_detail: str = "Item not found",
+    projection: dict[str, int] | None = None,
 ) -> dict:
     doc = await db[ITEM_COLLECTIONS[item_type]].find_one({
         "_id": ObjectId(item_id),
         "user_id": ObjectId(user_id),
         **visible_item_filter(item_type),
-    })
+    }, projection)
     if doc is None:
         raise HTTPException(status_code=404, detail=not_found_detail)
     return doc
@@ -63,6 +65,17 @@ async def prepare_item_update(user_id: PyObjectId, data: BaseModel) -> dict:
     return changes
 
 
+async def ensure_form_response_owners(
+    responses: AsyncCollection, user_id: ObjectId, form_ids: Collection[ObjectId],
+) -> None:
+    # Check by owned form IDs first. A missing or different owner would survive owner-scoped cleanup.
+    response = await responses.find_one(
+        {"form_id": {"$in": list(form_ids)}, "user_id": {"$ne": user_id}}, {"_id": 1},
+    )
+    if response is not None:
+        raise HTTPException(status_code=409, detail="A form response has an inconsistent owner.")
+
+
 async def prepare_item_deletion(
     user_id: PyObjectId, item_type: TypesEnum, item_ids: Collection[ObjectId]
 ) -> set[ObjectId]:
@@ -75,13 +88,7 @@ async def prepare_item_deletion(
     owned_ids = {doc["_id"] for doc in docs}
 
     if item_type == TypesEnum.form and owned_ids:
-        # A response may have its own user_id. Check existence through the owned form IDs.
-        # TODO: Remove associated Form responses before deleting their parent Forms.
-        response = await db["form_responses"].find_one(
-            {"form_id": {"$in": list(owned_ids)}}, {"_id": 1}
-        )
-        if response is not None:
-            raise HTTPException(status_code=409, detail="Forms with responses cannot be deleted yet.")
+        await ensure_form_response_owners(db["form_responses"], ObjectId(user_id), owned_ids)
 
     return owned_ids
 
@@ -100,9 +107,12 @@ async def delete_items(
     if not ids:
         return 0
 
-    # Delete links first so an interrupted write leaves items available for a retry.
-    # Some surviving items may already have lost links if the document write fails.
+    # Clear dependencies first so a cleanup failure leaves the item available for a retry.
     await delete_item_links(user_id, item_type, ids)
+    if item_type == TypesEnum.form:
+        form_dependencies = {"user_id": ObjectId(user_id), "form_id": {"$in": list(ids)}}
+        await db["form_responses"].delete_many(form_dependencies)
+        await db[FORM_ATTEMPTS_COLLECTION].delete_many(form_dependencies)
     result = await db[ITEM_COLLECTIONS[item_type]].delete_many(owned_items_query(user_id, ids))
     return result.deleted_count
 

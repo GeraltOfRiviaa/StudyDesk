@@ -2,6 +2,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TagRow } from "@/components/tags/TagRows"
 import { useLibraryInfiniteScroll } from "@/hooks/useLibraryInfiniteScroll"
+import { FormRow } from "@/components/forms/FormRow"
 import { LibraryRow } from "./LibraryRow"
 
 function LoadingRows({ itemsMode, count, label }) {
@@ -80,9 +81,10 @@ export function LibraryResults({
                 </div>
             ) : (
                 <>
-                    {itemsMode ? rows.map(item => (
-                        <LibraryRow key={`${item.type}:${item.id}`} item={item} tags={itemTags} selected={selected} onToggle={onToggle} />
-                    )) : rows.map(tag => (
+                    {itemsMode ? rows.map(item => {
+                        const Row = item.type === "form" ? FormRow : LibraryRow
+                        return <Row key={`${item.type}:${item.id}`} item={item} tags={itemTags} selected={selected} onToggle={onToggle} />
+                    }) : rows.map(tag => (
                         <TagRow key={tag.id} tag={tag} selected={selected} onToggle={onToggle} />
                     ))}
 

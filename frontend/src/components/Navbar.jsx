@@ -15,10 +15,11 @@ import { toast } from "@/lib/toast"
 import {ModeToggle} from '@/components/ThemeToggle'
 
 
-function Navbar() {
+function Navbar({ canLogout }) {
     const { user, loading, session, logout } = useUser()
     async function handleLogout() {
         try {
+            if (await canLogout?.() === false || session.signal.aborted) return
             await logout(session)
         } catch {
             if (!session.signal.aborted) toast.add({ title: "Could not confirm logout. Try again.", type: "error" })
@@ -47,7 +48,7 @@ function Navbar() {
             <div className="flex flex-row gap-2.5 items-center md:hidden">
                 <ModeToggle/>
                 <DropdownMenu>
-                    <DropdownMenuTrigger render={<Button variant="default" size="sm" className="rounded-lg px-2" render={<button type="button" />}> <Menu /> </Button>} />
+                    <DropdownMenuTrigger render={<Button variant="default" size="sm" className="px-2" render={<button type="button" />}> <Menu /> </Button>} />
                     <DropdownMenuContent>
                         <DropdownMenuGroup>
                             <DropdownMenuItem render={<Link to="/library" />}>
@@ -95,7 +96,7 @@ function Navbar() {
                 <ModeToggle/>
                 {!loading ? <p className="max-w-60 truncate">Hello {user_username}!</p> : <Spinner />}
                 <DropdownMenu>
-                    <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="rounded-full shrink-0" type="button"><AvatarWithBadge username={user_username}></AvatarWithBadge></Button>} />
+                    <DropdownMenuTrigger render={<Button variant="ghost" size="icon" type="button"><AvatarWithBadge username={user_username}></AvatarWithBadge></Button>} />
                     <DropdownMenuContent className="w-32">
                         <DropdownMenuGroup>
                             <DropdownMenuItem className="text-destructive" onClick={handleLogout}>

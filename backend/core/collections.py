@@ -1,6 +1,8 @@
 from models.files import FileStatusEnum
 from models.types import TypesEnum
 
+FORM_ATTEMPTS_COLLECTION = "form_attempts"
+
 ITEM_COLLECTIONS = {
     TypesEnum.note: "notes",
     TypesEnum.file: "files",

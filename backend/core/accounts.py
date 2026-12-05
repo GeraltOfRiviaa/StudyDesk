@@ -1,10 +1,14 @@
 from bson import ObjectId
 
-from core.collections import ITEM_COLLECTIONS
+from core.collections import FORM_ATTEMPTS_COLLECTION, ITEM_COLLECTIONS
 from core.file_deletion import FileDeletionError, FileDeletionService
 from core.files import FileUploadService
+from core.items import ensure_form_response_owners
 from database import db
 from models.types import TypesEnum
+
+
+FORM_PREFLIGHT_BATCH_SIZE = 100
 
 
 async def delete_account_data(
@@ -15,12 +19,21 @@ async def delete_account_data(
         raise FileDeletionError("Account has an unconfirmed file reservation.")
     if not db.write_concern.acknowledged:
         raise FileDeletionError("Account cleanup requires acknowledged writes.")
+
+    # Preflight every owned form in bounded batches before removing files or other account data.
+    async with db[ITEM_COLLECTIONS[TypesEnum.form]].find(
+        {"user_id": user_id}, {"_id": 1}, batch_size=FORM_PREFLIGHT_BATCH_SIZE,
+    ) as forms:
+        while batch := await forms.to_list(length=FORM_PREFLIGHT_BATCH_SIZE):
+            await ensure_form_response_owners(db["form_responses"], user_id, [form["_id"] for form in batch])
+
     await file_deletions.delete_owned_files(user_id)
 
     collections = (
         "links",
         "containers",
         "form_responses",
+        FORM_ATTEMPTS_COLLECTION,
         *(name for item_type, name in ITEM_COLLECTIONS.items() if item_type != TypesEnum.file),
         "tags",
         "master_tags",

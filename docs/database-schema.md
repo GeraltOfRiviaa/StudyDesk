@@ -11,7 +11,7 @@ This document transcribes the MongoDB database design diagram. It is a design re
 | `archive` | `files` |
 | `master_tags` | `tags` |
 
-The diagram's container types are `note`, `archive`, `calendar`, and `form`. The current item and planned container models use `note`, `file`, `event`, and `form`. Users, notes, files, tags, and links have implemented API workflows. Collections for planned features have baseline indexes.
+The diagram's container types are `note`, `archive`, `calendar`, and `form`. The current item and planned container models use `note`, `file`, `event`, and `form`. Users, notes, files, forms, tags, and links have implemented API workflows. Collections for planned features have baseline indexes.
 
 ## Collections
 
@@ -87,25 +87,52 @@ Only `title` and `tags` are user-editable. Public file models omit `storage_path
 | `description` | string or null | Optional form description |
 | `questions` | object[] | Embedded form_questions in editing order; may be empty |
 | `questions_version` | int | Revision of the question content; increases when questions or answers change, not when metadata changes |
+| `results_revision` | int | Nonnegative revision bounded by BSON's signed 64-bit integer range. Advances on a question edit or result reset. Missing means revision `0`. |
+| `results_cleanup` | object or absent | Latest revision-changing operation, with `operation` set to `question_edit` or `result_reset` and a boolean `pending`. The operation type stays stored after cleanup. |
 | `tags` | ObjectId[] | References tags |
-| `time_to_finish` | int or null | Optional time limit in seconds; null for untimed tests |
+| `time_to_finish` | int or null | Optional time limit from 1 to 36,000 seconds. Null means untimed. |
 | `created_at` | date | Creation date |
 | `updated_at` | date | Last update |
 
-### form_responses
+### form_attempts
 
-Separate collection; each document represents one completed test attempt. Responses are not embedded in forms.
+Each successful test start stores one temporary attempt record. The start response contains a shuffled copy of the questions and options with their stable IDs. The stored form keeps its authored order. The attempt record stores the question version, results revision, and server timing. The shuffled order, draft answers, and correct option IDs are absent from the attempt record.
 
 | Field | Type | Description |
 |---|---|---|
-| `_id` | ObjectId | Primary key |
+| `_id` | ObjectId | Primary key, returned to the client as `attempt_id` |
+| `form_id` | ObjectId | References the form |
+| `user_id` | ObjectId | References the authenticated owner |
+| `questions_version` | int | Form's question version at start |
+| `results_revision` | int | Form's results revision at start. Missing means revision `0`. |
+| `started_at` | date | Server start time in UTC |
+| `deadline` | date or null | Timed test cutoff, calculated from `started_at` and the form's time limit at start |
+| `expires_at` | date | Timed deadline plus 10 seconds, or 24 hours after start for an untimed test |
+
+MongoDB's expiry index removes abandoned attempts asynchronously. Discarding an attempt through the API removes its temporary record immediately. Submission checks server time against `expires_at` and verifies both revisions against the form. After MongoDB confirms the completed response, submission removes the temporary attempt. Matching retries can repeat cleanup if the original delete failed.
+
+### form_responses
+
+Each completed attempt stores one response document. MongoDB's unique `_id` prevents duplicate responses. Matching submission retries return the saved result and can retry temporary-attempt cleanup. Form and account deletion clean up stored responses.
+
+| Field | Type | Description |
+|---|---|---|
+| `_id` | ObjectId | Primary key, equal to the original attempt ID for CP4 responses |
 | `form_id` | ObjectId | References forms |
 | `user_id` | ObjectId | References users |
+| `questions_version` | int | Version validated at submission, absent on older documents |
+| `results_revision` | int | Results revision validated at submission. Missing means revision `0`. |
 | `answers` | object[] | Embedded form_answer objects |
-| `score` | number | Percentage score (0–100) |
-| `result` | string | Result |
-| `finish_time` | int | Elapsed completion time in seconds |
+| `earned_points` | int | Exact points earned, absent on older documents |
+| `max_points` | int | Exact points available, absent on older documents |
+| `score` | number | Percentage score (0–100), rounded to two decimal places |
+| `result` | string or null | Optional legacy field. The current API derives question details from the form and saved answers. |
+| `finish_time` | int or null | Whole elapsed seconds, capped at the deadline for timed attempts |
 | `created_at` | date | Creation date |
+
+History and replay read only the form's current results revision. History sorts by `created_at` descending with `_id` descending as the tie-breaker. Within the current revision, result details use the form's questions and options when the stored question version matches. The response document stores selections and exact point totals without a question snapshot. Older response documents can be read without a backfill.
+
+A changed question edit or result reset advances `results_revision` before deleting older responses and temporary attempts. The cleanup can resume after a partial failure. Once cleanup finishes, the stored operation still distinguishes a completed reset retry from a revision advanced by a question edit.
 
 ### links
 
@@ -206,10 +233,11 @@ Parent: `containers.layout`.
 
 | Parent | Related data | Relationship |
 |---|---|---|
-| users | notes, files, events, forms, links, containers, tags, form_responses | One-to-many ownership via user_id |
+| users | notes, files, events, forms, links, containers, tags, form_attempts, form_responses | One-to-many ownership via user_id |
 | tags | notes, files, events, forms | Referenced through tags arrays |
 | tags | containers | Referenced through filter_tags |
 | forms | form_responses | One-to-many via form_id |
+| forms | form_attempts | One-to-many via form_id, with temporary attempt records |
 | forms | questions and options | Embedded |
 | form_responses | answers | Embedded |
 | events | repetition, exceptions, reminders | Embedded |
@@ -218,7 +246,7 @@ Parent: `containers.layout`.
 
 ## Baseline indexes
 
-The FastAPI lifespan initializes these 17 secondary indexes on nine collections. MongoDB also creates its standard `_id_` index for each collection. Simple (binary) collation is explicit on each baseline index except the tag name sort.
+The FastAPI lifespan initializes these 19 secondary indexes on ten collections. MongoDB also creates its standard `_id_` index for each collection. Simple (binary) collation is explicit on each baseline index except the tag name sort.
 
 | Collection | Index name | Ordered keys | Purpose |
 |---|---|---|---|
@@ -231,10 +259,12 @@ The FastAPI lifespan initializes these 17 secondary indexes on nine collections.
 | `links` | `links_pair_unique` | `user_id: 1, item_a_type: 1, item_a_id: 1, item_b_type: 1, item_b_id: 1` | Unique canonical typed pairs and left-endpoint lookups through the prefix |
 | `links` | `links_owner_b` | `user_id: 1, item_b_type: 1, item_b_id: 1` | Right-endpoint lookups for bidirectional reads and cleanup |
 | `containers` | `containers_owner_filter_tags` | `user_id: 1, filter_tags: 1` | Owner-prefix retrieval and owner-scoped tag reference cleanup |
-| `form_responses` | `form_responses_owner_form_created` | `user_id: 1, form_id: 1, created_at: -1` | Planned owner/form response history and owner-scoped cleanup |
+| `form_responses` | `form_responses_owner_form_created` | `user_id: 1, form_id: 1, created_at: -1` | Owner-scoped cleanup and response history |
 | `form_responses` | `form_responses_form` | `form_id: 1` | Form dependency checks and cleanup by form ID, which is outside the owner prefix |
+| `form_attempts` | `form_attempts_owner_form` | `user_id: 1, form_id: 1` | Owner-scoped account and form cleanup |
+| `form_attempts` | `form_attempts_expiry` | `expires_at: 1` | TTL index with `expireAfterSeconds: 0` for automatic attempt cleanup |
 
-Only the two user identity indexes and the canonical link pair index are unique. Startup creates missing collections as empty, indexed collections. Events, forms, containers, and form responses receive baseline indexes ahead of their dedicated features.
+Only the two user identity indexes and the canonical link pair index are unique. Startup creates missing collections as empty, indexed collections. Forms CRUD and response cleanup use the existing baseline indexes.
 
 MongoDB indexes the individual values of each `tags` or `filter_tags` array. These multikey indexes can narrow membership queries. Multi-tag and exact-array filters may still require fetching and checking documents. For owner-only Library reads sorted by `updated_at`, each collection applies the cursor and limits its sorted results to one page plus one row. The final global sort after `$unionWith` merges the candidates in date, type, and ID order.
 
@@ -251,7 +281,11 @@ The following rules supplement the diagram; they are not claims that future feat
 - Shared creation and update helpers can prepare common fields; type-specific routers remain responsible for validation and persistence of their own fields. Never allow updates to change ownership, IDs or creation timestamps.
 - Scope item retrieval, modification and deletion to the authenticated user.
 - Links are bidirectional. Remove links referencing deleted items on either side.
-- Deleting a form must also remove its associated response documents. Embedded questions and options disappear with the form itself.
+- Form creation stores an empty questions array and sets `questions_version` to `1`. Metadata updates preserve both the stored questions and the version, along with existing responses.
+- A question replacement checks its expected question version and requires confirmation if it changes the form and current results exist. A changed replacement advances both revisions. A result reset advances only `results_revision`.
+- Both operations set `results_cleanup.pending` in the same form update that advances the revision. Cleanup removes older owned attempts before older owned responses, then clears `pending` while keeping the operation type. A later form or test write can resume interrupted cleanup. A delayed reset retry whose expected revision is one behind returns success only if the persisted latest operation is `result_reset`.
+- Individual and bulk form deletion check for responses with an inconsistent owner before writing. They then delete owned typed links, responses, and attempts before deleting the form. Embedded questions and options disappear with the form itself.
+- Account deletion checks owned form IDs in batches of 100 before starting cleanup. It purges owned links, responses, and attempts before forms and deletes the account record last. A multi-collection deletion can partially succeed. Retry after a `503` to finish cleanup.
 - Form editing and test-taking must use appropriate separate response models/projections. Never expose correct answers in test-taking responses.
 - Individual, bulk, and account deletion use the shared file deletion service to remove the stored binary, associated links, and metadata. Recovery retries interrupted deletions.
 - Event reminders are embedded in the diagram; any future external scheduled jobs will require separate cleanup.
