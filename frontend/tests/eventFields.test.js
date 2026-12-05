@@ -21,7 +21,7 @@ test("validates required fields and preserves the exact order of Event tags", ()
     assert.deepEqual(data.tags, [...tags].reverse())
     assert.equal(data.start_time, "2027-06-30T08:15:00Z")
     assert.equal(data.description, null)
-    assert.equal(data.duration_minutes, 60)
+    assert.equal(data.duration_minutes, null)
     const edited = prepareEventWrite({ ...eventDefaults(persisted), tags: [...tags].reverse() }, { saved: persisted, now })
     assert.deepEqual(edited.data, { tags: [...tags].reverse() })
     assert.equal(eventFormSchema(() => ({ now })).safeParse(draft({ title: "" })).success, false)
@@ -35,7 +35,7 @@ test("rejects nonexistent DST times, chooses the earlier fold, and keeps a store
     const fields = { ...localEventStart(original, timezone), timezone }
     assert.equal(resolveEventStart(fields, original).toString(), original)
     const inUtc = { ...localEventStart(original, "UTC"), timezone: "UTC" }
-    assert.equal(inUtc.time, "01:30:21.123")
+    assert.equal(inUtc.time, "01:30")
     assert.equal(resolveEventStart(inUtc, original).toString(), original)
     assert.equal(isLocalDate("2027-02-29"), false)
     assert.equal(isLocalDate("2028-02-29"), true)
@@ -44,13 +44,29 @@ test("rejects nonexistent DST times, chooses the earlier fold, and keeps a store
 
 test("permits historical edits and timezone-only changes while rejecting a changed past start", () => {
     const fields = eventDefaults(persisted)
-    assert.equal(fields.time, "02:30:00")
+    assert.equal(fields.time, "02:30")
     assert.deepEqual(prepareEventWrite({ ...fields, title: "Revised" }, { saved: persisted, now }).data, { title: "Revised" })
     const changedZone = { ...fields, ...localEventStart(persisted.start_time, "America/New_York"), timezone: "America/New_York" }
     assert.deepEqual(prepareEventWrite(changedZone, { saved: persisted, now }).data, { timezone: "America/New_York" })
     assert.match(prepareEventWrite({ ...fields, time: "09:00" }, { saved: persisted, now }).errors.time, /changed start/)
     assert.match(prepareEventWrite(fields, { now }).errors.time, /past/)
     assert.deepEqual(remainingEventPatch({ title: persisted.title, start_time: "2025-10-26T01:30:00.000Z" }, persisted), {})
+})
+
+test("enforces HH:mm and preserves an exact timezone-only instant across a local date boundary", () => {
+    for (const time of ["9:05", "24:00", "23:60", "09:05:00", " 09:05", "09:05\n"]) {
+        assert.match(prepareEventWrite(draft({ time }), { now }).errors.time, /HH:mm/)
+    }
+    assert.match(prepareEventWrite(draft({ date: "", time: "9:05" }), { now }).errors.time, /HH:mm/)
+    const saved = { ...persisted, start_time: "2025-10-26T01:30:21.123Z" }
+    const fields = eventDefaults(saved)
+    const instant = resolveEventStart(fields, saved.start_time)
+    const local = localEventStart(instant, "America/New_York")
+    assert.deepEqual(local, { date: "2025-10-25", time: "21:30" })
+    const zoned = { ...fields, ...local, timezone: "America/New_York" }
+    assert.equal(resolveEventStart(zoned, instant).toString(), saved.start_time)
+    assert.deepEqual(prepareEventWrite(zoned, { saved, anchor: instant, now }).data, { timezone: "America/New_York" })
+    assert.equal(resolveEventStart({ ...fields, date: "2025-10-27" }, instant).toString(), "2025-10-27T01:30:21.123Z")
 })
 
 test("combines numeric duration fields and calculates actual elapsed time across DST", () => {
@@ -66,6 +82,18 @@ test("combines numeric duration fields and calculates actual elapsed time across
     assert.equal(eventEnd(Temporal.Instant.from("9999-12-31T23:59:00Z"), 2, "UTC"), null)
     const huge = { ...persisted, duration_minutes: Number(9223372036854775807n) }
     assert.deepEqual(prepareEventWrite({ ...eventDefaults(huge), title: "Only title" }, { saved: huge, now }).data, { title: "Only title" })
+})
+
+test("adds and clears duration on a partial update and validates shared offset totals", () => {
+    const point = { ...persisted, duration_minutes: null }
+    assert.deepEqual(prepareEventWrite({ ...eventDefaults(point), duration: 30 }, { saved: point, now }).data, { duration_minutes: 30 })
+    assert.deepEqual(prepareEventWrite({ ...eventDefaults(persisted), duration: null }, { saved: persisted, now }).data, { duration_minutes: null })
+    assert.deepEqual(prepareEventWrite(eventDefaults(point), { saved: point, now }).data, {})
+    const offsetLimits = { min: 0, max: 40320 }
+    assert.equal(durationTotal({ days: "", hours: "0", minutes: "" }, offsetLimits), 0)
+    assert.equal(durationTotal({ days: "28", hours: "", minutes: "" }, offsetLimits), 40320)
+    assert.equal(durationTotal({ days: "28", hours: "", minutes: "1" }, offsetLimits), null)
+    assert.equal(durationTotal(durationParts(null), offsetLimits), null)
 })
 
 test("serializes all frequencies with an inclusive cutoff and sorted weekly day codes", () => {

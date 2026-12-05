@@ -1,16 +1,17 @@
-import { useId, useState } from "react"
+import { useId } from "react"
 import { useWatch } from "react-hook-form"
-import { Popover } from "@base-ui/react/popover"
-import { ChevronDown, X } from "lucide-react"
+import { ChevronDown, Clock, X } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Field, FieldError, FieldLabel, FieldSet, FieldLegend } from "@/components/ui/field"
+import { Field, FieldDescription, FieldError, FieldLabel, FieldSet, FieldLegend } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
+import { EventDateInput } from "./EventDateInput"
+import { TimePartsPopover } from "./TimePartsPopover"
 import {
-    browserTimezone, durationTotal, eventEnd, FREQUENCIES, localEventStart, MAX_EVENT_REMINDERS,
+    browserTimezone, durationParts, durationTotal, eventEnd, FREQUENCIES, localEventStart, MAX_EVENT_REMINDERS,
     MAX_REMINDER_MINUTES, repetitionSummary, resolveEventStart, WEEKDAYS,
 } from "@/lib/eventFields"
 
@@ -20,42 +21,26 @@ const reminderPresets = [[0, "At event start"], [5, "5 minutes before"], [15, "1
     [30, "30 minutes before"], [60, "1 hour before"], [1440, "1 day before"]]
 const reminderLabel = value => reminderPresets.find(([offset]) => offset === value)?.[1] ?? `${value} minutes before`
 
-function DurationPicker({ register, duration, error, disabled }) {
+function DurationPicker({ duration, onChange, error, disabled }) {
     const id = useId()
-    const total = durationTotal(duration)
-    const label = total ? [
-        [Math.floor(total / 1440), "d"], [Math.floor(total % 1440 / 60), "h"], [total % 60, "min"],
-    ].filter(([value]) => value).map(([value, unit]) => `${value} ${unit}`).join(" ") : "Set the duration"
-
+    const parts = durationParts(duration)
+    const formatted = [[parts.days, "d"], [parts.hours, "h"], [parts.minutes, "min"]]
+        .filter(([value]) => Number(value)).map(([value, unit]) => `${value} ${unit}`).join(" ")
+    const label = duration === null ? "No duration" : formatted || "Duration set"
     return (
         <Field data-invalid={!!error}>
             <FieldLabel>Duration</FieldLabel>
-            <Popover.Root>
-                <Popover.Trigger render={<Button type="button" variant="outline" disabled={disabled}
+            <TimePartsPopover title="Set duration" parts={parts}
+                trigger={<Button type="button" variant="outline" disabled={disabled}
                     aria-label={`Duration, ${label}`} aria-describedby={error ? `${id}-error` : undefined}
-                    className="w-full justify-between px-2.5" />}>
+                    className="w-full min-w-0 justify-between px-2.5">
                     <span className="truncate">{label}</span><ChevronDown aria-hidden="true" />
-                </Popover.Trigger>
-                <Popover.Portal>
-                    <Popover.Positioner sideOffset={6} align="start" className="z-50">
-                        <Popover.Popup className="grid max-w-[calc(100vw-2rem)] gap-3 rounded-lg border bg-popover p-3 text-popover-foreground shadow-md">
-                            <Popover.Title className="text-sm font-medium">Set duration</Popover.Title>
-                            <div className="grid grid-cols-3 gap-2">
-                                {[["days", "Days"], ["hours", "Hours", 23], ["minutes", "Minutes", 59]].map(([key, title, max]) => (
-                                    <Field key={key}>
-                                        <FieldLabel htmlFor={`${id}-${key}`}>{title}</FieldLabel>
-                                        <Input {...register(`duration.${key}`)} id={`${id}-${key}`} type="number"
-                                            min="0" max={max} step="1" inputMode="numeric" disabled={disabled} />
-                                    </Field>
-                                ))}
-                            </div>
-                            <Popover.Close render={<Button type="button" size="sm" variant="outline" className="justify-self-end" />}>
-                                Done
-                            </Popover.Close>
-                        </Popover.Popup>
-                    </Popover.Positioner>
-                </Popover.Portal>
-            </Popover.Root>
+                </Button>}
+                onApply={draft => {
+                    const minutes = durationTotal(draft)
+                    if (minutes === null) return "Enter a positive duration with whole days, hours (0–23), and minutes (0–59)."
+                    onChange(minutes)
+                }} onClear={duration === null ? undefined : () => onChange(null)} />
             {error && <FieldError id={`${id}-error`} errors={[error]} />}
         </Field>
     )
@@ -103,7 +88,7 @@ function RepetitionFields({ register, setValue, repeat, startDate, errors, disab
                     </div>
                     {errors.weekdays && <FieldError errors={[errors.weekdays]} />}
                 </FieldSet>}
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <Field>
                         <FieldLabel htmlFor={`${id}-end`}>Ends</FieldLabel>
                         <select {...register("repeat.end")} id={`${id}-end`} className={selectClass} disabled={disabled}>
@@ -112,9 +97,11 @@ function RepetitionFields({ register, setValue, repeat, startDate, errors, disab
                     </Field>
                     {repeat.end === "until" && <Field data-invalid={!!errors.until}>
                         <FieldLabel htmlFor={`${id}-until`}>Until date</FieldLabel>
-                        <Input {...register("repeat.until")} id={`${id}-until`} type="date" min={startDate || undefined}
-                            max="9999-12-31" aria-invalid={!!errors.until} disabled={disabled} />
-                        {errors.until && <FieldError errors={[errors.until]} />}
+                        <EventDateInput id={`${id}-until`} label="Until date" value={repeat.until} min={startDate}
+                            inputProps={register("repeat.until")} invalid={!!errors.until} disabled={disabled}
+                            describedBy={errors.until ? `${id}-until-error` : undefined}
+                            onSelectDate={value => setValue("repeat.until", value, { shouldDirty: true, shouldValidate: true })} />
+                        {errors.until && <FieldError id={`${id}-until-error`} errors={[errors.until]} />}
                     </Field>}
                 </div>
                 <p className="text-sm text-muted-foreground" aria-live="polite">{repetitionSummary(repeat)}</p>
@@ -125,28 +112,11 @@ function RepetitionFields({ register, setValue, repeat, startDate, errors, disab
 
 function ReminderFields({ reminders, onChange, error, disabled }) {
     const id = useId()
-    const [custom, setCustom] = useState(false)
-    const [offset, setOffset] = useState("")
-    const [customError, setCustomError] = useState("")
     const full = reminders.length >= MAX_EVENT_REMINDERS
 
     function addReminder(value) {
         if (disabled || full || reminders.includes(value)) return
         onChange([...reminders, value])
-        setCustom(false)
-        setOffset("")
-        setCustomError("")
-    }
-
-    function addCustom() {
-        const value = Number(offset)
-        if (!/^\d+$/.test(offset) || !Number.isInteger(value) || value > MAX_REMINDER_MINUTES) {
-            setCustomError("Enter whole minutes from 0 to 40,320.")
-        } else if (reminders.includes(value)) {
-            setCustomError("This reminder is already set.")
-        } else {
-            addReminder(value)
-        }
     }
 
     return (
@@ -164,26 +134,21 @@ function ReminderFields({ reminders, onChange, error, disabled }) {
                     </Badge>
                 ))}
             </div>}
-            <select id={`${id}-reminder`} value="" onChange={event => {
-                if (event.target.value === "custom") setCustom(true)
-                else if (event.target.value !== "") addReminder(Number(event.target.value))
-            }} className={selectClass} disabled={disabled || full}>
-                <option value="" disabled>{full ? "Five reminders set" : "Add reminder"}</option>
-                {reminderPresets.map(([value, label]) => <option key={value} value={value} disabled={reminders.includes(value)}>{label}</option>)}
-                <option value="custom">Custom offset</option>
-            </select>
-            {custom && !full && <Field>
-                <FieldLabel htmlFor={`${id}-custom`}>Minutes before the event</FieldLabel>
-                <div className="flex gap-2">
-                    <Input id={`${id}-custom`} type="number" min="0" max={MAX_REMINDER_MINUTES} step="1" inputMode="numeric"
-                        value={offset} disabled={disabled} aria-invalid={!!customError} onChange={event => {
-                            setOffset(event.target.value)
-                            setCustomError("")
-                        }} />
-                    <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={addCustom}>Add</Button>
-                </div>
-                {customError && <FieldError>{customError}</FieldError>}
-            </Field>}
+            <div className="flex flex-wrap gap-2">
+                <select id={`${id}-reminder`} value="" onChange={event => addReminder(Number(event.target.value))}
+                    className={`${selectClass} flex-1`} disabled={disabled || full}>
+                    <option value="" disabled>{full ? "Five reminders set" : "Add reminder"}</option>
+                    {reminderPresets.map(([value, label]) => <option key={value} value={value} disabled={reminders.includes(value)}>{label}</option>)}
+                </select>
+                <TimePartsPopover title="Custom reminder offset" parts={durationParts(null)}
+                    trigger={<Button type="button" variant="outline" disabled={disabled || full}>Custom offset</Button>}
+                    onApply={draft => {
+                        const value = durationTotal(draft, { min: 0, max: MAX_REMINDER_MINUTES })
+                        if (value === null) return "Enter a whole offset from 0 to 40,320 minutes (28 days)."
+                        if (reminders.includes(value)) return "This reminder is already set."
+                        addReminder(value)
+                    }} />
+            </div>
             {error && <FieldError errors={[error]} />}
         </FieldSet>
     )
@@ -191,17 +156,21 @@ function ReminderFields({ reminders, onChange, error, disabled }) {
 
 export function EventFields({ form, anchor, onAnchorChange, disabled }) {
     const id = useId()
-    const { register, control, getValues, setValue, formState: { errors } } = form
+    const { register, control, getValues, setValue, trigger, formState: { errors } } = form
     const [date, time, timezone, duration, repeat, reminders] = useWatch({
         control, name: ["date", "time", "timezone", "duration", "repeat", "reminders"],
     })
     const zones = [...new Set(["UTC", browserTimezone(), ...zoneNames, timezone])].sort()
     let end = null
-    try {
-        end = eventEnd(resolveEventStart({ date, time, timezone }, anchor), durationTotal(duration), timezone)
-    } catch {
-        // The resolver reports errors when the user submits; incomplete drafts have no preview.
+    if (duration !== null) {
+        try {
+            end = eventEnd(resolveEventStart({ date, time, timezone }, anchor), duration, timezone)
+        } catch {
+            // The resolver reports errors when the user submits; incomplete drafts have no preview.
+        }
     }
+    const timeInput = register("time")
+    const [hours = "", minutes = ""] = time.split(":")
 
     function changeTimezone(nextZone) {
         let nextStart
@@ -235,14 +204,35 @@ export function EventFields({ form, anchor, onAnchorChange, disabled }) {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <Field data-invalid={!!errors.date}>
                     <FieldLabel htmlFor={`${id}-date`}>Start date</FieldLabel>
-                    <Input {...register("date")} id={`${id}-date`} type="date" max="9999-12-31" disabled={disabled} aria-invalid={!!errors.date} />
-                    {errors.date && <FieldError errors={[errors.date]} />}
+                    <EventDateInput id={`${id}-date`} label="Start date" value={date} inputProps={register("date")}
+                        disabled={disabled} invalid={!!errors.date} describedBy={errors.date ? `${id}-date-error` : undefined}
+                        onSelectDate={value => setValue("date", value, { shouldDirty: true, shouldValidate: true })} />
+                    {errors.date && <FieldError id={`${id}-date-error`} errors={[errors.date]} />}
                 </Field>
-                <DurationPicker register={register} duration={duration} error={errors.duration} disabled={disabled} />
+                <DurationPicker duration={duration} error={errors.duration} disabled={disabled}
+                    onChange={value => setValue("duration", value, { shouldDirty: true, shouldValidate: true })} />
                 <Field data-invalid={!!errors.time}>
                     <FieldLabel htmlFor={`${id}-time`}>Start time</FieldLabel>
-                    <Input {...register("time")} id={`${id}-time`} type="time" step="0.001" disabled={disabled} aria-invalid={!!errors.time} />
-                    {errors.time && <FieldError errors={[errors.time]} />}
+                    <div className="flex min-w-0 items-center gap-1">
+                        <Input {...timeInput} id={`${id}-time`} type="text" placeholder="09:30" autoComplete="off"
+                            onBlur={event => { void timeInput.onBlur(event); if (time) void trigger("time") }}
+                            disabled={disabled} aria-invalid={!!errors.time}
+                            aria-describedby={errors.time ? `${id}-time-help ${id}-time-error` : `${id}-time-help`} />
+                        <TimePartsPopover title="Set start time" parts={{ hours, minutes }}
+                            trigger={<Button type="button" variant="outline" size="icon-sm" aria-label="Choose start time" disabled={disabled}>
+                                <Clock aria-hidden="true" />
+                            </Button>}
+                            onApply={draft => {
+                                if ([draft.hours, draft.minutes].some(value => !/^\d+$/.test(value)) ||
+                                    Number(draft.hours) > 23 || Number(draft.minutes) > 59) {
+                                    return "Enter hours from 0 to 23 and minutes from 0 to 59."
+                                }
+                                const value = [draft.hours, draft.minutes].map(part => String(Number(part)).padStart(2, "0")).join(":")
+                                setValue("time", value, { shouldDirty: true, shouldValidate: true })
+                            }} />
+                    </div>
+                    <FieldDescription id={`${id}-time-help`}>24-hour time (HH:mm)</FieldDescription>
+                    {errors.time && <FieldError id={`${id}-time-error`} errors={[errors.time]} />}
                 </Field>
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -254,12 +244,12 @@ export function EventFields({ form, anchor, onAnchorChange, disabled }) {
                     </select>
                     {errors.timezone && <FieldError errors={[errors.timezone]} />}
                 </Field>
-                <div className="grid content-start gap-2">
+                {end && <div className="grid content-start gap-2">
                     <span className="text-sm font-medium">Calculated end</span>
                     <output aria-label="Calculated end" className="min-h-9 rounded-md border px-2.5 py-2 text-sm text-muted-foreground">
-                        {end ? end.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" }) : "—"}
+                        {end.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" })}
                     </output>
-                </div>
+                </div>}
             </div>
             <RepetitionFields register={register} setValue={setValue} repeat={repeat} startDate={date} errors={errors} disabled={disabled} />
             <ReminderFields reminders={reminders} error={errors.reminders} disabled={disabled}

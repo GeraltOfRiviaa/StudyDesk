@@ -81,6 +81,10 @@ class EventOpenApiTests(unittest.TestCase):
         self.assertEqual(set(schemas["EventDeleted"]["properties"]), {"deleted"})
         self.assertEqual(set(schemas["EventCreated"]["properties"]), {"inserted_id"})
         self.assertIn("id", schemas["EventPublic"]["properties"])
+        self.assertNotIn("duration_minutes", schemas["EventCreate"]["required"])
+        for model, field in (("EventCreate", "duration_minutes"), ("EventUpdate", "duration_minutes"),
+                             ("EventOccurrencePublic", "end_time")):
+            self.assertIn({"type": "null"}, schemas[model]["properties"][field]["anyOf"])
         for name in ("EventCreate", "EventUpdate", "EventPublic"):
             self.assertNotIn("user_id", schemas[name]["properties"])
             self.assertNotIn("_id", schemas[name]["properties"])
@@ -407,6 +411,38 @@ class EventApiTests(unittest.IsolatedAsyncioTestCase):
         exact = await self.occurrence_range(bounds[0], "2026-01-05T10:00:00.123Z")
         self.assertEqual([row["event_id"] for row in exact.json()], sorted([earlier, earlier_tie]))
 
+    async def test_paged_occurrences_leave_the_original_series_and_collections_unchanged(self):
+        series_id = await self.add_event(
+            "2026-03-28T08:30:00+01:00", timezone="Europe/Prague",
+            repetition={**DAILY, "until": "2026-03-31"}, exceptions=["2026-03-29"],
+        )
+        stored = await self.db.events.find_one({"_id": ObjectId(series_id)})
+        collections = set(await self.db.list_collection_names())
+        self.assertEqual(stored["start_time"], datetime(2026, 3, 28, 7, 30, tzinfo=timezone.utc))
+        self.assertEqual(stored["timezone"], "Europe/Prague")
+        self.assertEqual(stored["repetition"]["until"], "2026-03-31")
+        self.assertEqual(stored["exceptions"], ["2026-03-29"])
+
+        bounds = ("2026-03-28T00:00:00Z", "2026-04-01T00:00:00Z")
+        params = {"limit": 1}
+        for date, instant in (
+            ("2026-03-28", "2026-03-28T07:30:00Z"),
+            ("2026-03-30", "2026-03-30T06:30:00Z"),
+            ("2026-03-31", "2026-03-31T06:30:00Z"),
+        ):
+            page = await self.occurrence_range(*bounds, **params)
+            self.assertEqual(page.status_code, 200, page.text)
+            self.assertEqual([(row["event_id"], row["occurrence_date"], row["start_time"]) for row in page.json()], [
+                (series_id, date, instant),
+            ])
+            self.assertEqual(page.headers["x-has-more"], str(date != "2026-03-31").lower())
+            if date != "2026-03-31":
+                params["cursor"] = page.headers["x-next-cursor"]
+
+        self.assertEqual(await self.db.events.count_documents({}), 1)
+        self.assertEqual(await self.db.events.find_one({"_id": ObjectId(series_id)}), stored)
+        self.assertEqual(set(await self.db.list_collection_names()), collections)
+
     async def test_occurrence_limits_and_old_candidate_pruning(self):
         bounds = ("2026-01-05T00:00Z", "2026-01-07T00:00Z")
         for start, end in ((bounds[0], bounds[0]), ("2024-01-01T00:00Z", bounds[1]),
@@ -436,6 +472,52 @@ class EventApiTests(unittest.IsolatedAsyncioTestCase):
             capped = await self.occurrence_range(*bounds)
             self.assertEqual(capped.status_code, 422)
             self.assertIn("candidates for one event", capped.json()["detail"])
+
+    async def test_omitted_duration_is_stored_as_null_and_can_be_added_changed_and_cleared(self):
+        payload = event_payload(reminders=[0, 1440])
+        payload.pop("duration_minutes")
+        created = await self.request("POST", "/events/", json=payload)
+        self.assertEqual(created.status_code, 201, created.text)
+        event_id = created.json()["inserted_id"]
+        selector = {"_id": ObjectId(event_id)}
+        path = f"/events/{event_id}"
+        self.assertIsNone((await self.db.events.find_one(selector))["duration_minutes"])
+        self.assertIsNone((await self.request("GET", path)).json()["duration_minutes"])
+        for fields, duration in (({"duration_minutes": 60}, 60), ({"duration_minutes": 25}, 25),
+                                 ({"title": "Point"}, 25), ({"duration_minutes": None}, None)):
+            result = await self.request("PATCH", path, json=fields)
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(result.json()["duration_minutes"], duration)
+            self.assertEqual((await self.db.events.find_one(selector))["duration_minutes"], duration)
+        self.assertEqual((await self.request("PATCH", path, json={"duration_minutes": 0})).status_code, 422)
+
+    async def test_point_query_prunes_old_events_and_pages_lower_bound_ties(self):
+        tick = "2026-01-05T10:00:00.123Z"
+        repeating = await self.add_event(tick, duration_minutes=None, repetition=DAILY, reminders=[0])
+        legacy = await self.add_event(tick, duration_minutes=None)
+        await self.db.events.update_one({"_id": ObjectId(legacy)}, {"$unset": {"duration_minutes": ""}})
+        overlap = await self.add_event("2026-01-05T09:30Z")
+        await self.add_event("2026-01-05T10:00:00.122Z", duration_minutes=None)
+        await self.add_event("2020-01-01T10:00Z", duration_minutes=None, repetition={**DAILY, "until": "2020-01-02"})
+        upper = "2026-01-05T10:00:00.124Z"
+        await self.add_event(upper, duration_minutes=None)
+
+        with patch.object(events, "MAX_RANGE_EVENTS", 3):
+            first = await self.occurrence_range(tick, upper, limit=1)
+            self.assertEqual(first.status_code, 200, first.text)
+            self.assertEqual(first.json()[0]["event_id"], overlap)
+            second = await self.occurrence_range(tick, upper, limit=1, cursor=first.headers["x-next-cursor"])
+            self.assertEqual(second.status_code, 200, second.text)
+            third = await self.occurrence_range(tick, upper, limit=1, cursor=second.headers["x-next-cursor"])
+            self.assertEqual(third.status_code, 200, third.text)
+            points = second.json() + third.json()
+            self.assertEqual([row["event_id"] for row in points], sorted([repeating, legacy]))
+            self.assertTrue(all(row["end_time"] is None for row in points))
+            self.assertNotIn("x-next-cursor", third.headers)
+
+        between_ticks = await self.occurrence_range("2026-01-05T10:00:00.123001Z", upper)
+        self.assertEqual(between_ticks.status_code, 200, between_ticks.text)
+        self.assertEqual([row["event_id"] for row in between_ticks.json()], [overlap])
 
     async def test_occurrence_duration_overflow_is_a_clear_error(self):
         await self.add_event(duration_minutes=MAX_BSON_INT64)

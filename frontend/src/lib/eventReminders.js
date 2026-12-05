@@ -77,11 +77,20 @@ export function occurrenceReminders(occurrences) {
     return [...reminders.values()].sort((first, second) => first.due - second.due || first.id.localeCompare(second.id))
 }
 
-function offsetLabel(offset) {
-    if (!offset) return "At event start"
-    const [value, unit] = offset % 1440 === 0 ? [offset / 1440, "day"]
-        : offset % 60 === 0 ? [offset / 60, "hour"] : [offset, "minute"]
-    return `${value} ${unit}${value === 1 ? "" : "s"} before`
+export function describeIndividualReminder({ start, due }, now, deliveredAt = now) {
+    const difference = start - now
+    const elapsed = Math.abs(difference)
+    let relative
+    if (elapsed < MINUTE) {
+        relative = difference > 0 ? "Starts in less than a minute" : difference < 0 ? "Started just now" : "Starts now"
+    } else {
+        const [unit, size] = elapsed >= DAY ? ["day", DAY] : elapsed >= 60 * MINUTE ? ["hour", 60 * MINUTE] : ["minute", MINUTE]
+        const amount = elapsed / size
+        const count = difference < 0 ? Math.floor(amount) : unit === "minute" ? Math.ceil(amount) : Math.round(amount)
+        const time = `${count} ${unit}${count === 1 ? "" : "s"}`
+        relative = difference > 0 ? `Starts in ${time}` : `Started ${time} ago`
+    }
+    return deliveredAt - due > MINUTE ? `Missed reminder. ${relative}` : relative
 }
 
 export function describeReminders(reminders, now) {
@@ -94,14 +103,12 @@ export function describeReminders(reminders, now) {
             description: `${reminders.length - missed} due, ${missed} missed. ${names}`,
         }
     }
-    const { event, start, offset } = reminders[0]
-    const formatter = new Intl.DateTimeFormat(undefined, {
-        timeZone: event.timezone, year: "numeric", month: "short", day: "numeric",
-        hour: "numeric", minute: "2-digit", timeZoneName: "short",
-    })
+    const reminder = reminders[0]
+    const { event, start, due } = reminder
     return {
         title: event.title,
-        description: `${missed ? "Missed reminder" : "Reminder due"}. ${start < now ? "Started" : "Starts"} ${formatter.format(start)}. ${offsetLabel(offset)}.`,
+        description: describeIndividualReminder(reminder, now),
         eventId: event.event_id,
+        start, due,
     }
 }

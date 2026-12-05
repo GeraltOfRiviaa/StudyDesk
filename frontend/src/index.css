@@ -119,6 +119,18 @@
 }
 
 @layer base {
+  :root {
+    color-scheme: light;
+    --modal-scroll-thumb: oklch(0.62 0 0);
+  }
+  :root.dark {
+    color-scheme: dark;
+    --modal-scroll-thumb: oklch(0.52 0 0);
+  }
+  :where([data-slot="dialog-content"], [data-slot="dialog-content"] *, [data-slot="field-popover"], [data-slot="field-popover"] *) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--modal-scroll-thumb) transparent;
+  }
   * {
     @apply border-border outline-ring/50;
     }

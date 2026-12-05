@@ -157,6 +157,7 @@ async def occurrence_page(
 def _candidate_query(owner: ObjectId, range_start: datetime, range_end: datetime) -> dict:
     # BSON drops sub-millisecond precision. When the end is between ticks, include its lower tick.
     start_operator = "$lte" if range_end.microsecond % 1000 else "$lt"
+    point_operator = "$gt" if range_start.microsecond % 1000 else "$gte"
 
     # A local date's final start can fall on the following UTC date. Midnight two days after the
     # inclusive cutoff is a safe upper bound. An open-ended series has no latest possible start.
@@ -169,12 +170,22 @@ def _candidate_query(owner: ObjectId, range_start: datetime, range_end: datetime
         {"$add": [cutoff, 2 * 24 * 60 * 60 * 1000]},
     ]}
     duration = {"$convert": {"input": "$duration_minutes", "to": "long", "onError": None, "onNull": None}}
+    is_point = {"$eq": [{"$ifNull": ["$duration_minutes", None]}, None]}
     # Compare elapsed milliseconds instead of adding huge durations to BSON datetimes.
-    overlaps = {"$let": {"vars": {"latest": latest_start, "duration": duration}, "in": {"$or": [
-        {"$eq": ["$$latest", None]},
-        {"$eq": ["$$duration", None]},
-        {"$gt": [{"$multiply": ["$$duration", 60_000]}, {"$subtract": [range_start, "$$latest"]}]},
-    ]}}}
+    overlaps = {"$let": {"vars": {"latest": latest_start, "duration": duration}, "in": {
+        "$or": [
+            {"$eq": ["$$latest", None]},
+            {"$cond": [
+                is_point,
+                {point_operator: ["$$latest", range_start]},
+                {"$or": [
+                    # Keep malformed stored values for Pydantic to report instead of silently dropping them.
+                    {"$eq": ["$$duration", None]},
+                    {"$gt": [{"$multiply": ["$$duration", 60_000]}, {"$subtract": [range_start, "$$latest"]}]},
+                ]},
+            ]},
+        ],
+    }}}
     return {"user_id": owner, "start_time": {start_operator: range_end}, "$expr": overlaps}
 
 

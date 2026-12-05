@@ -70,7 +70,7 @@ Events V1 uses one MongoDB document for an event or an entire repeating series. 
 | `title` | string | Required, nonblank, up to 150 characters |
 | `description` | string or null | Nonblank when supplied, up to 600 characters. Defaults to `null` |
 | `start_time` | BSON date | Required UTC instant. Model input must be timezone-aware |
-| `duration_minutes` | BSON int or long | Required positive integer up to 2⁶³ − 1 |
+| `duration_minutes` | BSON int, long, or null | Positive integer up to 2⁶³ − 1, or `null` for a point in time. Defaults to `null` |
 | `timezone` | string | Required IANA timezone used for local recurrence dates and times |
 | `repetition` | object or null | Embedded recurrence rule. Defaults to `null` |
 | `exceptions` | string[] | Up to 300 distinct local dates in `YYYY-MM-DD` form. Defaults to `[]`. Requires repetition when populated |
@@ -79,11 +79,13 @@ Events V1 uses one MongoDB document for an event or an entire repeating series. 
 | `created_at` | BSON date | UTC creation timestamp |
 | `updated_at` | BSON date | UTC last update timestamp |
 
-`EventCreate` rejects past starts. `EventUpdate.apply_to()` validates a patch against the stored `EventDB`. Omitted fields keep their values, including historical start times. Changing a start requires a current or future instant. A supplied recurrence rule replaces the previous rule. Send `repetition: null` and `exceptions: []` together when removing recurrence from an event with exclusions.
+`EventCreate` rejects past starts. `EventUpdate.apply_to()` validates a patch against the stored `EventDB`. Omitted fields keep their values, including historical start times. Changing a start requires a current or future instant. Missing duration reads as `null`, and an explicit `duration_minutes: null` clears the stored duration. A supplied recurrence rule replaces the previous rule. Send `repetition: null` and `exceptions: []` together when removing recurrence from an event with exclusions.
 
 `EventDB.to_mongo()` writes the document shape above. `EventPublic` exposes the event ID as `id` and omits the owner ID. Event writes use the authenticated owner's ID, validate newly assigned tags, and acquire the existing single-process per-user mutation lock. Series deletion cleans up Links before removing the event.
 
-The Library, tag usage and cleanup, Links, bulk operations, and account deletion all reach `events` through the shared item collection mapping. An occurrence exclusion changes the original document's `exceptions` array. The series retains its links and tag references.
+The embedded `EventRepetition` model stores `repetition_type`, an `interval` from 1 to 365 that defaults to 1, `target_day` for distinct weekly weekdays, and `until`. MongoDB stores the inclusive `until` as a local `YYYY-MM-DD` string or `null` for indefinite repetition. An occurrence exclusion modifies the original document's `exceptions` array. The series retains its links and tag references.
+
+The Library, tag usage and cleanup, Links, bulk operations, and account deletion all reach `events` through the shared item collection mapping. Events use the baseline `events_owner_tags` and `events_owner_updated_id` indexes. Tag cleanup removes the tag reference from Events before deleting the tag. Link and Event deletion verify ownership, and account deletion removes the user's dependent documents before removing the user account. Standalone MongoDB applies these writes separately, so a failed multi-collection cleanup can need a retry.
 
 #### Calculating occurrences
 
@@ -92,7 +94,7 @@ The Library, tag usage and cleanup, Links, bulk operations, and account deletion
 - The original start fixes the local anchor date and wall-clock time. Daily intervals count from that date. Weekly intervals count from its Monday-start week and include only selected weekdays. The original start appears only if it matches the rule. Monthly and yearly rules preserve the original day, skipping invalid dates such as February 31 or February 29 in a non-leap year.
 - `until` includes the given local date. `null` allows the series to continue indefinitely. `exceptions` removes specific local dates from results, including historical occurrences. A rule change can leave stored exclusions that no longer match the schedule.
 - Generated starts use the event's IANA timezone. The service skips nonexistent local times during clock changes and uses the first instant (`fold=0`) for ambiguous wall times. When the original occurrence qualifies, it keeps its stored UTC instant even if it is in the second fold. Durations are added in UTC as elapsed minutes.
-- Query bounds must be aware UTC datetimes with the start before the end. Ranges are half-open and span at most 366 days. An occurrence overlaps when its start is before the range end and its end is after the range start. The service uses the event duration to look back for already-running occurrences and jumps directly into the relevant recurrence periods.
+- Query bounds must be aware UTC datetimes with the start before the end. Ranges are half-open and span at most 366 days. An occurrence with a duration overlaps when its start is before the range end and its end is after the range start. A point has a `null` end and qualifies when its start is on or after the lower bound and before the upper bound. Only durations extend the service’s lookback for already-running occurrences.
 - The calculation checks at most 10,000 scheduled candidates per event, including candidates examined in the extra local dates used around UTC boundaries. Invalid bounds, too many candidates, and an overlapping occurrence end beyond Python's datetime range raise `ValueError`. A failed calculation returns no partial list.
 
 `is_occurrence_date(event, occurrence_date)` checks the underlying schedule, including its start, inclusive cutoff, and DST rules. It accepts a Python `date` and returns `True` for a valid date even if that date is already in `exceptions`. The API uses it to validate new exclusions and to recognize active dates during restoration. A saved stale exclusion can still be removed after a rule change. The helper also recognizes the local start date of a one-time event.

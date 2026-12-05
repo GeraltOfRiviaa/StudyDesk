@@ -95,7 +95,7 @@ class EventBase(BaseModel):
     title: EventTitle
     description: EventDescription | None = None
     start_time: UTCDateTime
-    duration_minutes: DurationMinutes
+    duration_minutes: DurationMinutes | None = None
     timezone: EventTimezone
     repetition: EventRepetition | None = None
     exceptions: Exceptions = Field(default_factory=list)
@@ -150,11 +150,11 @@ class EventDB(EventPublic):
 
 
 class EventUpdate(UpdateModel):
-    # Omit fields to keep their values. Only description and repetition accept explicit nulls.
+    # Omit fields to keep their values. An explicit null clears duration, description, or repetition.
     title: EventTitle = Field(default_factory=lambda: None)
     description: EventDescription | None = None
     start_time: UTCDateTime = Field(default_factory=lambda: None)
-    duration_minutes: DurationMinutes = Field(default_factory=lambda: None)
+    duration_minutes: DurationMinutes | None = None
     timezone: EventTimezone = Field(default_factory=lambda: None)
     repetition: EventRepetition | None = None
     exceptions: Exceptions = Field(default_factory=lambda: None)
@@ -190,7 +190,7 @@ class EventOccurrencePublic(BaseModel):
     event_id: EventObjectId
     occurrence_date: EventDate
     start_time: UTCDateTime
-    end_time: UTCDateTime
+    end_time: UTCDateTime | None
     title: EventTitle
     description: EventDescription | None
     tags: EventTags

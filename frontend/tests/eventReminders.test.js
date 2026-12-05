@@ -2,14 +2,14 @@ import assert from "node:assert/strict"
 import { setImmediate } from "node:timers/promises"
 import { test } from "node:test"
 import { QueryClient } from "@tanstack/react-query"
-import { DAY, MINUTE, REMINDER_REFRESH, describeReminders, loadReminderOccurrences, occurrenceReminders, reminderBounds } from "../src/lib/eventReminders.js"
+import { DAY, MINUTE, REMINDER_REFRESH, describeIndividualReminder, describeReminders, loadReminderOccurrences, occurrenceReminders, reminderBounds } from "../src/lib/eventReminders.js"
 import { createReminderLedger, reminderLedgerKey } from "../src/lib/reminderLedger.js"
 import { bulkDeleteMutationKey, eventScheduleMutationKey, startReminderMonitor } from "../src/lib/reminderMonitor.js"
 
 const start = Date.parse("2026-03-29T01:00:00Z")
 const iso = time => new Date(time).toISOString()
 const occurrence = (id, time, offsets = [0], extra = {}) => ({
-    event_id: id, title: id, start_time: iso(time), reminders: offsets, timezone: "Europe/Prague", ...extra,
+    event_id: id, title: id, start_time: iso(time), end_time: null, reminders: offsets, timezone: "Europe/Prague", ...extra,
 })
 const page = (items, cursor) => ({ items, hasMore: !!cursor, cursor })
 
@@ -21,12 +21,22 @@ test("schedules one-time and repeating occurrences using their UTC instants acro
     assert.deepEqual(reminders.map(({ due }) => due), [start - DAY - 60 * MINUTE, start - DAY, start - 60 * MINUTE, start, start])
     assert.equal(new Set(reminders.map(({ id }) => id)).size, 5)
     const display = input => describeReminders(occurrenceReminders([input]).slice(-1), start).description
-    assert.match(display(before), /2:00.*At event start/)
-    assert.match(display(after), /3:00.*At event start/)
-    assert.match(describeReminders(occurrenceReminders([once]), start).description, /28 days before/)
+    assert.equal(display(before), "Missed reminder. Started 1 day ago")
+    assert.equal(display(after), "Starts now")
+    assert.equal(describeReminders(occurrenceReminders([once]), start).description, "Starts in 28 days")
     assert.equal(occurrenceReminders([after])[0].id, occurrenceReminders([{ ...after, title: "Edited", timezone: "UTC" }])[0].id)
     assert.notEqual(occurrenceReminders([after])[0].id, occurrenceReminders([{ ...after, start_time: iso(start + MINUTE) }])[0].id)
     assert.deepEqual(reminderBounds(start), [start - DAY, start + 28 * DAY + REMINDER_REFRESH + 1])
+})
+
+test("relative reminder labels cross the start without changing the original delivery status", () => {
+    const reminder = { start, due: start - 25 * MINUTE }
+    assert.equal(describeIndividualReminder(reminder, reminder.due), "Starts in 25 minutes")
+    assert.equal(describeIndividualReminder(reminder, start - DAY - MINUTE), "Starts in 1 day")
+    assert.equal(describeIndividualReminder(reminder, start - 500, reminder.due), "Starts in less than a minute")
+    assert.equal(describeIndividualReminder(reminder, start + 500, reminder.due), "Started just now")
+    assert.equal(describeIndividualReminder(reminder, start + 10 * MINUTE, reminder.due), "Started 10 minutes ago")
+    assert.equal(describeIndividualReminder(reminder, start + 10 * MINUTE, start), "Missed reminder. Started 10 minutes ago")
 })
 
 test("reads every occurrence page and splits documented oversized ranges without keeping partial or overlapping records", async () => {
@@ -149,7 +159,7 @@ test("schedules a future due tick and cancels all monitoring on session abort", 
     await clock.advance(1)
     assert.equal(requests.length, 2)
     assert.equal(deliveries[0].title, "scheduled")
-    assert.match(deliveries[0].description, /Reminder due/)
+    assert.equal(deliveries[0].description, "Starts now")
     controller.abort()
     assert.equal(state.toast.signal.aborted, true)
     assert.equal(clock.timers.size, 0)

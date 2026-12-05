@@ -51,7 +51,10 @@ class EventValidationTests(unittest.TestCase):
         self.assertIsNone(event.repetition)
         self.assertEqual((event.exceptions, event.reminders, event.tags), ([], [], []))
 
-        for missing in fields:
+        without_duration = {key: value for key, value in fields.items() if key != "duration_minutes"}
+        self.assertIsNone(EventCreate.model_validate(without_duration).duration_minutes)
+        self.assertIsNone(EventCreate(**event_fields(duration_minutes=None)).duration_minutes)
+        for missing in without_duration:
             with self.subTest(missing=missing), self.assertRaises(ValidationError) as error:
                 EventCreate.model_validate({key: value for key, value in fields.items() if key != missing})
             self.assertEqual(error.exception.errors()[0]["loc"], (missing,))
@@ -215,7 +218,7 @@ class EventValidationTests(unittest.TestCase):
     def test_update_rejects_empty_unknown_and_nonnullable_fields(self):
         for patch_fields in (
             {}, {"user_id": USER_ID}, {"repetition": {"until": None}},
-            *({field: None} for field in ("title", "start_time", "duration_minutes", "timezone", "exceptions", "reminders", "tags")),
+            *({field: None} for field in ("title", "start_time", "timezone", "exceptions", "reminders", "tags")),
         ):
             with self.subTest(patch_fields=patch_fields), self.assertRaises(ValidationError):
                 EventUpdate.model_validate(patch_fields)

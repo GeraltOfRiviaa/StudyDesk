@@ -255,7 +255,7 @@ db.createCollection("events", {
   validator: {
     $jsonSchema: {
       bsonType: "object",
-      required: ["_id", "user_id", "title", "start_time", "duration_minutes", "timezone", "tags", "created_at", "updated_at"],
+      required: ["_id", "user_id", "title", "start_time", "timezone", "tags", "created_at", "updated_at"],
       additionalProperties: false,
       properties: {
         _id: { bsonType: "objectId" },
@@ -263,7 +263,9 @@ db.createCollection("events", {
         title: { bsonType: "string", minLength: 1, maxLength: 150, pattern: "\\S" },
         description: { bsonType: ["string", "null"], minLength: 1, maxLength: 600, pattern: "\\S" },
         start_time: { bsonType: "date" },
-        duration_minutes: { bsonType: ["int", "long"], minimum: 1 },
+        duration_minutes: {
+          anyOf: [{ bsonType: ["int", "long"], minimum: 1 }, { bsonType: "null" }],
+        },
         timezone: { bsonType: "string", description: "e.g. Europe/Prague" },
         repetition: {
           bsonType: ["object", "null"],

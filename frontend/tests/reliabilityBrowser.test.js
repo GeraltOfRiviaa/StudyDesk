@@ -328,11 +328,13 @@ test("shared pickers, modal cancellation, and authentication transitions in Chro
             return true
         }, selector, value, act)
         const clickText = (selector, value) => waitFor(() => text(selector, value, true), value)
-        const input = (selector, value) => evaluate((selector, value) => {
+        const input = (selector, value) => waitFor(() => evaluate((selector, value) => {
             const el = document.querySelector(selector)
+            if (!el || el.disabled) return false
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, value)
             el.dispatchEvent(new Event("input", { bubbles: true }))
-        }, selector, value)
+            return true
+        }, selector, value), selector)
         const dialogs = () => evaluate(() => document.querySelectorAll('[data-slot="dialog-content"]').length)
         const search = '[role=dialog] [aria-label="Search tags"]'
         const options = '[role=dialog] [role=option]'
@@ -416,6 +418,12 @@ test("shared pickers, modal cancellation, and authentication transitions in Chro
         await clickText("button", "Topic 0")
         await waitFor(() => text('[data-slot="dialog-title"]', "Edit Tag"), "tag detail modal")
         await assertButtonRadius(evaluate, '[role="dialog"]')
+        await click('[aria-label="Pick color"]')
+        await click('[aria-label="Blue #3b82f6"]')
+        assert.equal(await evaluate(() => document.getElementById("edit-tag-color").value), "#3b82f6")
+        await input("#edit-tag-color", "#123abc")
+        assert.equal(await evaluate(() => document.querySelector('[aria-label="Pick color"] span').style.backgroundColor), "rgb(18, 58, 188)")
+        assert.equal(await evaluate(() => !!document.querySelector('[role="dialog"] input[type="color"]')), false)
         await clickText('[role=dialog] button', "Cancel")
         await waitFor(async () => !(await dialogs()), "tag modal closed")
         await click('[role="switch"]')
@@ -1849,7 +1857,7 @@ test("Event editor saves the series and preserves the draft across exclusions an
     const fixture = makeFixture()
     fixture.authStatus = 200
     const eventId = id(1010)
-    const note = { id: id(1011), type: "note", title: "Reference note" }
+    const note = { id: id(1011), type: "note", title: "Reference note with a long title that must fit on a narrow screen" }
     const secondNote = { id: id(1012), type: "note", title: "Second reference" }
     const created = []
     const patches = []
@@ -1932,6 +1940,7 @@ test("Event editor saves the series and preserves the draft across exclusions an
         const title = `${dialog} input[name="title"]`
         const zone = `${dialog} select[id$="-zone"]`
         const button = `${dialog} button`
+        const parts = '[data-slot="field-popover"]'
         const click = (selector, label) => waitFor(() => evaluate((selector, label) => {
             const elements = [...document.querySelectorAll(selector)].filter(el => el.getClientRects().length)
             const element = label === null ? elements[0] : elements.find(el => el.textContent.trim() === label)
@@ -1966,15 +1975,42 @@ test("Event editor saves the series and preserves the draft across exclusions an
         await click(button, "Create")
         await text("Enter a title of 1 to 150 characters.")
         await waitFor(() => evaluate(() => document.documentElement.classList.contains("light")), "light theme")
+        assert.deepEqual(await evaluate(dialog => [getComputedStyle(document.documentElement).colorScheme,
+            getComputedStyle(document.querySelector(`${dialog} .overflow-y-auto.flex-1`)).scrollbarWidth], dialog), ["light", "thin"])
         await fill(title, "Study session")
         await fill(zone, "Europe/Prague")
         await fill(`${dialog} input[name="date"]`, "2099-06-29")
-        await fill(`${dialog} input[name="time"]`, "10:30")
+        await click(`${dialog} [aria-label="Choose start date"]`)
+        const selectedDay = '[data-slot="calendar"] [data-day="2099-06-29"] button'
+        await waitFor(() => evaluate(selector => {
+            const day = document.querySelector(selector)
+            if (!day) return false
+            day.focus()
+            return document.activeElement === day
+        }, selectedDay), "calendar day focused")
+        await command("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 })
+        await command("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 })
+        await waitFor(() => evaluate(() => document.activeElement?.closest("[data-day]")?.getAttribute("data-day") === "2099-06-30"), "calendar moves to the next day by keyboard")
+        const space = { key: " ", code: "Space", windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 }
+        await command("Input.dispatchKeyEvent", { ...space, type: "keyDown", text: " " })
+        await command("Input.dispatchKeyEvent", { ...space, type: "keyUp" })
+        await waitFor(() => evaluate(dialog => document.querySelector(`${dialog} input[name="date"]`).value === "2099-06-30", dialog), "keyboard date selection")
+        await fill(`${dialog} input[name="date"]`, "2099-06-29")
+        await fill(`${dialog} input[name="time"]`, "9:30")
+        await click(button, "Create")
+        await text("Enter a 24-hour time in HH:mm format.")
+        assert.equal(await evaluate(dialog => document.querySelector(`${dialog} input[name="time"]`).value, dialog), "9:30")
+        await click(`${dialog} [aria-label="Choose start time"]`)
+        await fill(`${parts} input[id$="-hours"]`, "10")
+        await fill(`${parts} input[id$="-minutes"]`, "30")
+        await click(`${parts} button`, "Done")
+        await text("No duration")
+        assert.equal(await evaluate(() => !!document.querySelector('[aria-label="Calculated end"]')), false)
         await click(`${dialog} button[aria-label^="Duration,"]`)
-        await fill('input[name="duration.days"]', "1")
-        await fill('input[name="duration.hours"]', "2")
-        await fill('input[name="duration.minutes"]', "15")
-        await click("button", "Done")
+        await fill(`${parts} input[id$="-days"]`, "1")
+        await fill(`${parts} input[id$="-hours"]`, "2")
+        await fill(`${parts} input[id$="-minutes"]`, "15")
+        await click(`${parts} button`, "Done")
         await text("1 d 2 h 15 min")
 
         await click(`${dialog} [data-slot="switch"]`)
@@ -1983,13 +2019,22 @@ test("Event editor saves the series and preserves the draft across exclusions an
         await click(`${dialog} [aria-label="Wednesday"]`)
         await fill(`${dialog} input[name="repeat.interval"]`, "2")
         await fill(`${dialog} select[name="repeat.end"]`, "until")
+        await fill(`${dialog} input[name="repeat.until"]`, "2099-06-29")
+        await click(`${dialog} [aria-label="Choose until date"]`)
+        await waitFor(() => evaluate(() => document.querySelector('[data-slot="calendar"] [data-day="2099-06-28"] button')?.disabled), "cutoff picker disables dates before start")
+        await click('[data-slot="calendar"] [data-day="2099-06-29"] button')
         await fill(`${dialog} input[name="repeat.until"]`, "2099-07-14")
         await text("Repeats every 2 weeks on Monday and Wednesday")
 
         await fill(`${dialog} select[id$="-reminder"]`, "0")
-        await fill(`${dialog} select[id$="-reminder"]`, "custom")
-        await fill(`${dialog} input[id$="-custom"]`, "75")
-        await click(button, "Add")
+        await click(button, "Custom offset")
+        await fill(`${parts} input[id$="-hours"]`, "0")
+        await click(`${parts} button`, "Done")
+        await waitFor(() => evaluate(parts => document.querySelector(parts)?.textContent.includes("This reminder is already set."), parts),
+            "custom zero cannot duplicate the at-start preset")
+        await fill(`${parts} input[id$="-hours"]`, "1")
+        await fill(`${parts} input[id$="-minutes"]`, "15")
+        await click(`${parts} button`, "Done")
         await text("75 minutes before")
         await fill(`${dialog} [aria-label="Search tags"]`, "Late tag")
         await click(`${dialog} [role="option"]`, "Late tag")
@@ -2018,6 +2063,7 @@ test("Event editor saves the series and preserves the draft across exclusions an
         await waitFor(() => evaluate(() => document.documentElement.classList.contains("dark")), "dark theme")
         await click("button", "Study session")
         await text("Saved schedule in Europe/Prague")
+        await text(note.title)
         assert.equal(await evaluate(dialog => {
             const popup = document.querySelector(dialog)
             const body = popup.querySelector(".overflow-y-auto.flex-1")
@@ -2025,9 +2071,12 @@ test("Event editor saves the series and preserves the draft across exclusions an
             const before = footer.getBoundingClientRect()
             body.scrollTop = body.scrollHeight
             const after = footer.getBoundingClientRect()
-            return popup.getBoundingClientRect().width <= innerWidth && body.scrollWidth <= body.clientWidth &&
+            return getComputedStyle(document.documentElement).colorScheme === "dark" && getComputedStyle(body).scrollbarWidth === "thin" &&
+                popup.getBoundingClientRect().width <= innerWidth && body.scrollWidth <= body.clientWidth &&
                 body.scrollTop > 0 && before.top === after.top && after.bottom <= innerHeight
         }, dialog), true)
+        assert.deepEqual(await evaluate(dialog => [...document.querySelectorAll(`${dialog} [data-slot="field-description"].sr-only`)]
+            .map(help => help.offsetWidth), dialog), [1, 1])
         await fill(title, "Edited series")
         await fill(zone, "UTC")
         await waitFor(() => evaluate(dialog => document.querySelector(`${dialog} input[name="time"]`).value.startsWith("08:30"), dialog), "timezone keeps the original instant")
@@ -2035,6 +2084,8 @@ test("Event editor saves the series and preserves the draft across exclusions an
         await click(button, "Exclude")
         await text("2099-06-30 is not an occurrence")
         await fill(`${dialog} input[id$="-date"]:not([name])`, "2099-06-29")
+        await click(`${dialog} [aria-label="Choose occurrence date"]`)
+        await click('[data-slot="calendar"] [data-day="2099-06-29"] button')
         await click(button, "Exclude")
         await click(`${dialog} [aria-label="Restore 2099-06-29"]`)
         await waitFor(() => exceptions.length === 3 && saved.exceptions.length === 0, "exclusion restored")
@@ -2059,6 +2110,42 @@ test("Event editor saves the series and preserves the draft across exclusions an
         assert.equal(deleted, 1)
         assert.equal(links.length, 0)
 
+        const historicalStart = "2025-10-26T01:30:21.123Z"
+        saved = { ...created[0], id: eventId, title: "Historical appointment", start_time: historicalStart,
+            duration_minutes: null, repetition: null, reminders: [], exceptions: [], created_at: stamp, updated_at: stamp }
+        await command("Page.reload")
+        await click("button", "Historical appointment")
+        await text("No duration")
+        await fill(zone, "America/New_York")
+        await waitFor(() => evaluate(dialog => {
+            const form = document.querySelector(dialog)
+            return form.querySelector('input[name="date"]').value === "2025-10-25" &&
+                form.querySelector('input[name="time"]').value === "21:30"
+        }, dialog), "historical timezone change crosses a local date boundary")
+        await click(button, "Save changes")
+        await closed()
+        assert.deepEqual(patches.at(-1), { timezone: "America/New_York" })
+        assert.equal(saved.start_time, historicalStart)
+
+        await click("button", "Historical appointment")
+        await click(`${dialog} button[aria-label="Duration, No duration"]`)
+        await fill(`${parts} input[id$="-minutes"]`, "30")
+        await click(`${parts} button`, "Done")
+        await text("Calculated end")
+        await click(button, "Save changes")
+        await closed()
+        assert.deepEqual(patches.at(-1), { duration_minutes: 30 })
+
+        await click("button", "Historical appointment")
+        await click(`${dialog} button[aria-label="Duration, 30 min"]`)
+        await click(`${parts} button`, "Remove duration")
+        await text("No duration")
+        assert.equal(await evaluate(() => !!document.querySelector('[aria-label="Calculated end"]')), false)
+        await click(button, "Save changes")
+        await closed()
+        assert.deepEqual(patches.at(-1), { duration_minutes: null })
+        assert.equal(saved.start_time, historicalStart)
+
         uncertainCreate = true
         await click('button[aria-label="Add item"]')
         await click('[role="menuitem"]', "Event")
@@ -2072,6 +2159,7 @@ test("Event editor saves the series and preserves the draft across exclusions an
             document.querySelector(`${dialog} button[type="submit"]`).disabled,
         ], dialog, title), ["Unconfirmed draft", true])
         assert.equal(created.length, 2)
+        assert.equal(created.at(-1).duration_minutes, null)
         assert.equal(linkWrites.length, 3)
     })
 })
@@ -2090,7 +2178,7 @@ test("Event reminders wait for complete pages, open the editor, and recover afte
     let holdPage = true, releasePage, returned = 0, patches = 0
     let saved = {
         id: eventId, title: "Math exam", description: "", tags: [], reminders: [40320],
-        start_time: new Date(Date.now() + duration - 4 * minute).toISOString(), duration_minutes: 1500,
+        start_time: new Date(Date.now() + duration - 4 * minute).toISOString(), duration_minutes: null, end_time: null,
         timezone: "Europe/Prague", repetition: null, exceptions: [], created_at: stamp, updated_at: stamp,
     }
     let extra
@@ -2157,16 +2245,18 @@ test("Event reminders wait for complete pages, open the editor, and recover afte
         holdPage = false
         releasePage()
         await waitFor(async () => await delivered() === 1, "visible missed reminder")
-        assert.match(await evaluate(selector => document.querySelector(selector)?.textContent, toastSelector), /Missed reminder.*28 days before/)
+        assert.match(await evaluate(selector => document.querySelector(selector)?.textContent, toastSelector), /Missed reminder.*Starts in 28 days/)
         await click(`${toastSelector} button`, "Open Event")
         await waitFor(() => evaluate(selector => document.querySelector(selector)?.value === "Math exam", `${dialog} input[name="title"]`), "Event modal from reminder")
 
         await fill(`${dialog} input[name="title"]`, "Updated exam")
-        await fill(`${dialog} select[id$="-reminder"]`, "custom")
-        const custom = `${dialog} input[id$="-custom"]`
-        await waitFor(() => evaluate(selector => !!document.querySelector(selector), custom), "custom reminder control")
-        await fill(custom, "40319")
-        await click(`${dialog} button`, "Add")
+        await click(`${dialog} button`, "Custom offset")
+        const parts = '[data-slot="field-popover"]'
+        await waitFor(() => evaluate(selector => !!document.querySelector(selector), `${parts} input[id$="-days"]`), "custom reminder control")
+        await fill(`${parts} input[id$="-days"]`, "27")
+        await fill(`${parts} input[id$="-hours"]`, "23")
+        await fill(`${parts} input[id$="-minutes"]`, "59")
+        await click(`${parts} button`, "Done")
         await click(`${dialog} button`, "Save changes")
         await waitFor(() => patches === 1, "Event schedule update")
         await waitFor(() => evaluate(selector => !document.querySelector(selector), dialog), "Event modal closed after save")
@@ -2192,6 +2282,13 @@ test("Event reminders wait for complete pages, open the editor, and recover afte
             document.dispatchEvent(new Event("visibilitychange"))
         })
         await waitFor(async () => await hasToast("While away") && await delivered() === 3, "missed reminder on return")
+        assert.match(await evaluate(selector => document.querySelector(selector)?.textContent, toastSelector), /Started 3 minutes ago/)
+        await evaluate(() => {
+            const readClock = Date.now.bind(Date)
+            Date.now = () => readClock() + 120_000
+        })
+        await waitFor(() => evaluate(selector => document.querySelector(selector)?.textContent.includes("Started 5 minutes ago"), toastSelector),
+            "relative text updates while the reminder is visible")
         await evaluate(() => window.reliabilitySession.logout())
         await waitFor(() => evaluate(() => location.pathname === "/login"), "session logout")
         assert.equal(await hasToast("While away"), false)

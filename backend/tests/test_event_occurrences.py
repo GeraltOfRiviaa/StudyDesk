@@ -51,6 +51,16 @@ class EventOccurrenceTests(unittest.TestCase):
         self.assertEqual(get_occurrences(saved, utc(2026, 1, 3, 11), utc(2026, 1, 3, 12)), [])
         self.assertEqual(dates(get_occurrences(saved, utc(2026, 1, 3, 10), utc(2026, 1, 3, 11))), [date(2026, 1, 3)])
 
+    def test_point_occurrences_respect_both_boundaries_and_repeat_across_dst(self):
+        start = utc(2026, 3, 28, 7, 30)
+        saved = event(start, timezone="Europe/Prague", duration_minutes=None, repetition={"repetition_type": "daily"})
+        next_start = utc(2026, 3, 29, 6, 30)
+        self.assertEqual(get_occurrences(saved, start - timedelta(minutes=1), start), [])
+        self.assertEqual(get_occurrences(saved, start, next_start), [EventOccurrence(str(EVENT_ID), date(2026, 3, 28), start, None)])
+        self.assertEqual(get_occurrences(saved, start + timedelta(microseconds=1), next_start + timedelta(minutes=1)), [
+            EventOccurrence(str(EVENT_ID), date(2026, 3, 29), next_start, None),
+        ])
+
     def test_daily_interval_is_anchored_and_until_is_inclusive(self):
         saved = event(utc(2026, 1, 1, 9), repetition={
             "repetition_type": "daily", "interval": 3, "until": "2026-01-10",

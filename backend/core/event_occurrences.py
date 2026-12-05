@@ -19,7 +19,7 @@ class EventOccurrence:
     event_id: str
     occurrence_date: date
     start_time: datetime
-    end_time: datetime
+    end_time: datetime | None
 
 
 def validate_occurrence_range(range_start: datetime, range_end: datetime) -> tuple[datetime, datetime]:
@@ -41,9 +41,11 @@ def get_occurrences(event: EventPublic, range_start: datetime, range_end: dateti
 
     # CP1 permits BSON-sized durations. Compare integer minutes before constructing a timedelta.
     duration_minutes = event.duration_minutes
-    lookback_start = _UTC_MIN
-    if duration_minutes <= (range_start - _UTC_MIN) // _MINUTE:
-        lookback_start = range_start - duration_minutes * _MINUTE
+    lookback_start = range_start
+    if duration_minutes is not None:
+        lookback_start = _UTC_MIN
+        if duration_minutes <= (range_start - _UTC_MIN) // _MINUTE:
+            lookback_start = range_start - duration_minutes * _MINUTE
     earliest_start = max(lookback_start, event.start_time)
     if earliest_start >= range_end:
         return []
@@ -63,6 +65,10 @@ def get_occurrences(event: EventPublic, range_start: datetime, range_end: dateti
             continue
         start = _start_on_date(event.start_time, local_start, candidate)
         if start is None or not earliest_start <= start < range_end:
+            continue
+        # A point qualifies by its start alone, including exactly at the lower bound.
+        if duration_minutes is None:
+            occurrences.append(EventOccurrence(event.id, candidate, start, None))
             continue
         if duration_minutes > (_UTC_MAX - start) // _MINUTE:
             raise ValueError("occurrence end time is outside the supported datetime range")

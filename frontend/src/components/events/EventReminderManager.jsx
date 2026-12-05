@@ -4,6 +4,7 @@ import { api } from "@/api/client"
 import { fetchEventOccurrences } from "@/api/eventsApi"
 import { useUser } from "@/context/AuthContext"
 import { useItemModal } from "@/context/ItemsModalContext"
+import { describeIndividualReminder } from "@/lib/eventReminders"
 import { startReminderMonitor } from "@/lib/reminderMonitor"
 import { toast } from "@/lib/toast"
 
@@ -11,6 +12,8 @@ function presentReminder(details, { signal, onPresented, onClose }, openEvent) {
     return new Promise(resolve => {
         if (signal.aborted) { resolve(false); return }
         const { eventId, title, description } = details
+        let relativeTimer
+        let displayedText = description
         const id = toast.add({
             title, description, type: "info", timeout: 8_000,
             actionProps: eventId ? {
@@ -21,12 +24,26 @@ function presentReminder(details, { signal, onPresented, onClose }, openEvent) {
                 onPresented: () => {
                     if (onPresented()) {
                         clearTimeout(deadline)
+                        if (eventId) {
+                            // Keep the delivery status fixed while the relative start label moves with the clock.
+                            const deliveredAt = Date.now()
+                            const refreshText = () => {
+                                const next = describeIndividualReminder(details, Date.now(), deliveredAt)
+                                if (next !== displayedText) {
+                                    displayedText = next
+                                    toast.update(id, { description: next })
+                                }
+                            }
+                            refreshText()
+                            relativeTimer = setInterval(refreshText, 1_000)
+                        }
                         resolve(true)
                     } else close()
                 },
             },
             onClose: () => {
                 clearTimeout(deadline)
+                clearInterval(relativeTimer)
                 signal.removeEventListener("abort", close)
                 onClose()
                 resolve(false)
