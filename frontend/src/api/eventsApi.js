@@ -27,3 +27,13 @@ export function excludeOccurrence(id, date, { signal } = {}) {
 export function restoreOccurrence(id, date, { signal } = {}) {
     return api(exceptionPath(id, date), { method: "DELETE", signal })
 }
+
+export async function fetchEventOccurrences({ rangeStart, rangeEnd, cursor, signal }) {
+    const params = new URLSearchParams({ range_start: rangeStart, range_end: rangeEnd, limit: "250" })
+    if (cursor) params.set("cursor", cursor)
+    const response = await api(`/events/occurrences?${params}`, { signal, cache: "no-store", responseType: "response" })
+    const more = response.headers.get("X-Has-More")
+    const items = await response.json()
+    if (!Array.isArray(items) || !["true", "false"].includes(more)) throw new Error("Invalid occurrence page")
+    return { items, hasMore: more === "true", cursor: response.headers.get("X-Next-Cursor") }
+}

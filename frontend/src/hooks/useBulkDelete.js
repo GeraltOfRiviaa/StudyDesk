@@ -3,10 +3,12 @@ import { toast } from "@/lib/toast"
 import { bulkDeleteItems, bulkDeleteTags, bulkErrorDescription } from "@/api/bulkApi"
 import { useUser } from "@/context/AuthContext"
 import { bulkDeleteFeedback } from "@/lib/bulkFeedback"
+import { bulkDeleteMutationKey } from "@/lib/reminderMonitor"
 
 export function useBulkDelete(onDeleteSettled) {
     const { session } = useUser()
     return useMutation({
+        mutationKey: bulkDeleteMutationKey(session),
         mutationFn: ({ items }) => items[0]?.type === "tag"
             ? bulkDeleteTags(items, { signal: session.signal })
             : bulkDeleteItems({ items, signal: session.signal }),

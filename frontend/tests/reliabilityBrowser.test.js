@@ -37,10 +37,11 @@ function makeFixture() {
         const url = new URL(req.url, "http://fixture")
         if (!url.pathname.startsWith("/fixture-api/")) return next()
         const route = url.pathname.slice("/fixture-api".length)
-        fixture.requests.push({ route, cursor: url.searchParams.get("cursor"), owner: fixture.owner, method: req.method })
-        function send(data, status = 200) {
+        const reminderCheck = route === "/auth/user" && req.headers["cache-control"] === "no-cache"
+        fixture.requests.push({ route, cursor: url.searchParams.get("cursor"), owner: fixture.owner, method: req.method, reminderCheck })
+        function send(data, status = 200, headers = {}) {
             if (res.destroyed) return
-            res.writeHead(status, { "Content-Type": "application/json" })
+            res.writeHead(status, { "Content-Type": "application/json", ...headers })
             res.end(JSON.stringify(data))
         }
         if (route === "/auth/user") {
@@ -48,7 +49,7 @@ function makeFixture() {
             const result = authStatus === 200
                 ? { id: id(owner === "alice" ? 901 : 902), username: owner, email: owner + "@example.com", created_at: stamp }
                 : { detail: "Fixture status" }
-            if (!fixture.holdChecks) return send(result, authStatus)
+            if (!fixture.holdChecks || reminderCheck) return send(result, authStatus)
             const check = { closed: false, release: () => send(result, authStatus) }
             res.on("close", () => { check.closed = true })
             fixture.heldChecks.push(check)
@@ -68,6 +69,7 @@ function makeFixture() {
             return send(null, 204)
         }
         if (route === "/library") return send({ items: [note(fixture.owner)], has_more: false })
+        if (route === "/events/occurrences") return send([], 200, { "X-Has-More": "false" })
         if (route.startsWith("/fixture-protected/")) {
             const name = route.split("/").at(-1)
             fixture.probes.set(name, () => send({ detail: name }, 401))
@@ -348,7 +350,7 @@ test("shared pickers, modal cancellation, and authentication transitions in Chro
             await click('[role=dialog] [data-slot="dialog-close"]')
             await waitFor(async () => !(await dialogs()), "closed filter dialog")
         }
-        const authChecks = () => fixture.requests.filter(request => request.route === "/auth/user").length
+        const authChecks = () => fixture.requests.filter(request => request.route === "/auth/user" && !request.reminderCheck).length
         const startProbe = async name => {
             await evaluate(name => {
                 window.reliabilityProbes ??= {}
@@ -2071,5 +2073,130 @@ test("Event editor saves the series and preserves the draft across exclusions an
         ], dialog, title), ["Unconfirmed draft", true])
         assert.equal(created.length, 2)
         assert.equal(linkWrites.length, 3)
+    })
+})
+
+test("Event reminders wait for complete pages, open the editor, and recover after inactivity in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
+    timeout: 90_000,
+}, async () => {
+    const fixture = makeFixture()
+    fixture.authStatus = 200
+    const minute = 60_000
+    const duration = 28 * 24 * 60 * minute
+    const eventId = id(1110)
+    const eventPath = `/events/${eventId}`
+    const queries = []
+    let holdPage = true, releasePage, returned = 0, patches = 0
+    let saved = {
+        id: eventId, title: "Math exam", description: "", tags: [], reminders: [40320],
+        start_time: new Date(Date.now() + duration - 4 * minute).toISOString(), duration_minutes: 1500,
+        timezone: "Europe/Prague", repetition: null, exceptions: [], created_at: stamp, updated_at: stamp,
+    }
+    let extra
+
+    function middleware(req, res, next) {
+        const url = new URL(req.url, "http://fixture")
+        const route = url.pathname.slice("/fixture-api".length)
+        function send(data, headers = {}) {
+            if (res.destroyed) return
+            res.writeHead(200, { "Content-Type": "application/json", ...headers })
+            res.end(JSON.stringify(data))
+        }
+        if (route === "/events/occurrences") {
+            queries.push(Object.fromEntries(url.searchParams))
+            const occurrence = { ...saved, event_id: eventId, is_repeating: false }
+            if (!url.searchParams.has("cursor")) return send([occurrence], { "X-Has-More": "true", "X-Next-Cursor": "second" })
+            const finish = () => { returned++; send(extra ? [extra] : [], { "X-Has-More": "false" }) }
+            if (holdPage) { releasePage = finish; return }
+            return finish()
+        }
+        if (route === eventPath && req.method === "GET") return send(saved)
+        if (route === eventPath && req.method === "PATCH") {
+            void (async () => {
+                let body = ""
+                for await (const chunk of req) body += chunk
+                saved = { ...saved, ...JSON.parse(body) }
+                patches++
+                send(saved)
+            })()
+            return
+        }
+        return fixture.middleware(req, res, next)
+    }
+
+    await withReliabilityBrowser(middleware, async ({ command, evaluate }, libraryUrl) => {
+        const toastSelector = '[data-slot="toast"]:not([data-ending-style])'
+        const dialog = '[data-slot="dialog-content"]'
+        const ledgerKey = `studydesk:event-reminders:delivered:v1:${id(901)}`
+        const delivered = () => evaluate(key => JSON.parse(localStorage.getItem(key) ?? "[]").length, ledgerKey)
+        const hasToast = name => evaluate((selector, name) => [...document.querySelectorAll(selector)].some(el =>
+            el.querySelector('[data-slot="toast-title"]')?.textContent === name), toastSelector, name)
+        const click = (selector, label) => waitFor(() => evaluate((selector, label) => {
+            const element = [...document.querySelectorAll(selector)].find(el =>
+                el.getClientRects().length && !el.disabled && (label == null || el.textContent.trim() === label))
+            if (!element) return false
+            element.click()
+            return true
+        }, selector, label), label ?? selector)
+        const fill = (selector, value) => evaluate((selector, value) => {
+            const element = document.querySelector(selector)
+            if (element instanceof HTMLSelectElement) element.value = value
+            else Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(element, value)
+            element.dispatchEvent(new Event(element.tagName === "SELECT" ? "change" : "input", { bubbles: true }))
+        }, selector, value)
+
+        await command("Page.navigate", { url: libraryUrl })
+        await waitFor(() => releasePage, "second occurrence page")
+        assert.equal(await hasToast("Math exam"), false)
+        assert.equal(await delivered(), 0)
+        assert.equal(queries[0].range_start, queries[1].range_start)
+        assert.equal(queries[0].range_end, queries[1].range_end)
+        assert.equal(queries[1].limit, "250")
+        assert.ok(Date.parse(queries[0].range_end) > Date.parse(saved.start_time))
+        holdPage = false
+        releasePage()
+        await waitFor(async () => await delivered() === 1, "visible missed reminder")
+        assert.match(await evaluate(selector => document.querySelector(selector)?.textContent, toastSelector), /Missed reminder.*28 days before/)
+        await click(`${toastSelector} button`, "Open Event")
+        await waitFor(() => evaluate(selector => document.querySelector(selector)?.value === "Math exam", `${dialog} input[name="title"]`), "Event modal from reminder")
+
+        await fill(`${dialog} input[name="title"]`, "Updated exam")
+        await fill(`${dialog} select[id$="-reminder"]`, "custom")
+        const custom = `${dialog} input[id$="-custom"]`
+        await waitFor(() => evaluate(selector => !!document.querySelector(selector), custom), "custom reminder control")
+        await fill(custom, "40319")
+        await click(`${dialog} button`, "Add")
+        await click(`${dialog} button`, "Save changes")
+        await waitFor(() => patches === 1, "Event schedule update")
+        await waitFor(() => evaluate(selector => !document.querySelector(selector), dialog), "Event modal closed after save")
+        await waitFor(async () => await hasToast("Updated exam") && await delivered() === 2, "new offset delivered after edit")
+        assert.deepEqual(saved.reminders, [40320, 40319])
+
+        const beforeReload = returned
+        await command("Page.reload")
+        await waitFor(() => returned > beforeReload, "schedule refreshed after reopening")
+        await waitFor(() => evaluate(() => [...document.querySelectorAll('h1')].some(el => el.textContent === 'Library')), "Library after reload")
+        assert.equal(await hasToast("Updated exam"), false)
+        assert.equal(await delivered(), 2)
+
+        await evaluate(() => {
+            Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+            document.dispatchEvent(new Event("visibilitychange"))
+        })
+        extra = { ...saved, event_id: id(1111), title: "While away", start_time: new Date(Date.now() - 3 * minute).toISOString(), reminders: [0] }
+        await evaluate(() => window.dispatchEvent(new Event("focus")))
+        assert.equal(await hasToast("While away"), false)
+        await evaluate(() => {
+            delete document.visibilityState
+            document.dispatchEvent(new Event("visibilitychange"))
+        })
+        await waitFor(async () => await hasToast("While away") && await delivered() === 3, "missed reminder on return")
+        await evaluate(() => window.reliabilitySession.logout())
+        await waitFor(() => evaluate(() => location.pathname === "/login"), "session logout")
+        assert.equal(await hasToast("While away"), false)
+        const afterLogout = returned
+        await evaluate(() => window.dispatchEvent(new Event("focus")))
+        assert.equal(returned, afterLogout)
     })
 })

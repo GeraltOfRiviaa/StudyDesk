@@ -1,9 +1,9 @@
 import { Temporal } from "@js-temporal/polyfill"
 import * as z from "zod"
+import { MAX_EVENT_REMINDERS, MAX_REMINDER_MINUTES } from "./eventReminders.js"
 
 export const MAX_EVENT_EXCLUSIONS = 300
-export const MAX_EVENT_REMINDERS = 5
-export const MAX_REMINDER_MINUTES = 40320
+export { MAX_EVENT_REMINDERS, MAX_REMINDER_MINUTES }
 export const WEEKDAYS = [
     ["mo", "Monday"], ["tu", "Tuesday"], ["we", "Wednesday"], ["th", "Thursday"],
     ["fr", "Friday"], ["sa", "Saturday"], ["su", "Sunday"],

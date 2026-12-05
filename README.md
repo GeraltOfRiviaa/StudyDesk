@@ -169,7 +169,7 @@ The editor shows the start and calculated end in the event’s timezone. Changin
 
 Edits apply to the whole series. The exclusion controls act on the saved schedule while other edits stay in the draft. Restore works for saved dates that no longer match the rule. Turning off repetition asks before clearing saved exclusions. The Delete button removes the entire series and its links after confirmation.
 
-The editor can save five distinct reminder offsets. Reminder delivery is scheduled for a later checkpoint. See the [Events API and editor behavior](docs/Database%20Queries.md#events).
+The editor can save five distinct reminder offsets. While StudyDesk is open and signed in, it shows due reminders in the app. Returning to the app can catch up on undelivered reminders from the past 24 hours. See the [Events API, editor, and reminder behavior](docs/Database%20Queries.md#events).
 
 ### Forms API
 
@@ -273,7 +273,7 @@ b2C8Rr6hs
 
 ## Project status
 
-The app supports password authentication, the Library, Notes, Files, Forms, Events, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. In the Library, Files support upload, preview, and download. Forms support question editing, timed and untimed tests, detailed results, attempt history, statistics, and result resets. The Event editor supports recurrence rules, exclusions, and reminder configuration. Reminder delivery, the calendar, configurable Dashboard containers, and Google sign-in are planned. See the [Events API](docs/Database%20Queries.md#events), [audit reconciliation](docs/technical-audit-reconciliation.md), and [progress journal](docs/progress.md).
+The app supports password authentication, the Library, Notes, Files, Forms, Events, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. In the Library, Files support upload, preview, and download. Forms support question editing, timed and untimed tests, detailed results, attempt history, statistics, and result resets. Events support recurrence, exclusions, and in-app reminders. The Calendar View is planned for the Containers stage. Configurable Dashboard containers and Google sign-in are also planned. See the [Events API](docs/Database%20Queries.md#events), [audit reconciliation](docs/technical-audit-reconciliation.md), and [progress journal](docs/progress.md).
 
 
 

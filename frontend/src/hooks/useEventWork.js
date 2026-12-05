@@ -5,6 +5,7 @@ import { getItemLinks } from "@/api/linkApi"
 import { useUser } from "@/context/AuthContext"
 import { useItemModal } from "@/context/ItemsModalContext"
 import { useModalWork } from "@/hooks/useModalWork"
+import { eventScheduleMutationKey } from "@/lib/reminderMonitor"
 
 export const eventKey = (userId, id, part) => ["events", userId, id, part]
 export const getEventLinks = (id, options) => getItemLinks("event", id, options)
@@ -21,11 +22,12 @@ export function useEventQuery(id, part) {
 }
 
 export function useEventWork() {
+    const { session } = useUser()
     const { signal, write } = useModalWork()
     const lock = useRef(false)
     const [working, setWorking] = useState(false)
     const isWorking = useCallback(() => lock.current, [])
-    const mutation = useMutation({ mutationFn: write, retry: false, networkMode: "always" })
+    const mutation = useMutation({ mutationKey: eventScheduleMutationKey(session), mutationFn: write, retry: false, networkMode: "always" })
 
     async function run(task) {
         if (signal.aborted || lock.current) return false

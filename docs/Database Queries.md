@@ -75,6 +75,15 @@ The unified `GET /library` includes Events by default and accepts `collections=e
 
 The editor uses the shared account-scoped refresh lifecycle for Library and tag queries. The Event document remains the source of recurrence rules, exclusions, and reminder offsets.
 
+#### In-app reminders
+
+1. The authenticated layout starts one reminder monitor per tab. It uses `GET /events/occurrences` and verifies the active account before and after the full paginated read. The monitor checks a window from 24 hours ago through 28 days and five minutes ahead. It subtracts each offset from the occurrence's UTC start, using the Event timezone only to display the start. Repeating events, DST, and exclusions use the server's calculated schedule.
+2. The monitor checks at the next known due time or after five minutes, whichever comes first. It also checks on return to a visible tab, reconnect, clock correction, or settlement of a relevant Event write. A documented calculation-limit response can split the window into smaller ranges at least one day long. One refresh uses up to 100 occurrence requests and a 30-second deadline for its reads. On failure it discards incomplete data and retries with a delay from 30 seconds up to five minutes.
+3. StudyDesk shows one reminder toast at a time. Three or more due reminders share a summary. Reminders more than one minute late are labeled missed. An individual toast opens the Event editor. The monitor records delivery only when the toast enters the viewport and clears its work on logout or session expiration.
+4. The browser keeps delivery IDs per account for seven days. The ID combines the Event ID, UTC occurrence start, offset, and due time. Web Locks help tabs in the same browser deliver a reminder once. Browsers without Web Locks use the focused tab and check shared storage. If storage is unavailable, deduplication lasts for the active tab session. Auth changes made outside StudyDesk are detected on the next verified refresh.
+
+Delivery requires an open, signed-in, visible StudyDesk tab and a reachable API. Reopening StudyDesk can recover missed reminders from the previous 24 hours. The Calendar View belongs to the future Containers stage.
+
 ## Forms (planned)
 
 - **F1** Show everything of that type (tag or not)
