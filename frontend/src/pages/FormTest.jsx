@@ -84,7 +84,7 @@ function TestPage({ id, session, location }) {
     }
 
     return (
-        <section className="h-full overflow-y-auto [scrollbar-color:var(--border)_transparent]" aria-busy={working}>
+        <section data-form-scroll className="h-full overflow-y-auto [scrollbar-color:var(--border)_transparent]" aria-busy={working}>
             <div className="mx-auto flex min-h-full max-w-3xl flex-col gap-4 p-2 sm:p-6">
                 <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 bg-background pb-3">
                     <BackButton />

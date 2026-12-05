@@ -122,8 +122,9 @@ export function FormResultReview({ result, heading, retry }) {
     useLayoutEffect(() => {
         if (!movingFocus.current) return
         movingFocus.current = false
-        panel.current?.focus()
-        panel.current?.scrollIntoView({ block: "start" })
+        // Move keyboard focus without scrolling the document and clipping the app navigation.
+        panel.current?.focus({ preventScroll: true })
+        panel.current?.closest("[data-form-scroll]")?.scrollTo({ top: 0 })
     }, [details])
 
     function switchView() {
@@ -133,7 +134,7 @@ export function FormResultReview({ result, heading, retry }) {
 
     return (
         <section ref={panel} tabIndex={-1} aria-labelledby={titleId}
-            className="scroll-mt-24 space-y-5 focus:outline-none sm:space-y-7">
+            className="space-y-5 focus:outline-none sm:space-y-7">
             {details ? <ResultDetails questions={result.questions} titleId={titleId} />
                 : <ResultSummary result={result} heading={heading} titleId={titleId} />}
             <div className="flex flex-wrap justify-center gap-2 sm:gap-4">

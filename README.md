@@ -181,12 +181,10 @@ If a metadata update returns `503`, reload the form before retrying. MongoDB may
 
 Send an authenticated `POST /forms/{form_id}/attempts` without a request body. An owned, nonempty form returns `201` with `attempt_id`, `form_id`, `title`, `description`, `questions_version`, `started_at`, `deadline`, `expires_at`, and the shuffled `questions`. Question and option IDs stay stable. The attempt includes only question IDs, titles, input types, and options with their IDs, answer text, and optional descriptions.
 
-- Timed attempts return a `deadline` for the client timer and an `expires_at` 10 seconds later for submission. The future client timer will trigger automatic submission at the deadline.
+- Timed attempts return a `deadline` for the client countdown and an `expires_at` 10 seconds later for submission. The test page submits automatically when the countdown ends.
 - Untimed attempts return `deadline: null` and expire 24 hours after starting. Metadata edits leave the stored times for existing attempts intact.
 - Starting an empty form returns `409`. Missing or foreign-owned forms return `404`. An unconfirmed attempt write returns `503`. A retry starts a new attempt, and any earlier unconfirmed write ages out.
 - Attempts are temporary. MongoDB removes expired attempts, and form or account deletion removes the associated owned attempts.
-
-Starting a test requires a form that contains questions.
 
 #### Submitting a test and reading results
 
@@ -216,6 +214,14 @@ Question and option order are saved as supplied. A reorder is an edit. A request
 
 Edits and resets advance the results revision before cleanup. Old results disappear from history and old attempts become ineligible for submission at that point. Interrupted cleanup returns `503`. The next form or test write resumes cleanup. A reset retry can return `204` for the immediately preceding revision only if the stored operation type is a reset. A question edit that advanced the revision returns `409` to that reset request. Reload history after a revision change to get a new cursor.
 
+#### Forms in the Library
+
+Create a form from the Library's add-item menu. The form modal edits metadata, tags, links, and the optional time limit. Its sticky footer opens the question builder, a test, or the result history. The builder displays questions in authored order and enables **Take test** once a nonempty question list is saved and there are no pending edits or unresolved writes. Form pages use an in-app **Back** button that restores the originating route and its Library filters, when present.
+
+The test page displays one shuffled question at a time and keeps unfinished selections in memory. The header **Submit** accepts unanswered questions after confirmation. The last question also offers **Submit** once an answer is selected. Leaving an active test prompts the user before discarding the attempt.
+
+Results show points, percentage, completion time, and question detail when available. The detail uses green for selected correct answers, red for selected incorrect answers, and yellow with a **!** for missed correct answers. Unselected incorrect answers use default styling. History loads all pages before calculating attempt count, average, best score, and score progression. Resetting from history requires confirmation and also discards unfinished attempts.
+
 ### Frontend reliability checks
 
 The note and Library tag pickers search all pages. Filters apply as selections change. An inline tag is saved independently of the note, so closing the note leaves the tag available.
@@ -223,6 +229,8 @@ The note and Library tag pickers search all pages. Filters apply as selections c
 A protected API response with HTTP 401 triggers a shared session check. Confirmed expiration clears private state and redirects to Login. A temporary check failure offers Retry when the account is unknown and preserves the current view for a verified account. The server authorizes requests independently. Session teardown is local to the tab that observes it. A write already sent may finish on the server after its modal closes or the browser cancels it.
 
 Run `node --test tests/*.test.js` from `frontend`. Set `STUDYDESK_TEST_CHROME` to an installed Chromium executable to include the browser regression. It uses a temporary profile and a local mock API.
+
+For live Forms verification, run the current API against a fresh MongoDB instance and temporary upload storage. Build the frontend with `VITE_API_URL` pointing to that API and add the exact frontend origin to `FRONTEND_ORIGINS`. Use disposable accounts to exercise the lifecycle through the browser and API. For a history pagination check, complete at least 101 attempts on one form to cross the frontend's 100-item fetch size. The frontend test suite and live checks cover different failure modes, so run both for a release check.
 
 ### Logs (in a second terminal)
 ```
@@ -255,7 +263,7 @@ b2C8Rr6hs
 
 ## Project status
 
-The app currently supports password authentication, the Library, Notes, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. The API supports Files, Forms CRUD, question editing, result resets, and starting, submitting, reviewing, and discarding Forms attempts. The dedicated Files UI, Events, Forms UI, Dashboard containers, and Google sign-in are planned. The [audit reconciliation](docs/technical-audit-reconciliation.md) records the status of Checkpoints 1–6. The [progress journal](docs/progress.md) and design examples below describe the broader project.
+The app supports password authentication, the Library, Notes, Files, Forms, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. In the Library, Files support upload, preview, and download. Forms support question editing, timed and untimed tests, detailed results, attempt history, statistics, and result resets. Events, configurable Dashboard containers, and Google sign-in are planned. The [audit reconciliation](docs/technical-audit-reconciliation.md) records the status of Checkpoints 1–6. The [progress journal](docs/progress.md) and design examples below describe the broader project.
 
 
 

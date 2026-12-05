@@ -146,7 +146,7 @@ export function FormResults() {
     const scope = `${session.version}:${id}`
 
     return (
-        <section className="h-full overflow-y-auto [scrollbar-color:var(--border)_transparent]">
+        <section data-form-scroll className="h-full overflow-y-auto [scrollbar-color:var(--border)_transparent]">
             <div className="mx-auto max-w-3xl space-y-4 p-2 sm:p-6">
                 <header className="space-y-3">
                     <BackButton fallback={responseId ? path : "/library"} />

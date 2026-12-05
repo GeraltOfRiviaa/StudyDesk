@@ -90,13 +90,13 @@ Only `title` and `tags` are user-editable. Public file models omit `storage_path
 | `results_revision` | int | Nonnegative revision bounded by BSON's signed 64-bit integer range. Advances on a question edit or result reset. Missing means revision `0`. |
 | `results_cleanup` | object or absent | Latest revision-changing operation, with `operation` set to `question_edit` or `result_reset` and a boolean `pending`. The operation type stays stored after cleanup. |
 | `tags` | ObjectId[] | References tags |
-| `time_to_finish` | int or null | Optional time limit in seconds; null for untimed tests |
+| `time_to_finish` | int or null | Optional time limit from 1 to 36,000 seconds. Null means untimed. |
 | `created_at` | date | Creation date |
 | `updated_at` | date | Last update |
 
 ### form_attempts
 
-CP3 stores one temporary record for each successful start of a test. The start response contains a shuffled copy of the questions and options. The attempt record stores the version and timing used to validate submissions.
+Each successful test start stores one temporary attempt record. The start response contains a shuffled copy of the questions and options with their stable IDs. The stored form keeps its authored order. The attempt record stores the question version, results revision, and server timing. The shuffled order, draft answers, and correct option IDs are absent from the attempt record.
 
 | Field | Type | Description |
 |---|---|---|
@@ -113,7 +113,7 @@ MongoDB's expiry index removes abandoned attempts asynchronously. Discarding an 
 
 ### form_responses
 
-CP4 stores one document per completed attempt. MongoDB's unique `_id` prevents duplicate responses. Form and account deletion clean up stored responses.
+Each completed attempt stores one response document. MongoDB's unique `_id` prevents duplicate responses. Matching submission retries return the saved result and can retry temporary-attempt cleanup. Form and account deletion clean up stored responses.
 
 | Field | Type | Description |
 |---|---|---|
@@ -130,7 +130,9 @@ CP4 stores one document per completed attempt. MongoDB's unique `_id` prevents d
 | `finish_time` | int or null | Whole elapsed seconds, capped at the deadline for timed attempts |
 | `created_at` | date | Creation date |
 
-History and replay read only the form's current results revision. Within that revision, result details use the current form's questions and options when the stored question version matches. The response document stores selections and exact point totals. Older response documents can be read without a backfill.
+History and replay read only the form's current results revision. History sorts by `created_at` descending with `_id` descending as the tie-breaker. Within the current revision, result details use the form's questions and options when the stored question version matches. The response document stores selections and exact point totals without a question snapshot. Older response documents can be read without a backfill.
+
+A changed question edit or result reset advances `results_revision` before deleting older responses and temporary attempts. The cleanup can resume after a partial failure. Once cleanup finishes, the stored operation still distinguishes a completed reset retry from a revision advanced by a question edit.
 
 ### links
 
@@ -244,7 +246,7 @@ Parent: `containers.layout`.
 
 ## Baseline indexes
 
-The FastAPI lifespan initializes these 17 secondary indexes on nine collections. MongoDB also creates its standard `_id_` index for each collection. Simple (binary) collation is explicit on each baseline index except the tag name sort.
+The FastAPI lifespan initializes these 19 secondary indexes on ten collections. MongoDB also creates its standard `_id_` index for each collection. Simple (binary) collation is explicit on each baseline index except the tag name sort.
 
 | Collection | Index name | Ordered keys | Purpose |
 |---|---|---|---|

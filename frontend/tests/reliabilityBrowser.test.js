@@ -1074,7 +1074,17 @@ test("test taking preserves answers and makes abandonment win over the countdown
         assert.equal(await evaluate(() => document.querySelector('[aria-label="Success rate"]').getAttribute("aria-valuenow")), "66.67")
         assert.equal(await text("main dd", "1:05"), true)
         await captureFormDesign(command, evaluate, "test-results")
-        await main("Detail")
+        await command("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+        try {
+            await main("Detail")
+            await waitFor(() => evaluate(() => {
+                const heading = document.activeElement?.querySelector("h2")
+                const navbar = document.querySelector("header")
+                return heading?.textContent === "Question review" && navbar.getBoundingClientRect().top >= 0 && window.scrollY === 0
+            }), "result review receives focus without scrolling past the navbar")
+        } finally {
+            await command("Emulation.clearDeviceMetricsOverride")
+        }
         assert.equal(await text("main h2", "Question review"), true)
         assert.equal(await text("main span", "Correct answer"), true)
         assert.equal(await text("main span", "Incorrect answer"), true)
