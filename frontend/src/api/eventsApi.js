@@ -17,3 +17,13 @@ export function updateEvent(id, fields, { signal } = {}) {
 export function deleteEvent(id, { signal } = {}) {
     return api(eventPath(id), { method: "DELETE", signal })
 }
+
+const exceptionPath = (id, date) => `${eventPath(id)}/exceptions/${encodeURIComponent(date)}`
+
+export function excludeOccurrence(id, date, { signal } = {}) {
+    return api(exceptionPath(id, date), { method: "PUT", signal })
+}
+
+export function restoreOccurrence(id, date, { signal } = {}) {
+    return api(exceptionPath(id, date), { method: "DELETE", signal })
+}

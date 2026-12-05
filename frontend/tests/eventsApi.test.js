@@ -68,3 +68,19 @@ test("Event writes through the shared modal lifecycle refresh the current owner'
     await assert.rejects(write, error => error === uncertain)
     assert.deepEqual(keys.map(key => queryClient.getQueryState(key).isInvalidated), [true, true, false, false])
 })
+
+test("occurrence exceptions send encoded local dates with PUT and DELETE", async t => {
+    const { signal } = new AbortController()
+    const methods = []
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+        assert.equal(new URL(url, "http://fixture").pathname, "/events/series%2Fid/exceptions/2026-01-05")
+        assert.equal(options.signal, signal)
+        assert.equal(options.credentials, "include")
+        assert.equal(options.body, undefined)
+        methods.push(options.method)
+        return Response.json({ exceptions: options.method === "PUT" ? ["2026-01-05"] : [] })
+    })
+    assert.deepEqual(await eventsApi.excludeOccurrence("series/id", "2026-01-05", { signal }), { exceptions: ["2026-01-05"] })
+    assert.deepEqual(await eventsApi.restoreOccurrence("series/id", "2026-01-05", { signal }), { exceptions: [] })
+    assert.deepEqual(methods, ["PUT", "DELETE"])
+})

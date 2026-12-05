@@ -67,6 +67,14 @@ Create and update validate newly added exclusions against the resulting schedule
 
 The unified `GET /library` includes Events by default and accepts `collections=events` for Event-only queries. Each row represents a stored event or series. Shared bulk requests identify an Event with `{ "type": "event", "id": "<event_id>" }`. Tag usage counts include Events, and tag deletion clears their references. Shared Link routes connect owned Event documents in either direction and preserve those links when an occurrence is excluded. Individual, bulk, and account deletion remove the stored series and its links.
 
+#### Event editor
+
+1. The shared modal starts with the browser timezone, a 60-minute duration, and blank start fields. Editing an existing Event loads its details and links. The editor uses Temporal to convert local input to UTC, rejects DST gaps, and preserves unchanged stored instants.
+2. Creation writes metadata first and uses the returned ID to synchronize links. An edit sends changed fields only, including the ordered tag IDs. If a link write fails after metadata is confirmed, the editor keeps the saved details and lets you retry the pending links.
+3. Exclude and Restore write the local date immediately against the saved schedule and preserve the form draft. An uncertain update, exclusion, or deletion is checked by reading back the Event. If readback fails, use the reload action before writing again. An uncertain create keeps the input visible and asks you to check the Library before attempting another creation.
+
+The editor uses the shared account-scoped refresh lifecycle for Library and tag queries. The Event document remains the source of recurrence rules, exclusions, and reminder offsets.
+
 ## Forms (planned)
 
 - **F1** Show everything of that type (tag or not)

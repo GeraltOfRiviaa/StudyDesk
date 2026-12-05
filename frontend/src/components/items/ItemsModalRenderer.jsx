@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { api } from "@/api/client";
 import { getFile } from "@/api/filesApi";
 import { useItemModal } from "@/context/ItemsModalContext";
@@ -13,6 +13,9 @@ import { TagCreateModal } from "@/components/tags/TagsCreateModal";
 import { UpdateTag } from "@/components/tags/TagsUpdateModal";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { ItemDetailsState } from "@/components/items/shared/ItemDetailsState";
+
+const EventCreateModal = lazy(() => import("@/components/events/EventCreateModal").then(module => ({ default: module.EventCreateModal })));
+const EventUpdateModal = lazy(() => import("@/components/events/EventUpdateModal").then(module => ({ default: module.EventUpdateModal })));
 
 function ItemDetails({ id, collection, label, signal: modalSignal, loadItem, children }) {
     const [item, setItem] = useState(null);
@@ -69,6 +72,15 @@ function ItemModalContent({ activeItem, onClose }) {
 
     if (type === ITEM_TYPES.form.type && action === "update") {
         return <FormUpdateModal id={id} onClose={onClose} linkDraft={activeItem.linkDraft} />;
+    }
+
+    if (type === ITEM_TYPES.event.type) {
+        return (
+            <Suspense fallback={<ItemDetailsState label="event editor" loading />}>
+                {action === "create" ? <EventCreateModal onClose={onClose} /> :
+                    <EventUpdateModal id={id} onClose={onClose} linkDraft={activeItem.linkDraft} />}
+            </Suspense>
+        );
     }
 
     if (type === "tag" && action === "create") {

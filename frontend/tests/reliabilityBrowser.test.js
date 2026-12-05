@@ -1726,6 +1726,13 @@ test("Events can be filtered, linked, and bulk deleted from the Library in Chrom
             return send({ items, has_more: false, next_cursor: null })
         }
         if (route === `/notes/${sharedId}`) return send(note)
+        if (route === `/events/${sharedId}`) return send({
+            ...series, description: null, start_time: "2026-01-02T10:00:00Z", duration_minutes: 60,
+            timezone: "UTC", repetition: null, exceptions: [], reminders: [],
+        })
+        if (route === `/links/event/${sharedId}`) {
+            return send(linked ? [{ item_type: "note", item_id: sharedId, title: note.title, link_id: id(2000) }] : [])
+        }
         if (route === "/links/items") return send(linked ? [] : [series])
         if (route === `/links/note/${sharedId}`) {
             return send(linked ? [{ item_type: "event", item_id: sharedId, title: series.title, link_id: id(2000) }] : [])
@@ -1774,12 +1781,12 @@ test("Events can be filtered, linked, and bulk deleted from the Library in Chrom
         await waitFor(() => evaluate(selector => {
             const title = [...document.querySelectorAll("span.truncate")].find(el => el.textContent === "Study series")
             const row = document.querySelector(selector)?.closest(".grid")
-            return !!title && !title.closest("button,a") && row?.textContent.includes("Late tag") && !!row.querySelector("svg")
+            return !!title?.closest("button") && row?.textContent.includes("Late tag") && !!row.querySelector("svg")
         }, eventCheckbox), "Event title, icon, and tag in the Library")
         await click('button[aria-label="Add item"]')
-        await waitFor(() => evaluate(() => [...document.querySelectorAll('[role="menuitem"]')].some(item =>
-            item.textContent.trim() === "Event" && item.getAttribute("aria-disabled") === "true")), "disabled Add Event entry")
-        await escape()
+        await click('[role="menuitem"]', "Event")
+        await waitFor(() => evaluate(dialog => document.querySelector(`${dialog} [data-slot="dialog-title"]`)?.textContent === "Create Event", dialog), "Event creation modal")
+        await click(`${dialog} button`, "Cancel")
 
         await ensureTypesOpen()
         await click('[role="menuitemcheckbox"]', "Event")
@@ -1805,11 +1812,16 @@ test("Events can be filtered, linked, and bulk deleted from the Library in Chrom
         await waitFor(() => evaluate(dialog => {
             const badge = [...document.querySelectorAll(`${dialog} [data-slot="dialog-header"] [data-slot="badge"]`)]
                 .find(el => el.textContent.trim() === "Study series")
-            return !!badge && !badge.closest("button,a")
-        }, dialog), "a linked Event badge without a modal button")
+            return !!badge?.closest("button")
+        }, dialog), "a linked Event badge that can open the editor")
         await click(`${dialog} button`, "Save changes")
         await waitFor(() => evaluate(dialog => !document.querySelector(dialog), dialog), "note editor closed after saving")
         assert.deepEqual(linkWrites, [{ item_a_type: "note", item_a_id: sharedId, item_b_type: "event", item_b_id: sharedId }])
+        await click("button", "Linked note")
+        await click(`${dialog} [data-slot="dialog-header"] button`, "Study series")
+        await waitFor(() => evaluate(dialog => document.querySelector(`${dialog} [data-slot="dialog-title"]`)?.textContent === "Study series", dialog), "Event editor opened from its linked badge")
+        await click(`${dialog} button`, "Cancel")
+        await waitFor(() => evaluate(dialog => !document.querySelector(dialog), dialog), "Event editor closed")
 
         await click(eventCheckbox)
         await click(otherCheckbox)
@@ -1825,6 +1837,239 @@ test("Events can be filtered, linked, and bulk deleted from the Library in Chrom
             !document.querySelector(eventCheckbox) && !!document.querySelector(noteCheckbox) && !document.querySelector(otherCheckbox),
         eventCheckbox, noteCheckbox, otherCheckbox), "deleted rows gone and same-ID note preserved")
         assert.deepEqual(bulkDeletes, [[{ type: "event", id: sharedId }, { type: "note", id: otherNote.id }]])
-        assert.ok(!fixture.requests.some(request => request.route.startsWith("/events/")))
+    })
+})
+
+test("Event editor saves the series and preserves the draft across exclusions and partial writes in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
+    timeout: 65_000,
+}, async () => {
+    const fixture = makeFixture()
+    fixture.authStatus = 200
+    const eventId = id(1010)
+    const note = { id: id(1011), type: "note", title: "Reference note" }
+    const secondNote = { id: id(1012), type: "note", title: "Second reference" }
+    const created = []
+    const patches = []
+    const exceptions = []
+    const linkWrites = []
+    const eventPath = `/events/${eventId}`
+    const linkPath = `/links/event/${eventId}`
+    let saved, links = [], rejectSecondLink = true, uncertainCreate = false, deleted = 0, libraryReads = 0
+
+    function middleware(req, res, next) {
+        const url = new URL(req.url, "http://fixture")
+        if (!url.pathname.startsWith("/fixture-api/")) return next()
+        const route = url.pathname.slice("/fixture-api".length)
+        const method = req.method
+        const send = (payload, status = 200) => {
+            if (res.destroyed) return
+            res.writeHead(status, { "Content-Type": "application/json" })
+            res.end(JSON.stringify(payload))
+        }
+        const readBody = async handler => {
+            let body = ""
+            for await (const chunk of req) body += chunk
+            handler(JSON.parse(body))
+        }
+
+        if (route === "/library") {
+            libraryReads++
+            return send({ items: saved ? [{ ...saved, type: "event" }] : [], has_more: false, next_cursor: null })
+        }
+        if (route === "/events/" && method === "POST") {
+            return void readBody(body => {
+                created.push(body)
+                saved = { id: eventId, exceptions: [], ...body, created_at: stamp, updated_at: stamp }
+                setTimeout(() => {
+                    if (uncertainCreate) send({ detail: "Could not confirm creation" }, 503)
+                    else send({ inserted_id: eventId }, 201)
+                }, 150)
+            })
+        }
+        if (route === eventPath && method === "GET") return saved ? send(saved) : send({ detail: "Event not found" }, 404)
+        if (route === eventPath && method === "PATCH") {
+            return void readBody(body => {
+                patches.push(body)
+                saved = { ...saved, ...body }
+                send(saved)
+            })
+        }
+        if (route === eventPath && method === "DELETE") {
+            deleted++
+            saved = undefined
+            links = []
+            return send({ deleted: 1 })
+        }
+        if (route.startsWith(`${eventPath}/exceptions/`)) {
+            const date = route.split("/").at(-1)
+            exceptions.push([method, date])
+            if (date === "2099-06-30") return send({ detail: "2099-06-30 is not an occurrence of this event" }, 422)
+            saved = { ...saved, exceptions: method === "PUT" ? [date] : [] }
+            return send(saved)
+        }
+        if (route === "/links/items") return send([note, secondNote])
+        if (route === linkPath) return send(links)
+        if (route === "/links/" && method === "POST") {
+            return void readBody(body => {
+                linkWrites.push(body)
+                if (body.item_b_id === secondNote.id && rejectSecondLink) {
+                    rejectSecondLink = false
+                    return send({ detail: "Could not confirm the link" }, 503)
+                }
+                const target = body.item_b_id === note.id ? note : secondNote
+                links = [...links, { item_type: "note", item_id: target.id, title: target.title, link_id: id(2000 + links.length) }]
+                return send({ id: links.at(-1).link_id }, 201)
+            })
+        }
+        return fixture.middleware(req, res, next)
+    }
+
+    await withReliabilityBrowser(middleware, async ({ evaluate, command }, libraryUrl) => {
+        const dialog = '[data-slot="dialog-content"]'
+        const title = `${dialog} input[name="title"]`
+        const zone = `${dialog} select[id$="-zone"]`
+        const button = `${dialog} button`
+        const click = (selector, label) => waitFor(() => evaluate((selector, label) => {
+            const elements = [...document.querySelectorAll(selector)].filter(el => el.getClientRects().length)
+            const element = label === null ? elements[0] : elements.find(el => el.textContent.trim() === label)
+            if (!element || element.disabled || element.getAttribute("aria-disabled") === "true") return false
+            element.click()
+            return true
+        }, selector, label ?? null), label ?? selector)
+        const fill = (selector, value) => waitFor(() => evaluate((selector, value) => {
+            const el = document.querySelector(selector)
+            if (!el || el.disabled) return false
+            const prototype = el.tagName === "SELECT" ? HTMLSelectElement.prototype
+                : el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+            Object.getOwnPropertyDescriptor(prototype, "value").set.call(el, value)
+            const accepted = el.value === value || (el.type === "time" && el.value.startsWith(value))
+            el.dispatchEvent(new Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }))
+            return accepted
+        }, selector, value), selector)
+        const text = value => waitFor(() => evaluate((dialog, value) =>
+            document.querySelector(dialog)?.textContent.includes(value), dialog, value), value)
+        const closed = () => waitFor(() => evaluate(dialog => !document.querySelector(dialog), dialog), "Event dialog closed")
+        const chooseLink = async name => {
+            await fill(`${dialog} [placeholder="Search items to link..."]`, name)
+            await click(`${dialog} [role="option"] span.truncate`, name)
+        }
+
+        await command("Page.navigate", { url: libraryUrl })
+        await click("header button", "Toggle theme")
+        await click('[role="menuitem"]', "Light")
+        await click('button[aria-label="Add item"]')
+        await click('[role="menuitem"]', "Event")
+        await text("Create Event")
+        await click(button, "Create")
+        await text("Enter a title of 1 to 150 characters.")
+        await waitFor(() => evaluate(() => document.documentElement.classList.contains("light")), "light theme")
+        await fill(title, "Study session")
+        await fill(zone, "Europe/Prague")
+        await fill(`${dialog} input[name="date"]`, "2099-06-29")
+        await fill(`${dialog} input[name="time"]`, "10:30")
+        await click(`${dialog} button[aria-label^="Duration,"]`)
+        await fill('input[name="duration.days"]', "1")
+        await fill('input[name="duration.hours"]', "2")
+        await fill('input[name="duration.minutes"]', "15")
+        await click("button", "Done")
+        await text("1 d 2 h 15 min")
+
+        await click(`${dialog} [data-slot="switch"]`)
+        await fill(`${dialog} select[name="repeat.type"]`, "weekly")
+        await click(`${dialog} [aria-label="Monday"]`)
+        await click(`${dialog} [aria-label="Wednesday"]`)
+        await fill(`${dialog} input[name="repeat.interval"]`, "2")
+        await fill(`${dialog} select[name="repeat.end"]`, "until")
+        await fill(`${dialog} input[name="repeat.until"]`, "2099-07-14")
+        await text("Repeats every 2 weeks on Monday and Wednesday")
+
+        await fill(`${dialog} select[id$="-reminder"]`, "0")
+        await fill(`${dialog} select[id$="-reminder"]`, "custom")
+        await fill(`${dialog} input[id$="-custom"]`, "75")
+        await click(button, "Add")
+        await text("75 minutes before")
+        await fill(`${dialog} [aria-label="Search tags"]`, "Late tag")
+        await click(`${dialog} [role="option"]`, "Late tag")
+        await chooseLink(note.title)
+        await evaluate(() => { window.confirm = () => false })
+        await click(button, "Cancel")
+        await text("Create Event")
+        await waitFor(() => evaluate(dialog => {
+            const create = [...document.querySelectorAll(`${dialog} button`)].find(el => el.textContent.trim() === "Create")
+            if (!create || create.disabled) return false
+            create.click()
+            create.click()
+            return true
+        }, dialog), "submit twice in one browser turn")
+        await closed()
+        assert.deepEqual(created, [{
+            title: "Study session", description: null, start_time: "2099-06-29T08:30:00Z", duration_minutes: 1575,
+            timezone: "Europe/Prague", repetition: { repetition_type: "weekly", interval: 2, target_day: ["mo", "we"], until: "2099-07-14" },
+            reminders: [0, 75], tags: [id(33)],
+        }])
+        assert.equal(linkWrites.length, 1)
+
+        await command("Emulation.setDeviceMetricsOverride", { width: 360, height: 585, deviceScaleFactor: 1, mobile: false })
+        await click("header button", "Toggle theme")
+        await click('[role="menuitem"]', "Dark")
+        await waitFor(() => evaluate(() => document.documentElement.classList.contains("dark")), "dark theme")
+        await click("button", "Study session")
+        await text("Saved schedule in Europe/Prague")
+        assert.equal(await evaluate(dialog => {
+            const popup = document.querySelector(dialog)
+            const body = popup.querySelector(".overflow-y-auto.flex-1")
+            const footer = popup.querySelector('[data-slot="dialog-footer"]')
+            const before = footer.getBoundingClientRect()
+            body.scrollTop = body.scrollHeight
+            const after = footer.getBoundingClientRect()
+            return popup.getBoundingClientRect().width <= innerWidth && body.scrollWidth <= body.clientWidth &&
+                body.scrollTop > 0 && before.top === after.top && after.bottom <= innerHeight
+        }, dialog), true)
+        await fill(title, "Edited series")
+        await fill(zone, "UTC")
+        await waitFor(() => evaluate(dialog => document.querySelector(`${dialog} input[name="time"]`).value.startsWith("08:30"), dialog), "timezone keeps the original instant")
+        await fill(`${dialog} input[id$="-date"]:not([name])`, "2099-06-30")
+        await click(button, "Exclude")
+        await text("2099-06-30 is not an occurrence")
+        await fill(`${dialog} input[id$="-date"]:not([name])`, "2099-06-29")
+        await click(button, "Exclude")
+        await click(`${dialog} [aria-label="Restore 2099-06-29"]`)
+        await waitFor(() => exceptions.length === 3 && saved.exceptions.length === 0, "exclusion restored")
+        assert.deepEqual(exceptions, [["PUT", "2099-06-30"], ["PUT", "2099-06-29"], ["DELETE", "2099-06-29"]])
+        assert.equal(await evaluate(selector => document.querySelector(selector).value, title), "Edited series")
+
+        await chooseLink(secondNote.title)
+        await click(button, "Save changes")
+        await text("Review the remaining link changes")
+        assert.deepEqual(patches, [{ title: "Edited series", timezone: "UTC" }])
+        assert.equal(await evaluate(selector => document.querySelector(selector).value, title), "Edited series")
+        await click(button, "Save changes")
+        await closed()
+        assert.equal(patches.length, 1)
+        assert.equal(links.length, 2)
+        await click("button", "Edited series")
+        await evaluate(() => { window.confirm = () => true })
+        const readsBeforeDelete = libraryReads
+        await click(button, "Delete")
+        await closed()
+        await waitFor(() => libraryReads > readsBeforeDelete, "Library refreshed after deleting the series")
+        assert.equal(deleted, 1)
+        assert.equal(links.length, 0)
+
+        uncertainCreate = true
+        await click('button[aria-label="Add item"]')
+        await click('[role="menuitem"]', "Event")
+        await fill(title, "Unconfirmed draft")
+        await fill(`${dialog} input[name="date"]`, "2099-06-29")
+        await fill(`${dialog} input[name="time"]`, "10:30")
+        await click(button, "Create")
+        await text("Check the Library before creating another event")
+        assert.deepEqual(await evaluate((dialog, title) => [
+            document.querySelector(title).value,
+            document.querySelector(`${dialog} button[type="submit"]`).disabled,
+        ], dialog, title), ["Unconfirmed draft", true])
+        assert.equal(created.length, 2)
+        assert.equal(linkWrites.length, 3)
     })
 })

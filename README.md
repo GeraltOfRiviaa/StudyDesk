@@ -163,9 +163,13 @@ Cursor ordering is stable while the data is unchanged. Editing an item's sort va
 
 #### Events in the Library
 
-Each event or repeating series has one Library row. Choose **Types → Event** to browse Events by themselves. Select one or more rows and use **Bulk actions** to assign or clear tags, remove links, or delete an entire series. Existing item editors can link to Events through the shared link picker. Event titles and link badges are plain text until the Event editor is available.
+Each event or repeating series has one Library row. Use **Add item → Event** to create one and click an Event title or linked badge to open its editor. **Types → Event** shows Events by themselves. Use Bulk actions to assign or clear tags, remove links, or delete selected series.
 
-The frontend Event CRUD client is ready for CP5. Enable the Event creation and editing flags in the [item-type configuration](frontend/src/lib/itemTypes.js) when registering the corresponding components. Send modal writes through the existing account-scoped refresh lifecycle. See the [Events API](docs/Database%20Queries.md#events).
+The editor shows the start and calculated end in the event’s timezone. Changing only the timezone keeps the start instant and changes the displayed date or time. Newly entered times in a DST gap need correction. If a local time occurs twice, the editor picks the earlier instant for new starts. Unchanged starts keep their exact stored instant. The end uses elapsed minutes, including across clock changes.
+
+Edits apply to the whole series. The exclusion controls act on the saved schedule while other edits stay in the draft. Restore works for saved dates that no longer match the rule. Turning off repetition asks before clearing saved exclusions. The Delete button removes the entire series and its links after confirmation.
+
+The editor can save five distinct reminder offsets. Reminder delivery is scheduled for a later checkpoint. See the [Events API and editor behavior](docs/Database%20Queries.md#events).
 
 ### Forms API
 
@@ -269,7 +273,7 @@ b2C8Rr6hs
 
 ## Project status
 
-The app supports password authentication, the Library, Notes, Files, Forms, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. In the Library, Files support upload, preview, and download. Forms support question editing, timed and untimed tests, detailed results, attempt history, statistics, and result resets. Events appear in the Library, tag usage, link search, and bulk actions. Their backend supports CRUD, occurrence queries, and exclusions. The Event editor, calendar, configurable Dashboard containers, and Google sign-in are planned. See the [Events API](docs/Database%20Queries.md#events), [audit reconciliation](docs/technical-audit-reconciliation.md), and [progress journal](docs/progress.md).
+The app supports password authentication, the Library, Notes, Files, Forms, Events, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. In the Library, Files support upload, preview, and download. Forms support question editing, timed and untimed tests, detailed results, attempt history, statistics, and result resets. The Event editor supports recurrence rules, exclusions, and reminder configuration. Reminder delivery, the calendar, configurable Dashboard containers, and Google sign-in are planned. See the [Events API](docs/Database%20Queries.md#events), [audit reconciliation](docs/technical-audit-reconciliation.md), and [progress journal](docs/progress.md).
 
 
 
