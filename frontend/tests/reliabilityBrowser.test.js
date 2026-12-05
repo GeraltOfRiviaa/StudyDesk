@@ -561,7 +561,8 @@ test("question builder protects drafts and reconciles versioned saves in Chrome"
     fixture.authStatus = 401
     const formId = id(2058)
     const formPath = "/forms/" + formId
-    let form = { id: formId, title: "Builder quiz", type: "form", tags: [], questions: [], questions_version: 1, created_at: stamp, updated_at: stamp }
+    let form = { id: formId, title: "Builder quiz", type: "form", tags: [], time_to_finish: 90,
+        questions: [], questions_version: 1, created_at: stamp, updated_at: stamp }
     let formReads = 0, failReadback = false, commitWithError = false, resultCount = 2
     const puts = []
     let holdWrite = false, releaseWrite
@@ -637,6 +638,7 @@ test("question builder protects drafts and reconciles versioned saves in Chrome"
         const addQuestion = () => click(add)
         const draftTitle = () => evaluate(selector => document.querySelector(selector)?.value, questionTitle)
         const save = () => click("main button", "Save questions")
+        const takeTestIsDisabled = () => text("main header button:disabled", "Take test")
         const build = () => click('[role=dialog] button', "Build questions")
         const builderReady = () => waitFor(() => evaluate(selector => !!document.querySelector(selector), add), "builder loaded")
         const unloadIsBlocked = () => evaluate(() =>
@@ -672,6 +674,7 @@ test("question builder protects drafts and reconciles versioned saves in Chrome"
         await builderReady()
         assert.equal(await at(builderPath), true)
         assert.equal(await unloadIsBlocked(), false)
+        assert.equal(await takeTestIsDisabled(), true)
 
         assert.equal(await evaluate(() => document.querySelectorAll("main ol > li").length), 0)
         await addQuestion()
@@ -750,7 +753,13 @@ test("question builder protects drafts and reconciles versioned saves in Chrome"
         assert.deepEqual(puts.map(request => request.confirm), [false])
         await save()
         await modal("Save and delete existing results?")
+        holdWrite = true
         await click('[role=dialog] button', "Save and delete results")
+        await waitFor(() => releaseWrite, "confirmed save is pending")
+        assert.equal(await takeTestIsDisabled(), true)
+        releaseWrite()
+        releaseWrite = undefined
+        holdWrite = false
         await closed()
         await waitFor(async () => !(await unloadIsBlocked()), "verified save")
         assert.equal(await at(builderPath), true)
@@ -759,6 +768,11 @@ test("question builder protects drafts and reconciles versioned saves in Chrome"
         assert.deepEqual(puts[2].questions[1].options.map(option => option.id), [2, 1])
         assert.deepEqual(puts[2].questions[1].correct_options, [2])
         assert.equal(puts[2].questions[2].options[0].description, "Optional detail")
+        await click("main header button", "Take test")
+        await waitFor(() => at(formPath + "/test"), "builder opens the test route after saving")
+        await waitFor(() => text("main p", "Time limit 1:30. The clock starts when you begin."), "test uses saved metadata")
+        await click("main a", "Back")
+        await builderReady()
         await click("main a", "Back")
         await waitFor(() => evaluate(() => location.pathname === "/library" &&
             location.search === "?q=Builder&sort=title" && location.hash === "#forms"), "originating Library URL")
@@ -766,21 +780,26 @@ test("question builder protects drafts and reconciles versioned saves in Chrome"
         await build()
         await builderReady()
         assert.equal(await draftTitle(), "True false question")
+        assert.equal(await text("main header button:not(:disabled)", "Take test"), true)
 
         await fill(questionTitle, "Committed with error")
+        await waitFor(takeTestIsDisabled, "draft edits disable Take test")
         commitWithError = true
         failReadback = true
         await save()
         await waitFor(() => text("main button", "Check saved questions"), "unknown outcome prevents resubmission")
+        assert.equal(await takeTestIsDisabled(), true)
         assert.equal(await draftTitle(), "Committed with error")
         assert.equal(puts.length, 4)
         commitWithError = false
         failReadback = false
         await click("main button", "Check saved questions")
         await waitFor(() => text("main button", "Finish cleanup"), "readback found committed questions")
+        assert.equal(await takeTestIsDisabled(), true)
         assert.equal(puts.length, 4)
         await click("main button", "Finish cleanup")
         await waitFor(async () => !(await text("main button", "Finish cleanup")), "cleanup verified")
+        assert.equal(await text("main header button:not(:disabled)", "Take test"), true)
         assert.deepEqual(puts[4], { ...puts[3], expected_questions_version: 3 })
 
         await fill(questionTitle, "Stale draft")
@@ -803,6 +822,7 @@ test("question builder protects drafts and reconciles versioned saves in Chrome"
         await click('[role=dialog] button', "Stay here")
         releaseWrite()
         await waitFor(async () => !(await unloadIsBlocked()), "empty save completed")
+        assert.equal(await takeTestIsDisabled(), true)
         holdWrite = false
         assert.deepEqual(puts.at(-1), { expected_questions_version: 4, questions: [], confirm: false })
         await click("header a", "Settings")
@@ -1012,11 +1032,22 @@ test("test taking preserves answers and makes abandonment win over the countdown
         await main("Next")
         await question("Choose one")
         assert.deepEqual(await progress(), ["100%", "100%", "100%"])
+        assert.equal(await text("main form button:disabled", "Next"), true)
+        assert.equal(await text("main form button", "Submit"), false)
         await choose(9)
         await choose(4)
         assert.deepEqual(await selection(), ["4"])
+        assert.equal(await text("main form button", "Next"), false)
+        assert.equal(await text("main header button", "Submit"), true)
+        await click("main form button", "Submit")
+        await dialog("Submit test?")
+        assert.equal(await text('[data-slot="dialog-description"]', "1 question is unanswered."), true)
+        await dialogButton("Cancel")
+        assert.equal(submissions.length, 0)
         await main("Clear answer")
         assert.deepEqual(await selection(), [])
+        assert.equal(await text("main form button:disabled", "Next"), true)
+        assert.equal(await text("main form button", "Submit"), false)
         await main("Previous")
         await question("Is this true?")
         assert.equal(await evaluate(() => document.querySelector("fieldset[data-active] input").type), "radio")
@@ -1051,7 +1082,42 @@ test("test taking preserves answers and makes abandonment win over the countdown
             const incorrect = [...document.querySelectorAll("main li li span")].find(el => el.textContent === "Incorrect answer")
             return !!incorrect?.closest("li")?.querySelector("svg.lucide-x")
         }), true)
+        assert.equal(await evaluate(() => {
+            const missing = [...document.querySelectorAll("main li li span")].find(el => el.textContent === "Missing answer")
+            return missing?.closest("li")?.querySelector("span[aria-hidden]")?.textContent === "!"
+        }), true)
         assert.equal(await text("main p", "Unanswered"), true)
+        for (const theme of ["Light", "Dark"]) {
+            await click("header button", "Toggle theme")
+            await click("[role=menuitem]", theme)
+            await waitFor(() => evaluate(theme => document.documentElement.classList.contains(theme.toLowerCase()), theme), `${theme} result review`)
+            const colors = await evaluate(() => {
+                const sample = document.createElement("span")
+                document.body.append(sample)
+                const reference = (marker, border, background) => {
+                    Object.assign(sample.style, { color: marker, borderColor: border, backgroundColor: background })
+                    const style = getComputedStyle(sample)
+                    return [style.color, style.borderTopColor, style.backgroundColor]
+                }
+                const green = reference("var(--chart-3)", "color-mix(in oklab, var(--chart-3) 60%, transparent)",
+                    "color-mix(in oklab, var(--chart-3) 10%, transparent)")
+                const red = reference("var(--destructive)", "color-mix(in oklab, var(--destructive) 50%, transparent)",
+                    "color-mix(in oklab, var(--destructive) 15%, transparent)")
+                const yellow = reference(document.documentElement.classList.contains("dark") ? "var(--color-yellow-400)" : "var(--color-yellow-700)",
+                    "color-mix(in oklab, var(--color-yellow-500) 50%, transparent)", "color-mix(in oklab, var(--color-yellow-500) 15%, transparent)")
+                const neutral = reference("var(--foreground)", "var(--border)", "transparent")
+                sample.remove()
+                return [...document.querySelectorAll("main ol > li li")].map(row => {
+                    const marker = getComputedStyle(row.querySelector("[aria-hidden]"))
+                    const style = getComputedStyle(row)
+                    const tone = [["green", green], ["red", red], ["yellow", yellow], ["default", neutral]].find(([, [color, border, background]]) =>
+                        marker.color === color && style.borderTopColor === border && style.backgroundColor === background)?.[0]
+                    return [row.querySelector("p").textContent, tone]
+                })
+            })
+            assert.deepEqual(colors, [["Beta", "green"], ["Alpha", "red"], ["Gamma", "default"],
+                ["False", "green"], ["True", "default"], ["Second", "yellow"], ["First", "default"]], `${theme} answer colors`)
+        }
         await captureFormDesign(command, evaluate, "test-review")
         await main("Summary")
         await completed()

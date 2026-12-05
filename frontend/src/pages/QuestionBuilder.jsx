@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useState } from "react"
-import { useBeforeUnload, useBlocker, useOutletContext, useParams } from "react-router-dom"
+import { useBeforeUnload, useBlocker, useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom"
 import { Plus } from "lucide-react"
 import { BackButton } from "@/components/ui/BackButton"
 import { QuestionEditor } from "@/components/forms/QuestionEditor"
@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useUser } from "@/context/AuthContext"
 import { useFormDetail } from "@/hooks/useFormManagement"
 import { readQuestionForm, useQuestionSave } from "@/hooks/useQuestionSave"
+import { withBackLocation } from "@/lib/backNavigation"
 import { createQuestionIds, MAX_QUESTIONS, moveFormEntry, questionPayload, reorderTarget, sameQuestions, validateQuestions } from "@/lib/questionBuilder"
 import { toast } from "@/lib/toast"
 
@@ -45,6 +46,8 @@ function useDraftNavigation(shouldWarn, working, signal) {
 }
 
 function BuilderEditor({ initialForm, session, signal }) {
+    const location = useLocation()
+    const navigate = useNavigate()
     const [base, setBase] = useState(initialForm)
     const [questions, setQuestions] = useState(() => questionPayload(initialForm.questions))
     const [ids] = useState(() => {
@@ -58,6 +61,7 @@ function BuilderEditor({ initialForm, session, signal }) {
     const [reloadConfirm, setReloadConfirm] = useState(false)
     const { working, save, check, reload } = useQuestionSave(base.id, session, signal)
     const dirty = !sameQuestions(questions, base.questions)
+    const canTakeTest = base.questions.length > 0 && !dirty && !working && !review
     const shouldWarn = dirty || review?.kind === "unknown"
     const blocker = useDraftNavigation(shouldWarn, working, signal)
     const frozen = working || review?.kind === "confirm" || review?.kind === "unknown" || review?.kind === "cleanup"
@@ -176,15 +180,24 @@ function BuilderEditor({ initialForm, session, signal }) {
         else if (result) setNotice("Could not load the latest questions. Your draft is still open.")
     }
 
+    function openTest() {
+        navigate(`/forms/${encodeURIComponent(base.id)}/test`, {
+            state: withBackLocation(location, { title: base.title, timeToFinish: base.time_to_finish }),
+        })
+    }
+
     return (
         <section className="flex h-full flex-col overflow-y-auto [scrollbar-color:var(--border)_transparent]" aria-busy={working}>
             <header className="mx-auto w-full max-w-6xl sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 bg-background p-2 sm:p-4">
                 <div className="min-w-0">
                     <BackButton />
                 </div>
-                <Button type="button" onClick={startSave} disabled={!dirty || working || !!review}>
-                    {working ? "Working…" : "Save questions"}
-                </Button>
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                    <Button type="button" variant="outline" disabled={!canTakeTest} onClick={openTest}>Take test</Button>
+                    <Button type="button" onClick={startSave} disabled={!dirty || working || !!review}>
+                        {working ? "Working…" : "Save questions"}
+                    </Button>
+                </div>
             </header>
             <div className="mx-auto w-full max-w-3xl space-y-6 p-2 sm:p-4">
                 <div className="space-y-1">

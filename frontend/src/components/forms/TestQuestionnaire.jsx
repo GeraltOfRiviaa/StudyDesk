@@ -27,7 +27,7 @@ export function TestQuestionnaire({ questions, selections, select, onSubmit }) {
     const [active, setActive] = useState(String(questions[0].id))
     const items = useMemo(() => questions.map(question => ({ name: String(question.id), required: false })), [questions])
     const current = questions.find(question => String(question.id) === active)
-    const currentSelection = selections[current.id] ?? []
+    const hasAnswer = Boolean(selections[current.id]?.length)
     const first = current === questions[0]
     const last = current === questions.at(-1)
 
@@ -45,8 +45,10 @@ export function TestQuestionnaire({ questions, selections, select, onSubmit }) {
                     {first ? <Button type="button" variant="outline" className="justify-self-start" disabled>Previous</Button>
                         : <Questionnaire.Previous render={<Button variant="outline" className="justify-self-start" />}>Previous</Questionnaire.Previous>}
                     {/* Questionnaire uses Skip to advance an optional unanswered item. */}
-                    {last ? <Button type="button" className="col-start-2 justify-self-end" disabled>Next</Button>
-                        : currentSelection.length
+                    {last ? <Button type="button" className="col-start-2 justify-self-end" disabled={!hasAnswer} onClick={onSubmit}>
+                        {hasAnswer ? "Submit" : "Next"}
+                    </Button>
+                        : hasAnswer
                             ? <Questionnaire.Next render={<Button className="col-start-2 justify-self-end" />}>Next</Questionnaire.Next>
                             : <Questionnaire.Skip render={<Button className="col-start-2 justify-self-end" />}>Next</Questionnaire.Skip>}
                 </div>

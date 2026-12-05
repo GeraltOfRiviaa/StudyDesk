@@ -79,14 +79,17 @@ function ResultDetails({ questions, titleId }) {
                                     const missing = correct && !selected
                                     const matched = correct && selected
                                     const tone = matched ? "border-chart-3/60 bg-chart-3/10"
-                                        : (missing || incorrect) ? "border-destructive/50 bg-destructive/15" : ""
+                                        : missing ? "border-yellow-500/50 bg-yellow-500/15"
+                                            : incorrect ? "border-destructive/50 bg-destructive/15" : ""
                                     const marker = matched ? "border-chart-3 text-chart-3"
-                                        : (missing || incorrect) ? "border-destructive text-destructive" : "border-muted-foreground/60"
+                                        : missing ? "border-yellow-700 text-yellow-700 dark:border-yellow-400 dark:text-yellow-400"
+                                            : incorrect ? "border-destructive text-destructive" : "border-muted-foreground/60"
                                     return (
                                         <li key={option.id} className={`flex items-start gap-3 rounded-md border p-3 sm:p-4 ${tone}`}>
                                             <span aria-hidden="true" className={`mt-0.5 grid size-4 shrink-0 place-items-center border ${marker} ${multiple ? "rounded-sm" : "rounded-full"}`}>
                                                 {matched && <Check className="size-3" />}
-                                                {(missing || incorrect) && <X className="size-3" />}
+                                                {incorrect && <X className="size-3" />}
+                                                {missing && <span className="text-xs leading-none font-bold">!</span>}
                                             </span>
                                             <div className="min-w-0 space-y-0.5 text-sm">
                                                 <p className="break-words font-medium">{option.answer}</p>
