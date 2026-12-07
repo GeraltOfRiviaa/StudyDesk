@@ -47,6 +47,9 @@ test("Event writes through the shared modal lifecycle refresh the current owner'
     const keys = [
         ["library", "owner", { collections: ["events"] }], ["tags", "owner", "library"],
         ["library", "other", { collections: ["events"] }], ["tags", "other", "library"],
+        ["library", "owner", "item-preview", "event", "event-id"],
+        ["library", "owner", "item-preview", "event", "event-id", "next-occurrence"],
+        ["library", "other", "item-preview", "event", "event-id", "next-occurrence"],
     ]
     const confirmed = Response.json({ id: "event-id", title: "New title" })
     const uncertain = Response.json({ detail: "Could not confirm the event update" }, { status: 503 })
@@ -61,12 +64,12 @@ test("Event writes through the shared modal lifecycle refresh the current owner'
 
     keys.forEach(key => queryClient.setQueryData(key, []))
     assert.equal((await write()).title, "New title")
-    assert.deepEqual(keys.map(key => queryClient.getQueryState(key).isInvalidated), [true, true, false, false])
+    assert.deepEqual(keys.map(key => queryClient.getQueryState(key).isInvalidated), [true, true, false, false, true, true, false])
 
     keys.forEach(key => queryClient.setQueryData(key, []))
     response = uncertain
     await assert.rejects(write, error => error === uncertain)
-    assert.deepEqual(keys.map(key => queryClient.getQueryState(key).isInvalidated), [true, true, false, false])
+    assert.deepEqual(keys.map(key => queryClient.getQueryState(key).isInvalidated), [true, true, false, false, true, true, false])
 })
 
 test("occurrence exceptions send encoded local dates with PUT and DELETE", async t => {

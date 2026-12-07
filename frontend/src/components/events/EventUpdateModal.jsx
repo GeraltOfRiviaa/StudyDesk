@@ -16,8 +16,9 @@ import { FieldGroup } from "@/components/ui/field"
 import { useUser } from "@/context/AuthContext"
 import { useItemModal } from "@/context/ItemsModalContext"
 import {
-    definiteEventFailure, eventErrorMessage, eventKey, getEventLinks, readEventState, useEventQuery, useEventWork,
+    definiteEventFailure, eventErrorMessage, eventKey, getEventLinks, readEventState, useEventLinks, useEventWork,
 } from "@/hooks/useEventWork"
+import { useItemEditorDetail } from "@/hooks/useItemPreview"
 import { useTagLookup } from "@/hooks/useTagLookup"
 import { eventDefaults, eventFormSchema, remainingEventPatch } from "@/lib/eventFields"
 import { rebaseItemLinks, sameItemLinks } from "@/lib/itemLinks"
@@ -29,7 +30,7 @@ function EventEditor({ initialEvent, linkDraft, onClose }) {
     const queryClient = useQueryClient()
     const { registerNavigationGuard } = useItemModal()
     const { working, isWorking, signal, run } = useEventWork()
-    const linksQuery = useEventQuery(id, "links")
+    const linksQuery = useEventLinks(id)
     const [saved, setSaved] = useState(initialEvent)
     const [savedSchedule, setSavedSchedule] = useState(initialEvent)
     const [anchor, setAnchor] = useState(initialEvent.start_time)
@@ -187,7 +188,7 @@ function EventEditor({ initialEvent, linkDraft, onClose }) {
             setOperation("delete")
             setError("")
             try {
-                const result = await write(signal => deleteEvent(id, { signal }))
+                const result = await write(signal => deleteEvent(id, { signal }), { containers: true })
                 if (signal.aborted) return
                 if (result?.deleted === 1) close("Event deleted")
                 else await readBack({ kind: "delete" })
@@ -259,7 +260,7 @@ function EventEditor({ initialEvent, linkDraft, onClose }) {
 }
 
 export function EventUpdateModal({ id, linkDraft, onClose }) {
-    const detail = useEventQuery(id, "detail")
+    const detail = useItemEditorDetail("event", id)
     return (
         <ItemDetailsState label="event" loading={!detail.data} error={!detail.data && detail.isError} onRetry={() => detail.refetch()}>
             {detail.data && <EventEditor initialEvent={detail.data} onClose={onClose} linkDraft={linkDraft} />}

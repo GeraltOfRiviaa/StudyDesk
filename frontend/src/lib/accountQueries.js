@@ -1,3 +1,6 @@
+// Library invalidations also refresh concrete items displayed on the Dashboard.
+export const itemPreviewKey = (userId, type, id) => ["library", userId, "item-preview", type, id]
+
 export function refreshAccountQueries(queryClient, session, { library = true, tags = true, containers = false } = {}) {
     if (session.signal.aborted) return
 

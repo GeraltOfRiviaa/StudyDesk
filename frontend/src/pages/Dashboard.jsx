@@ -36,7 +36,10 @@ function Home() {
     const unauthorized = error instanceof Response && error.status === 401
     const editor = useDashboardEditor(session, unauthorized ? undefined : data)
     const listingDrafts = useDashboardListingDrafts(session, unauthorized ? [] : data?.items ?? [], editor.settings)
-    const items = unauthorized ? undefined : editor.items
+    const savedById = new Map(data?.items.map(item => [item.id, item]))
+    // Item deletion can refresh the server snapshot while a local layout draft is open.
+    const items = unauthorized ? undefined : editor.items?.map(item => item.view === "single" && savedById.has(item.id)
+        ? { ...item, item_id: savedById.get(item.id).item_id } : item)
     const [dialog, setDialog] = useState(null)
     const [settingsDirty, setSettingsDirty] = useState(false)
     const [cancelReview, setCancelReview] = useState(false)

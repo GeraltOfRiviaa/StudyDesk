@@ -82,6 +82,20 @@ export function useFormResult(formId, responseId, session) {
     })
 }
 
+export function useLatestFormResult(formId, session, enabled) {
+    return useQuery({
+        ...readOptions,
+        enabled: !!formId && enabled,
+        refetchOnWindowFocus: "always",
+        refetchOnReconnect: "always",
+        queryKey: [...formResultsKey(session, formId), "latest"],
+        queryFn: async ({ signal }) => {
+            const page = await listFormResults(formId, { limit: 1, signal: accountSignal(signal, session) })
+            return readResultPage(page, formId).items[0] ?? null
+        },
+    })
+}
+
 export function useFormResultsReset(formId, session) {
     const queryClient = useQueryClient()
     const busy = useRef(false)

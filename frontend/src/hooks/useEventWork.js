@@ -1,22 +1,22 @@
 import { useCallback, useRef, useState } from "react"
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { getEvent } from "@/api/eventsApi"
 import { getItemLinks } from "@/api/linkApi"
 import { useUser } from "@/context/AuthContext"
 import { useItemModal } from "@/context/ItemsModalContext"
 import { useModalWork } from "@/hooks/useModalWork"
+import { itemPreviewKey } from "@/lib/accountQueries"
 import { eventScheduleMutationKey } from "@/lib/reminderMonitor"
 
-export const eventKey = (userId, id, part) => ["events", userId, id, part]
+export const eventKey = (userId, id, part) => part === "detail"
+    ? itemPreviewKey(userId, "event", id) : ["events", userId, id, part]
 export const getEventLinks = (id, options) => getItemLinks("event", id, options)
 
-export function useEventQuery(id, part) {
+export function useEventLinks(id) {
     const { session } = useUser()
     const { activeItem } = useItemModal()
-    const load = part === "links" ? getEventLinks : getEvent
     return useQuery({
-        queryKey: eventKey(session.userId, id, part),
-        queryFn: ({ signal }) => load(id, { signal: AbortSignal.any([signal, session.signal, activeItem.signal]) }),
+        queryKey: eventKey(session.userId, id, "links"),
+        queryFn: ({ signal }) => getEventLinks(id, { signal: AbortSignal.any([signal, session.signal, activeItem.signal]) }),
         retry: false, gcTime: 0, refetchOnMount: "always", refetchOnWindowFocus: false, refetchOnReconnect: false,
     })
 }
@@ -27,7 +27,10 @@ export function useEventWork() {
     const lock = useRef(false)
     const [working, setWorking] = useState(false)
     const isWorking = useCallback(() => lock.current, [])
-    const mutation = useMutation({ mutationKey: eventScheduleMutationKey(session), mutationFn: write, retry: false, networkMode: "always" })
+    const mutation = useMutation({
+        mutationKey: eventScheduleMutationKey(session), retry: false, networkMode: "always",
+        mutationFn: ({ request, options }) => write(request, options),
+    })
 
     async function run(task) {
         if (signal.aborted || lock.current) return false
@@ -35,7 +38,7 @@ export function useEventWork() {
         lock.current = true
         setWorking(true)
         try {
-            return await task(mutation.mutateAsync)
+            return await task((request, options) => mutation.mutateAsync({ request, options }))
         } finally {
             lock.current = false
             if (!signal.aborted) setWorking(false)

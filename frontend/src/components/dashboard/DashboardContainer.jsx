@@ -1,7 +1,7 @@
 import { CalendarDays, GripVertical, LayoutGrid, Plus, Settings, Table2, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useItemModal } from "@/context/ItemsModalContext"
-import { ITEM_TYPES } from "@/lib/itemTypes"
+import { DashboardSingle } from "./DashboardSingle"
 
 function ContainerFrame({ title, Icon, headerActions, children, footer, listing = false }) {
     return (
@@ -41,21 +41,6 @@ function CatalogView({ item, actions, slot }) {
     )
 }
 
-function SingleView({ item, actions }) {
-    const Icon = ITEM_TYPES[item.type].Icon
-    return (
-        <article className="@container/tile flex h-full flex-col overflow-hidden rounded-xl border bg-card text-card-foreground">
-            <header className="flex shrink-0 justify-end px-1 pt-1">{actions}</header>
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-2 text-center @min-[208px]/tile:flex-row @min-[208px]/tile:gap-3 @min-[208px]/tile:px-3">
-                <span className="shrink-0 rounded-lg bg-muted p-1.5 @min-[208px]/tile:p-2">
-                    <Icon aria-hidden="true" className="size-4 @min-[208px]/tile:size-5" />
-                </span>
-                <h2 className="min-w-0 max-w-full truncate text-sm font-semibold" title={item.title}>{item.title}</h2>
-            </div>
-        </article>
-    )
-}
-
 function CalendarView({ item, actions }) {
     return (
         <ContainerFrame title={item.title} Icon={CalendarDays} headerActions={actions}>
@@ -64,7 +49,7 @@ function CalendarView({ item, actions }) {
     )
 }
 
-const views = { table: TableView, catalog: CatalogView, single: SingleView, calendar: CalendarView }
+const views = { table: TableView, catalog: CatalogView, single: DashboardSingle, calendar: CalendarView }
 
 export function DashboardContainer({ item, editing, disabled, grip, onSettings, onRemove, slot, initialTagIds }) {
     const View = views[item.view]
@@ -96,5 +81,5 @@ export function DashboardContainer({ item, editing, disabled, grip, onSettings, 
             )}
         </div>
     )
-    return <View item={item} actions={actions} slot={slot} />
+    return <View item={item} actions={actions} slot={slot} editing={editing} disabled={disabled} onSettings={onSettings} />
 }

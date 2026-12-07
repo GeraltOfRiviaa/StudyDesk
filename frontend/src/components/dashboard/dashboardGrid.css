@@ -42,6 +42,11 @@
     [data-catalog-overflow="3"] { display: inline-flex; }
 }
 
+@container single-tile (max-width: 116px) {
+    [data-single-actions] > div { gap: 2px; }
+    [data-single-actions] button { inline-size: 26px; block-size: 26px; }
+}
+
 [data-dashboard-grid] [data-dashboard-grip] {
     cursor: grab;
     touch-action: none;

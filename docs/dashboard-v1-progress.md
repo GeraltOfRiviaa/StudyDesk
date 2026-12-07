@@ -281,3 +281,31 @@ Catalog containers show cards for notes, files, or forms according to their save
 - The catalog layout test covers independent paging, description projection on every page, optional descriptions, and 1–3 visible tags with overflow. It also checks the minimum tile size, the centered footer, both themes, item opening, editable tag defaults for all three item types, and scroll restoration across column changes and all three breakpoints. [Catalog layout test](../frontend/tests/reliabilityBrowser.test.js#L970)
 - The draft test covers independent filter previews, immediate Save, Cancel, and reconciliation of deleted tags. It confirms that creating a note refreshes both catalogs, the table, and the Library. [Draft and refresh test](../frontend/tests/reliabilityBrowser.test.js#L1110)
 - All 116 frontend regression tests passed, including 17 headless Chromium tests. Existing editing and bulk-action tests now wait for restored tile positions and enabled controls. Lint and the production build passed. Vite reported its existing chunk-size warning for a bundle over 500 kB.
+
+## CP8 — Single-item shortcuts
+
+### Overview
+
+A single-view container opens one saved note, file, form, or event through the existing item modal. Settings uses the CP5 item picker. Compact tiles show the title initial and item-type icon. Expanded tiles show the full title with truncation and the available item summary. The first saved tag supplies the tile color and a contrast calculation selects black or white text. Untagged items use the active theme's card colors. Calendar content remains scheduled for CP9.
+
+### Files and entry points
+
+| File | Important functions and callers |
+|---|---|
+| [DashboardSingle.jsx](../frontend/src/components/dashboard/DashboardSingle.jsx) | `DashboardSingle()` measures the tile, renders the shortcut and its states, and passes the item type and ID to the modal provider. |
+| [useDashboardSingle.js](../frontend/src/hooks/useDashboardSingle.js), [useItemPreview.js](../frontend/src/hooks/useItemPreview.js) | The first hook loads the optional score or occurrence, resolves the first tag, and rechecks the saved Dashboard when an item disappears. The second hook shares item reads with the note, file, and event editors. |
+| [formsApi.js](../frontend/src/api/formsApi.js), [useFormResults.js](../frontend/src/hooks/useFormResults.js), [eventsApi.js](../frontend/src/api/eventsApi.js) | `getFormSummary()` reads one form's metadata. `useLatestFormResult()` reads one completed result and shares the history refresh key. `getNextEventOccurrence()` calls the CP3 endpoint. |
+| [Dashboard.jsx](../frontend/src/pages/Dashboard.jsx), [ContainerDialogs.jsx](../frontend/src/components/dashboard/ContainerDialogs.jsx) | The Dashboard renders the saved item reference alongside local layout edits. Settings uses `SingleItemPicker()` to select, replace, or clear that reference. |
+
+### Execution flow
+
+1. A saved item ID enables an account-scoped item query. Notes, files, and events use their detail endpoints. Their editors share that cache and wait for a fresh read before initializing a draft. Forms use an exact-ID lookup with `limit=1` for the title and tags. File binaries and form questions load when their respective modals open.
+2. The Dashboard resolves the first tag through the existing lookup and applies its color. A tile expands at 208 px wide and 80 px high. The expanded file uses the shared format and size helpers. Expanded forms and events also load their result or occurrence summaries.
+3. Forms ask the responses endpoint for one completed result. An empty page displays **Not taken yet**. Completion and reset refresh the same account and form query family. Events display the next start in the event's saved timezone and show **No upcoming occurrence** for a successful empty response.
+4. The occurrence timer hides a passed start and fetches the next one. Active expanded tiles recheck at most five minutes apart and also refresh on focus or reconnection. Collapsing the tile stops its occurrence requests.
+5. Deletion refreshes the Dashboard snapshot. A missing item read also asks the server for the current snapshot. The shortcut can show **Item unavailable** while cleanup is pending. Once the server clears the reference, the tile prompts for a new selection and keeps any unsaved layout changes.
+
+### Recovery and limitations
+
+- Item and summary failures expose independent retry controls. Session teardown aborts pending requests. A late response for a previous selection cannot replace the current item.
+- Notes display an existing description if the item response supplies one. The current note response has no description field. CP8 uses the existing API and database schema.

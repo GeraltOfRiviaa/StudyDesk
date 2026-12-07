@@ -10,6 +10,10 @@ export function getEvent(id, { signal } = {}) {
     return api(eventPath(id), { signal })
 }
 
+export function getNextEventOccurrence(id, { signal } = {}) {
+    return api(`${eventPath(id)}/next-occurrence`, { signal, cache: "no-store" })
+}
+
 export function updateEvent(id, fields, { signal } = {}) {
     return api(eventPath(id), { method: "PATCH", json: fields, signal })
 }

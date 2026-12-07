@@ -99,7 +99,7 @@ export function removeManagedForm(id, { signal, write }) {
             const links = current.value && (await readBack(getFormLinks, id, signal)).value
             return { form: current.value, missing: current.missing, links }
         }
-    })
+    }, { containers: true })
 }
 
 function useFormWriteLock(signal) {

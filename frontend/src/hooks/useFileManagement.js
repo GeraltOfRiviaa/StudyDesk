@@ -47,7 +47,7 @@ export function deleteManagedFile(id, { signal, write }) {
             // A temporarily hidden File may still be deletable while its cleanup is pending.
             return { ...await readFileEditor(id, signal), deleted: false }
         }
-    })
+    }, { containers: true })
 }
 
 export function useFileManagement(id) {

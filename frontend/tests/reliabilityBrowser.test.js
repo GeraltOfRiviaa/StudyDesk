@@ -45,6 +45,7 @@ function makeFixture() {
             res.writeHead(status, { "Content-Type": "application/json", ...headers })
             res.end(JSON.stringify(data))
         }
+        if (fixture.shortcutResponse?.(send, route, url, req.method)) return
         if (route === "/auth/user") {
             const { authStatus, owner } = fixture
             const result = authStatus === 200
@@ -318,7 +319,7 @@ test("Dashboard uses saved layouts and isolates pending snapshots across session
                 if (!grid.querySelector(".react-grid-item.cssTransforms")) return
                 return {
                     width: bounds.width, height: bounds.height, tiles,
-                    singleDirection: getComputedStyle(grid.querySelector("article > div.flex")).flexDirection,
+                    singleEmpty: !!grid.querySelector('[data-single-state="empty"]'),
                     handles: grid.querySelectorAll(".react-resizable-handle,.react-draggable").length,
                     shellClipped: document.documentElement.scrollHeight === window.innerHeight,
                 }
@@ -337,7 +338,7 @@ test("Dashboard uses saved layouts and isolates pending snapshots across session
             assert.equal(result.height, 299_988)
             assert.equal(result.handles, 0)
             assert.equal(result.shellClipped, true)
-            assert.equal(result.singleDirection, breakpoint === "tablet" ? "row" : "column")
+            assert.equal(result.singleEmpty, true)
         }
 
         await verifyPositions("desktop")
@@ -1295,6 +1296,272 @@ test("Dashboard table reuses bulk actions and refreshes the other table and Libr
         assert.deepEqual(writes.map(write => write.route),
             ["/bulk/tags/add", "/bulk/tags/remove", "/bulk/links/remove", "/bulk/delete", "/bulk/delete"])
         assert.deepEqual(writes.at(-1).input.items, [{ id: id(402), type: "note" }])
+    })
+})
+
+test("Dashboard single shortcuts adapt to tile dimensions and load only their needed data in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable", timeout: 75_000,
+}, async () => {
+    const make = (number, title, type, desktop, tablet, mobile) => ({
+        ...dashboardItem(number, title, "single", desktop, tablet, mobile, type), item_id: id(number + 500),
+    })
+    const note = make(151, "Pinned note", "note", gridRect(0, 0), gridRect(0, 0), gridRect(0, 0))
+    const file = make(152, "Pinned file", "file", gridRect(1, 0, 1, 2), gridRect(1, 0, 1, 2), gridRect(1, 0, 1, 2))
+    const form = make(153, "Pinned form", "form", gridRect(2, 0, 2), gridRect(2, 0, 2), gridRect(0, 2, 2))
+    const event = make(154, "Pinned event", "event", gridRect(4, 0, 2, 2), gridRect(2, 2, 2, 2), gridRect(0, 3, 2, 2))
+    const { fixture, snapshot } = editableDashboardFixture([note, file, form, event])
+    fixture.tags[0].color = "#fbf6ed"
+    fixture.tags[1].color = "#141414"
+    const itemData = (tile, title, tags = [], extra = {}) => ({
+        id: tile.item_id, title, tags, created_at: stamp, updated_at: stamp, ...extra,
+    })
+    const noteData = itemData(note, "Économics study notes", [id(1), id(2)], { content: "Private note body" })
+    const fileData = itemData(file, "Syllabus", [id(2)], { mime_type: "application/pdf", size: 2 * 1024 * 1024, filename: "syllabus.pdf" })
+    const questions = [{ id: 1, title: "Check understanding", input_type: "true_false",
+        options: [{ id: 1, answer: "True", description: null }, { id: 2, answer: "False", description: null }] }]
+    const formData = itemData(form, "Practice quiz", [], { description: null, time_to_finish: null, questions, questions_version: 1 })
+    const eventData = itemData(event, "Study group", [], {
+        start_time: "2030-07-14T23:30:00Z", timezone: "Asia/Tokyo", description: null,
+        repetition: null, duration_minutes: null, reminders: [], exceptions: [],
+    })
+    const summary = { id: id(770), form_id: form.item_id, score: 89.25, earned_points: null,
+        max_points: null, finish_time: null, created_at: stamp }
+    const completed = { ...summary, id: id(771), score: 0 }
+    const summaryQueries = []
+    let firstNote, laterOccurrence, startTime, futureReads = 0, fileHidden = false, didReset = false, didComplete = false
+    fixture.shortcutResponse = (send, route, url, method) => {
+        if (route === "/notes/" + note.item_id) {
+            if (!firstNote) firstNote = () => send({ detail: "Try again" }, 503)
+            else send(noteData)
+        } else if (route === "/files/" + file.item_id) {
+            if (fileHidden) send({ detail: "File not found" }, 404)
+            else send(fileData)
+        } else if (route === "/files/" + file.item_id + "/preview") {
+            send(null, 206, { "Content-Type": "application/pdf" })
+        } else if (route === "/forms/") {
+            assert.deepEqual([...url.searchParams], [["ids", form.item_id], ["limit", "1"]])
+            send([{ id: formData.id, title: formData.title, tags: [] }])
+        } else if (route === "/forms/" + form.item_id) {
+            send(formData)
+        } else if (route === "/forms/" + form.item_id + "/attempts" && method === "POST") {
+            send({ attempt_id: completed.id, form_id: form.item_id, title: formData.title, description: null,
+                questions_version: 1, started_at: new Date().toISOString(), deadline: null,
+                expires_at: new Date(Date.now() + 60_000).toISOString(), questions }, 201)
+        } else if (route === `/forms/${form.item_id}/attempts/${completed.id}/submit` && method === "POST") {
+            didComplete = true
+            send(completed, 201)
+        } else if (route === "/forms/" + form.item_id + "/responses") {
+            if (method === "DELETE") {
+                assert.equal(url.searchParams.get("expected_results_revision"), "0")
+                didReset = true
+                send(null, 204)
+            } else {
+                summaryQueries.push(Object.fromEntries(url.searchParams))
+                send({ items: didComplete ? [completed] : didReset ? [] : [summary], has_more: false,
+                    next_cursor: null, results_revision: Number(didReset) + Number(didComplete) })
+            }
+        } else if (route === "/events/" + event.item_id) {
+            send(eventData)
+        } else if (route === "/events/" + event.item_id + "/next-occurrence") {
+            if (++futureReads === 1) {
+                startTime = new Date(Date.now() + 5000).toISOString()
+                send({ event_id: event.item_id, start_time: startTime, timezone: eventData.timezone })
+            } else if (!laterOccurrence) {
+                laterOccurrence = () => send(null)
+            } else send(null)
+        } else return false
+        return true
+    }
+
+    await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const ui = dashboardActions(browser)
+        const tile = item => `[data-container-id="${item.id}"]`
+        const inTile = (item, value) => waitFor(() => evaluate((selector, value) =>
+            document.querySelector(selector)?.textContent.includes(value), tile(item), value), value)
+        const presentation = (item, mode) => waitFor(() => evaluate((selector, mode) =>
+            !!document.querySelector(selector + ' [data-single-view="' + mode + '"]'), tile(item), mode), mode + " " + item.title)
+        const colors = item => evaluate(selector => {
+            const style = getComputedStyle(document.querySelector(selector + " article"))
+            return [style.backgroundColor, style.color]
+        }, tile(item))
+        await ui.viewport(1250)
+        await command("Page.navigate", { url: new URL("/", libraryUrl).href })
+        await waitFor(() => firstNote, "note detail requested")
+        await waitFor(() => evaluate(selector => !!document.querySelector(selector + ' [aria-label="Loading note"]'), tile(note)),
+            "note loading and settings")
+        firstNote()
+        await inTile(note, "Could not load item")
+        await ui.click("Retry", tile(note) + " button")
+        await inTile(note, "É")
+        await inTile(file, "S")
+        await inTile(form, "Latest result 89.25%")
+        await waitFor(() => evaluate((selector, start) => {
+            const time = document.querySelector(selector + " time")
+            return time?.dateTime === start && time.textContent === new Intl.DateTimeFormat(undefined, {
+                timeZone: "Asia/Tokyo", dateStyle: "medium", timeStyle: "short",
+            }).format(new Date(start))
+        }, tile(event), startTime), "next start formatted in the event timezone")
+        assert.ok(summaryQueries.every(query => query.limit === "1" && !query.cursor))
+        assert.equal(fixture.requests.some(request => request.route.endsWith("/preview") ||
+            request.route === "/forms/" + form.item_id), false)
+        for (const [item, mode] of [[note, "compact"], [file, "compact"], [form, "expanded"], [event, "expanded"]]) {
+            await presentation(item, mode)
+            assert.ok(await evaluate(selector => !!document.querySelector(selector + ' [aria-label^="Settings for"]'),
+                tile(item)))
+        }
+        await waitFor(async () => (await colors(note))[0] === "rgb(251, 246, 237)", "first tag in stored order")
+        assert.deepEqual(await colors(note), ["rgb(251, 246, 237)", "rgb(0, 0, 0)"])
+        await waitFor(async () => (await colors(file))[0] === "rgb(20, 20, 20)", "dark first tag")
+        assert.deepEqual(await colors(file), ["rgb(20, 20, 20)", "rgb(255, 255, 255)"])
+
+        await waitFor(() => laterOccurrence, "fresh occurrence requested when the old start passes")
+        await inTile(event, "Checking next occurrence")
+        assert.equal(await evaluate(selector => !!document.querySelector(selector + " time"), tile(event)), false)
+        laterOccurrence()
+        await inTile(event, "No upcoming occurrence")
+
+        await ui.viewport(825)
+        await ui.breakpoint("tablet")
+        await presentation(form, "expanded")
+        await ui.viewport(390)
+        await ui.breakpoint("mobile")
+        await presentation(file, "compact")
+        await ui.viewport(575)
+        await ui.breakpoint("mobile")
+        await presentation(file, "expanded")
+        await inTile(file, "PDF · 2.0 MiB")
+        assert.equal(await evaluate(selector => document.querySelector(selector).textContent.includes("Private note body"),
+            tile(note)), false)
+        await ui.viewport(390)
+        await presentation(file, "compact")
+        const dark = await colors(form)
+        await ui.click("Toggle theme", "header button")
+        await ui.click("Light", '[role="menuitem"]')
+        await waitFor(async () => (await colors(form))[0] !== dark[0], "untagged card uses light theme")
+        assert.equal((await colors(note))[0], "rgb(251, 246, 237)")
+
+        await waitFor(() => evaluate(selector => {
+            const button = document.querySelector(selector + ' [aria-label^="Open note"]')
+            button?.focus()
+            return !!button && document.activeElement === button
+        }, tile(note)), "keyboard focus on the shortcut")
+        const key = { code: "Enter", key: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }
+        await command("Input.dispatchKeyEvent", { ...key, type: "keyDown", text: "\r" })
+        await command("Input.dispatchKeyEvent", { ...key, type: "keyUp" })
+        await ui.text("Private note body")
+        await ui.click("Close", ui.dialog + " button")
+        await ui.click("Open file Syllabus", tile(file) + " button")
+        await waitFor(() => fixture.requests.some(request => request.route.endsWith("/preview")), "binary preview after open")
+        await ui.click("Close", ui.dialog + " button")
+        await ui.click("Open form Practice quiz", tile(form) + " button")
+        await waitFor(() => fixture.requests.some(request => request.route === "/forms/" + form.item_id), "questions after open")
+        await ui.click("View results", ui.dialog + " button")
+        await ui.click("Reset results", "main button")
+        await ui.click("Reset results", ui.dialog + " button")
+        await ui.text("Results reset.")
+        await ui.click("Back", "a")
+        await inTile(form, "Not taken yet")
+        await ui.click("Open form Practice quiz", tile(form) + " button")
+        await ui.click("Take test", ui.dialog + " button")
+        await ui.click("Begin test", "main button")
+        await ui.text("Check understanding")
+        await ui.click("Submit", "main button")
+        await ui.click("Submit test", ui.dialog + " button")
+        await ui.text("Test complete")
+        await ui.click("Back", "a")
+        await inTile(form, "Latest result 0%")
+        await ui.click("Open event Study group", tile(event) + " button")
+        await ui.click("Close", ui.dialog + " button")
+
+        // A later lookup may hide a file before the backend clears the stored reference.
+        fileHidden = true
+        await evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })))
+        await inTile(file, "Item unavailable")
+        assert.equal(snapshot.items[1].item_id, file.item_id)
+        await waitFor(() => fixture.requests.filter(request => request.route === "/containers/").length > 1,
+            "missing file rechecks the saved shortcut")
+    })
+})
+
+test("Dashboard single selection, replacement and deletion preserve layout edits in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable", timeout: 75_000,
+}, async () => {
+    const tile = dashboardItem(155, "Focus shortcut", "single",
+        gridRect(0, 0, 2), gridRect(0, 0, 2), gridRect(0, 0, 2))
+    const { fixture, snapshot, writes } = editableDashboardFixture([tile])
+    const old = { id: id(655), type: "note", title: "Original item", tags: [], content: "Original content" }
+    const replacement = { id: id(656), type: "note", title: "Replacement item", tags: [],
+        content: "Replacement note body", description: "Existing note description" }
+    let releaseOriginal, deleted = false
+    fixture.libraryResponse = (send, url) => {
+        const q = (url.searchParams.get("q") ?? "").toLowerCase()
+        const items = (deleted ? [old] : [old, replacement]).filter(item => item.title.toLowerCase().includes(q))
+        return send({ items, has_more: false, next_cursor: null })
+    }
+    fixture.shortcutResponse = (send, route, _url, method) => {
+        if (route === "/notes/" + old.id) releaseOriginal = () => send(old)
+        else if (route === "/notes/" + replacement.id) {
+            if (method === "DELETE") {
+                deleted = true
+                snapshot.items[0].item_id = null
+                send({ deleted: 1 })
+            } else if (deleted) send({ detail: "Missing note" }, 404)
+            else send(replacement)
+        } else return false
+        return true
+    }
+    await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const ui = dashboardActions(browser)
+        const selector = `[data-container-id="${tile.id}"]`
+        const pick = async item => {
+            await ui.input("Search items", item.title)
+            await ui.click(item.title, ui.dialog + " [role=option]")
+        }
+        await ui.viewport(1280)
+        await command("Page.navigate", { url: new URL("/", libraryUrl).href })
+        await ui.click("Select an item for Focus shortcut", selector + " button")
+        await pick(old)
+        await ui.click("Save", ui.dialog + " button")
+        await waitFor(() => releaseOriginal, "selected note requested")
+        await ui.click("Settings for Focus shortcut")
+        await pick(replacement)
+        await ui.click("Cancel", ui.dialog + " button")
+        assert.equal(snapshot.items[0].item_id, old.id)
+        await ui.click("Settings for Focus shortcut")
+        await pick(replacement)
+        await ui.click("Save", ui.dialog + " button")
+        await ui.text("Existing note description")
+        releaseOriginal()
+        // Change the server data while the shortcut still has an older cached detail.
+        replacement.content = "Fresh replacement body"
+        await ui.click("Edit dashboard")
+        await evaluate(selector => document.querySelector(selector + " [data-dashboard-grip]").focus(), selector)
+        await command("Input.dispatchKeyEvent", { type: "keyDown", code: "ArrowRight", key: "ArrowRight" })
+        const moved = await ui.xAt(1, 8)
+        await ui.coordinate(tile.id, moved, 0)
+        await ui.click("Open note Replacement item", selector + " button")
+        await ui.text("Fresh replacement body")
+        await waitFor(() => evaluate(() => {
+            const toggle = document.querySelector('[role=dialog] [role=switch]')
+            if (!toggle) return false
+            toggle.click()
+            return true
+        }), "switch to note editing")
+        await waitFor(() => evaluate(() =>
+            document.querySelector('[role=dialog] textarea')?.value === "Fresh replacement body"), "fresh editor draft")
+        await ui.click("Delete", ui.dialog + " button")
+        await waitFor(() => deleted, "existing note deletion endpoint")
+        await waitFor(() => evaluate(selector => !!document.querySelector(selector + ' [data-single-state="empty"]'),
+            selector), "shortcut remains and prompts for selection")
+        await ui.coordinate(tile.id, moved, 0)
+        await ui.click("Save")
+        await ui.coordinate(tile.id, moved, 0)
+        assert.deepEqual(writes.map(write => [write.method, write.input.item_id]), [
+            ["PATCH", old.id], ["PATCH", replacement.id], ["PATCH", undefined],
+        ])
+        assert.equal(snapshot.items[0].item_id, null)
     })
 })
 
