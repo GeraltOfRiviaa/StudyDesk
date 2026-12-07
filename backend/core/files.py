@@ -1,11 +1,10 @@
 import asyncio
 import logging
-from collections.abc import Coroutine
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import Any, BinaryIO, TypeVar
+from typing import BinaryIO
 
-from anyio import CancelScope, CapacityLimiter, WouldBlock
+from anyio import CapacityLimiter, WouldBlock
 from bson import ObjectId
 from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
@@ -13,6 +12,7 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError, WriteError
 from starlette.datastructures import UploadFile
 
+from core.async_work import finish_on_cancel
 from core.collections import ITEM_COLLECTIONS, visible_item_filter
 from core.file_config import FileSettings
 from core.file_recovery_state import RecoveryStateStore, ReservationGuard
@@ -30,7 +30,6 @@ logger = logging.getLogger(__name__)
 _PENDING = FileStatusEnum.pending.value
 _READY = FileStatusEnum.ready.value
 _RECOVERY_PAUSE_DETAIL = "File uploads are paused while an uncertain reservation is reconciled. Contact an administrator or try again later."
-T = TypeVar("T")
 
 
 def to_file(document: dict) -> FilePublic:
@@ -46,22 +45,6 @@ async def update_file_metadata(user_id: PyObjectId, file_id: PyObjectId, data: F
     if document is None:
         raise HTTPException(404, "File not found")
     return to_file(document)
-
-
-async def finish_on_cancel(operation: Coroutine[Any, Any, T]) -> T:
-    """Keep locks and input resources alive until dispatched work actually finishes."""
-    task = asyncio.create_task(operation)
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        # AnyIO scopes and repeated asyncio cancellations must both leave time to join the task.
-        with CancelScope(shield=True):
-            while not task.done():
-                with suppress(asyncio.CancelledError, Exception):
-                    await asyncio.shield(task)
-            with suppress(asyncio.CancelledError, Exception):
-                task.result()
-        raise
 
 
 class FileUploadService:

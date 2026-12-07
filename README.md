@@ -159,7 +159,9 @@ Use each `next_cursor` with the same effective filters, sort, and direction. A c
 
 Clients of `GET /notes/` still receive a JSON array. Check `X-Has-More` and pass `X-Next-Cursor`, when present, as the next request’s `cursor`. Tag metadata requests to `POST /tags/lookup` accept up to 100 IDs at a time.
 
-Cursor ordering is stable while the data is unchanged. Editing an item's sort value between requests can move it across a page boundary. Run the backend suite against disposable MongoDB and `node --test tests/libraryPagination.test.js` from `frontend` to rerun the pagination regressions.
+The item listing API accepts `sort=tags` to order by the first alphabetical owned tag name. Items with no resolvable tag appear last. `GET /library?include_description=true` includes existing descriptions for catalog listings. [Library query parameters](docs/Database%20Queries.md#library-listings)
+
+Cursor ordering is stable while the data is unchanged. Editing an item's sort value or renaming one of its tags between requests can move it across a page boundary. Run the backend suite against disposable MongoDB and `node --test tests/libraryPagination.test.js` from `frontend` to rerun the pagination regressions.
 
 #### Events in the Library
 
@@ -275,7 +277,7 @@ b2C8Rr6hs
 
 ## Project status
 
-The app supports password authentication, the Library, Notes, Files, Forms, Events, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. In the Library, Files support upload, preview, and download. Forms support question editing, timed and untimed tests, detailed results, attempt history, statistics, and result resets. Events support recurrence, exclusions, and in-app reminders. The Calendar View is planned for the Containers stage. Configurable Dashboard containers and Google sign-in are also planned. See the [Events API](docs/Database%20Queries.md#events), [audit reconciliation](docs/technical-audit-reconciliation.md), and [progress journal](docs/progress.md).
+The app supports password authentication, the Library, Notes, Files, Forms, Events, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. In the Library, Files support upload, preview, and download. Forms support question editing, timed and untimed tests, detailed results, attempt history, statistics, and result resets. Events support recurrence, exclusions, and in-app reminders. The Dashboard displays saved containers in a responsive grid. Dashboard editing, item content in the four container views, and Google sign-in are planned. See the [Dashboard checkpoint log](docs/dashboard-v1-progress.md), [Events API](docs/Database%20Queries.md#events), [audit reconciliation](docs/technical-audit-reconciliation.md), and [progress journal](docs/progress.md).
 
 
 
@@ -319,7 +321,7 @@ Basic calendar where you can create events as in Google Calendar with the abilit
 Forms with multiple types of questions to quiz yourself on your knowledge.
 
 # Containers (planned)
-A Dashboard container stores its item type, view, settings, and independent desktop, tablet, and mobile layouts. Items live in independent collections. The [Dashboard V1 checkpoint log](docs/dashboard-v1-progress.md) tracks the models and upcoming API and UI work.
+A Dashboard container stores its item type, view, settings, and independent desktop, tablet, and mobile layouts. Items live in independent collections. The [Dashboard V1 checkpoint log](docs/dashboard-v1-progress.md) tracks the models, API, and interface.
 
 ---
 # Views (planned)

@@ -1,6 +1,7 @@
 from bson import ObjectId
 
 from core.collections import FORM_ATTEMPTS_COLLECTION, ITEM_COLLECTIONS
+from core.container_writes import settle_pending_write
 from core.file_deletion import FileDeletionError, FileDeletionService
 from core.files import FileUploadService
 from core.items import ensure_form_response_owners
@@ -27,6 +28,7 @@ async def delete_account_data(
         while batch := await forms.to_list(length=FORM_PREFLIGHT_BATCH_SIZE):
             await ensure_form_response_owners(db["form_responses"], user_id, [form["_id"] for form in batch])
 
+    await settle_pending_write(db, user_id)
     await file_deletions.delete_owned_files(user_id)
 
     collections = (

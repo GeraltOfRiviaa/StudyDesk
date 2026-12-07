@@ -219,8 +219,96 @@ class PaginationTests(unittest.IsolatedAsyncioTestCase):
                 response = await self.client.get(path, params={**params, "cursor": cursor})
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(len(response.json()), 1)
-        for path in ("/library", "/notes/"):
-            self.assertEqual((await self.client.get(path, params={"sort": "tags"})).status_code, 422)
+        self.assertEqual((await self.client.get("/tags/library", params={"sort": "tags"})).status_code, 422)
+
+    async def test_tag_sort_walks_ties_and_untagged_rows_in_both_directions(self):
+        foreign_tag, missing_tag = ObjectId(), ObjectId()
+        await self.db.tags.insert_many([
+            {"_id": tag_id, "user_id": owner, "name": name}
+            for tag_id, owner, name in (
+                (TAG_A, OWNER, "zebra"), (TAG_B, OWNER, "Alpha"), (TAG_C, OWNER, "alpha"),
+                (foreign_tag, OTHER, "Aardvark"),
+            )
+        ])
+        shared = {"user_id": OWNER, "title": "CP3 tag sort", "created_at": NOW, "updated_at": NOW}
+        first_id, last_id = ObjectId(), ObjectId()
+        self.assertLess(first_id, last_id)
+        await self.db.notes.insert_many([
+            {**shared, "_id": first_id, "tags": [TAG_A, TAG_B]},
+            {**shared, "_id": last_id, "tags": [TAG_C, TAG_A]},
+            {**shared, "tags": []},
+        ])
+        await self.db.files.insert_many([
+            {**shared, "_id": first_id, "tags": [TAG_C], "status": "ready"},
+            {**shared, "_id": last_id, "tags": [foreign_tag, missing_tag], "status": "ready"},
+            {**shared, "tags": [TAG_C], "status": "pending"},
+        ])
+        await self.db.forms.insert_one({**shared, "_id": first_id, "tags": [TAG_A]})
+        await self.db.events.insert_one({**shared, "user_id": OTHER, "tags": [TAG_B]})
+        for order, expected in (
+            ("asc", [("file", first_id), ("note", first_id), ("note", last_id), ("form", first_id)]),
+            ("desc", [("form", first_id), ("file", first_id), ("note", last_id), ("note", first_id)]),
+        ):
+            with self.subTest(order=order):
+                params = {"q": shared["title"], "sort": "tags", "order": order, "limit": 1}
+                rows = await self.walk("/library", **params)
+                self.assertEqual([(row["type"], row["id"]) for row in rows[:4]], [
+                    (kind, str(item_id)) for kind, item_id in expected
+                ])
+                self.assertEqual([row["type"] for row in rows[4:]], ["file", "note"])
+                first = await self.get_page("/library", **params)
+                cursor = first["next_cursor"]
+                for changes in ({"sort": "title"}, {"q": "other"}, {"match": "none"}):
+                    response = await self.client.get("/library", params={**params, "cursor": cursor, **changes})
+                    self.assertEqual((response.status_code, response.json()), (422, {"detail": "Invalid cursor"}))
+                foreign = await self.client.get(
+                    "/library", params={**params, "cursor": cursor}, headers={"x-fixture-owner": "other"},
+                )
+                self.assertEqual(foreign.status_code, 422)
+        response = await self.client.get("/notes/", params={"q": shared["title"], "sort": "tags", "order": "desc"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([row["id"] for row in response.json()[:2]], [str(last_id), str(first_id)])
+
+    async def test_catalog_projects_existing_descriptions_and_reuses_table_cursor(self):
+        base = {"user_id": OWNER, "title": "CP3 catalog", "tags": [], "created_at": NOW, "updated_at": NOW}
+        await self.db.notes.insert_one({**base, "description": "legacy field", "content": "full note body"})
+        await self.db.files.insert_one({**base, "description": "legacy field", "status": "ready"})
+        await self.db.events.insert_one({**base, "description": "Event info", "reminders": [5]})
+        await self.db.forms.insert_many([
+            {**base, "description": "Form info", "questions": [{"id": 1}]}, {**base, "description": None},
+        ])
+        params = {"q": base["title"], "order": "asc", "limit": 1}
+        table = await self.get_page("/library", **params)
+        first, = table["items"]
+        self.assertEqual(set(first), {"id", "type", "title", "tags", "created_at", "updated_at"})
+        self.assertEqual(await self.get_page("/library", **params, include_description=True), {
+            **table, "items": [{**first, "description": "Event info"}],
+        })
+        collection_type = type(self.db.notes)
+        original_aggregate = collection_type.aggregate
+        lookups = []
+
+        async def aggregate(collection, pipeline, **options):
+            lookups.append(collection.name)
+            return await original_aggregate(collection, pipeline, **options)
+
+        with (
+            patch.object(collection_type, "aggregate", new=aggregate),
+            patch.object(collection_type, "find_one", side_effect=AssertionError("Catalog must use the listing query")),
+        ):
+            catalog = await self.get_page(
+                "/library", **(params | {"limit": 30}), cursor=table["next_cursor"], include_description=True,
+            )
+        self.assertEqual(len(lookups), 1)
+        self.assertIsNone(catalog["next_cursor"])
+        self.assertEqual([(row["type"], row.get("description")) for row in catalog["items"]], [
+            ("file", None), ("form", "Form info"), ("form", None), ("note", None),
+        ])
+        for row in catalog["items"]:
+            self.assertNotIn("questions", row)
+            self.assertNotIn("content", row)
+            if row.get("description") is None:
+                self.assertNotIn("description", row)
 
     async def test_normalized_filters_and_effective_cursor_context(self):
         alpha_id, beta_id = (str(row["_id"]) for row in self.items[1:3])

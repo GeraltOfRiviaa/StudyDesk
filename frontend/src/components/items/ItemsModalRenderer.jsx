@@ -59,15 +59,15 @@ function ItemModalContent({ activeItem, onClose }) {
     const noteType = ITEM_TYPES.note;
 
     if (type === noteType.type && action === "create") {
-        return <NoteCreateModal onClose={onClose} />;
+        return <NoteCreateModal onClose={onClose} initialTagIds={activeItem.initialTagIds} />;
     }
 
     if (type === ITEM_TYPES.file.type && action === "create") {
-        return <FileCreateModal onClose={onClose} />;
+        return <FileCreateModal onClose={onClose} initialTagIds={activeItem.initialTagIds} />;
     }
 
     if (type === ITEM_TYPES.form.type && action === "create") {
-        return <FormCreateModal onClose={onClose} />;
+        return <FormCreateModal onClose={onClose} initialTagIds={activeItem.initialTagIds} />;
     }
 
     if (type === ITEM_TYPES.form.type && action === "update") {

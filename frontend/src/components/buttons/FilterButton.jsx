@@ -3,6 +3,7 @@ import { useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { TagSelector } from "@/components/tags/TagSelector"
+import { matchModes, sortOptions } from "@/lib/libraryFilterOptions"
 import {
     DropdownMenu,
     DropdownMenuGroup,
@@ -17,19 +18,6 @@ import {
     DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu"
 
-const matchModes = [
-    { label: "Any selected tag", value: "any" },
-    { label: "All selected tags", value: "all" },
-    { label: "Exactly selected tags", value: "exact" },
-    { label: "Without tags", value: "none" },
-]
-
-const sortOptions = [
-    { label: "Title", value: "title" },
-    { label: "Created at", value: "created_at" },
-    { label: "Updated at", value: "updated_at" },
-]
-
 export function FilterButton({
     size,
     itemsMode = true,
@@ -42,6 +30,8 @@ export function FilterButton({
     onSortChange,
     onOrderChange,
     onReset,
+    compact = false,
+    disabled = false,
 }) {
     const [tagPickerOpen, setTagPickerOpen] = useState(false)
     const filterButton = useRef(null)
@@ -50,6 +40,7 @@ export function FilterButton({
         <>
         <DropdownMenu>
             <DropdownMenuTrigger
+                disabled={disabled}
                 render={
                     <Button
                         variant="outline"
@@ -81,13 +72,14 @@ export function FilterButton({
 
                         <DropdownMenuSubContent>
                             <DropdownMenuRadioGroup
-                                value={match}
-                                onValueChange={onMatchChange}
+                                value={match ?? ""}
+                                onValueChange={value => onMatchChange(compact ? value || null : value)}
                             >
-                                {matchModes.map(mode => (
+                                {(compact ? [{ label: "No tag restriction", value: "" }, ...matchModes] : matchModes).map(mode => (
                                     <DropdownMenuRadioItem
                                         key={mode.value}
                                         value={mode.value}
+                                        disabled={compact && !!mode.value && mode.value !== "none" && !selectedTags.length}
                                     >
                                         {mode.label}
                                     </DropdownMenuRadioItem>
@@ -109,7 +101,7 @@ export function FilterButton({
                                 value={sort}
                                 onValueChange={onSortChange}
                             >
-                                {sortOptions.map(option => (
+                                {(compact ? [...sortOptions, { value: "tags", label: "Tags" }] : sortOptions).map(option => (
                                     <DropdownMenuRadioItem
                                         key={option.value}
                                         value={option.value}
@@ -159,8 +151,10 @@ export function FilterButton({
             <Dialog open onOpenChange={setTagPickerOpen}>
                 <DialogContent className="max-h-[90dvh] overflow-y-auto" finalFocus={filterButton}>
                     <DialogTitle>Filter by tags</DialogTitle>
-                    <DialogDescription>Tag selections apply to the Library immediately.</DialogDescription>
-                    <TagSelector value={selectedTags} onChange={onTagsChange} allowCreate={false} />
+                    <DialogDescription>{compact ? "Tag selections preview in this container until saved."
+                        : "Tag selections apply to the Library immediately."}</DialogDescription>
+                    <TagSelector value={selectedTags} onChange={onTagsChange} allowCreate={false}
+                        disabled={disabled} maxTags={compact ? 100 : undefined} />
                 </DialogContent>
             </Dialog>
         )}

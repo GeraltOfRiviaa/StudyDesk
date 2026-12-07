@@ -20,20 +20,20 @@ CP1 defines the container document, create and patch inputs, and public response
 
 | Entry point | Caller and responsibility |
 |---|---|
-| [`ContainerCreate`](../backend/models/container.py#L112) | Validates the create fields that CP2 will receive. With tags and an omitted match, it defaults to `any`. |
-| [`ContainerBase.validate_configuration()`](../backend/models/container.py#L84) | Shared validation for complete create, stored, and public models. Checks item/view compatibility, settings, and reference rules. |
-| [`ResponsiveContainerLayout.validate_for_view(view)`](../backend/models/container.py#L51) | Checks each rectangle against its breakpoint's column count and the selected view's size limits. |
-| [`ContainerUpdate.apply_to(stored)`](../backend/models/container.py#L155) | Merges supplied fields into a saved `ContainerDB`, preserves omitted breakpoints, and validates the merged result. |
-| [`ContainerDB.to_mongo()`](../backend/models/container.py#L132) and [`ContainerPublic`](../backend/models/container.py#L119) | Convert model IDs to BSON for persistence and project saved documents or model instances to public string IDs without the owner ID. |
+| [`ContainerCreate`](../backend/models/container.py#L137) | Validates a complete create configuration, including its initial layouts. With tags and an omitted match, it defaults to `any`. |
+| [`ContainerSettings.validate_configuration()`](../backend/models/container.py#L90) | Shared validation for create settings, stored, and public models. Checks item/view compatibility, settings, and reference rules. |
+| [`ResponsiveContainerLayout.validate_for_view(view)`](../backend/models/container.py#L67) | Checks each rectangle against its breakpoint's column count and the selected view's size limits. |
+| [`ContainerUpdate.apply_to(stored)`](../backend/models/container.py#L182) | Merges supplied fields into a saved `ContainerDB`, preserves omitted breakpoints, and validates the merged result. |
+| [`ContainerDB.to_mongo()`](../backend/models/container.py#L156) and [`ContainerPublic`](../backend/models/container.py#L143) | Convert model IDs to BSON for persistence and project saved documents or model instances to public string IDs without the owner ID. |
 
-1. A create input supplies all three rectangles. The model checks each rectangle and the complete configuration. CP2 will use its full dump, including defaults, to construct the stored model.
+1. The complete create model receives all three rectangles. It checks each rectangle and the configuration. CP2 uses its full dump, including defaults, to construct the stored model.
 2. An update input can supply a complete replacement rectangle for any breakpoint. `apply_to()` merges it with the saved settings and validates against the saved type and view. Omitted nullable values preserve the saved values. Explicit null clears a match or item reference where the view allows it.
 3. `to_mongo()` returns a document with BSON references and UTC timestamps. `ContainerPublic.model_validate()` projects a document or model instance into the public shape.
 
 ### Configuration and errors
 
-- The [database schema](database-schema.md#containers) records the filter defaults, 100-tag limit, and 8/4/2-column layout. Rectangle height is capped at 900 units, with a tighter 2 × 2 limit for single view. Rectangles must end at or before row 27,000.
-- A null `filter_match` applies no tag restriction. The value `none` matches only untagged items. Table and catalog accept `sort=tags` in the model. The Library API currently has three sort fields, and the later integration will define tag ordering and cursor behavior.
+- The [database schema](database-schema.md#containers) records the filter defaults, 100-tag limit, and 8/4/2-column layout. CP4 lowers the original height and row limits to 100 and 3,000 grid units. Single view retains its 2 × 2 cap.
+- A null `filter_match` applies no tag restriction. The value `none` matches only untagged items. CP1 added `sort=tags` to the table and catalog models. CP3 implements the ordering and cursor behavior described below.
 - Invalid inputs raise Pydantic validation errors. The model's merge runs in memory and leaves the original document unchanged. CP2 is responsible for coordinating writes and validating conditions that require a database.
 
 ### Verification
@@ -41,8 +41,243 @@ CP1 defines the container document, create and patch inputs, and public response
 - All 84 focused regressions passed on Windows with Python 3.14 and the pinned backend dependencies. They covered the 17 container model tests, Events, Library pagination, and indexes. The disposable MongoDB 8.3.7 regression confirmed the existing container index through fresh startup and restart.
 - The full backend run found 221 tests. It passed 177, skipped 43 platform-gated tests, and hit one existing demo-reset test error. The test calls `clear_demo_data` without its required `client` argument. Both the call and signature are present in the baseline. The Python 3.12 Linux suite was unavailable in this environment.
 
-### Remaining checkpoints
+### Follow-up from CP1
 
-- CP2 covers authenticated CRUD, the 30-container limit, reference ownership and visibility, responsive layout persistence, and collision checks.
-- CP3 covers Library and event occurrences integration, reference cleanup, and account and demo lifecycle checks. When tag deletion removes the last saved filter tag, it must clear `filter_match` to null. When tags remain, it preserves the matching mode.
-- CP4–CP11 cover the Dashboard UI, editing, the four views, responsive polish, accessibility, and final integration verification.
+CP2 resolves the demo-reset test failure and adds persistence and ownership checks, as recorded below.
+
+## CP2 — Container API and responsive layout persistence
+
+### Overview
+
+The authenticated `/containers` API creates, lists, reads, updates, and deletes an owner's containers. Creation generates desktop, tablet, and mobile rectangles. Layout batches support direct swaps and longer cycles on standalone MongoDB. Container deletion removes only the owned container document.
+
+### Files and entry points
+
+| File | Important functions and callers |
+|---|---|
+| [backend/main.py](../backend/main.py#L128), [backend/routers/containers.py](../backend/routers/containers.py#L109) | The application mounts the router. Routes authenticate and validate requests, and write routes acquire the existing account lock before calling core functions. The router declares OpenAPI schemas and examples. |
+| [backend/models/container.py](../backend/models/container.py#L131) | `ContainerCreateRequest` validates settings before layout generation. `ContainerSettingsUpdate` is the settings-only patch. `ContainerLayoutBatch` validates IDs, rectangles, and version coverage. |
+| [backend/core/containers.py](../backend/core/containers.py#L138) | `create_container()` checks capacity and references. `save_layouts()` loads the owner's snapshot under the account lock, uses `_batch_moves()` to plan the save, and persists the steps. `_reconcile()` resolves a write whose acknowledgment was lost. |
+| [backend/core/container_layout.py](../backend/core/container_layout.py#L39) | `initial_layout()` chooses the first position for each new rectangle. `plan_breakpoint()` simulates and validates every move for one breakpoint. Neither function writes to MongoDB. |
+| [backend/tests/test_container_api.py](../backend/tests/test_container_api.py), [backend/tests/test_container_layout.py](../backend/tests/test_container_layout.py), [backend/tests/test_file_deletion.py](../backend/tests/test_file_deletion.py#L79) | API and planner regressions, plus the repaired demo-reset tests using a mock HTTP client. |
+
+### Execution flow
+
+1. `POST /containers/` validates settings and acquires the account lock. The service checks the owner's capacity and newly supplied references using the existing tag and visible-item lookups. It generates minimum-size rectangles below the saved layout at each breakpoint and looks for a gap if it reaches the grid boundary.
+2. `GET /containers/` returns the public containers and a version for each breakpoint. A version hashes the ordered IDs and rectangles, so a change at one breakpoint leaves the others usable. Creation and deletion affect all three versions.
+3. `PATCH /containers/layout` checks the submitted versions and validates the complete target geometry before writing. The planner uses direct moves when possible. For a cycle, it can shrink a mover to its view minimum and temporarily place blockers in clear rows. It finishes the plan for every touched breakpoint before the service issues the first write.
+4. The service updates one rectangle at a time, checking its saved geometry and timestamp in the MongoDB query. Each acknowledged step leaves a valid layout. After the final step, the route returns the saved snapshot and versions.
+5. A settings patch validates the merged container and writes only supplied settings. Delete uses the owner and container ID to remove one container document.
+
+### Configuration and recovery
+
+- The existing index and collection are used on standalone MongoDB. The limit is 30 containers per owner and 30 distinct containers per batch. A batch supplies the current version for each touched breakpoint.
+- `409` reports a stale version, overlap, capacity limit, or layout that cannot be placed. Ownership and malformed input use the documented `404`, `400`, and `422` responses. If older tag cleanup leaves a tag-dependent mode with an empty tag list, reads interpret the mode as null.
+- A partial `503` reports confirmed steps, their temporary or final phase, and any uncertain step. A temporary rectangle may remain saved until the desired final rectangles are resubmitted. The running API process reconciles an uncertain command under the owner lock before accepting another write. A create retry with the same settings while its original insert is pending returns the recovered ID.
+- After a partial save, fetch the current snapshot and resubmit the desired final rectangles. If the retry settles a pending step and returns `409`, fetch the updated versions before resubmitting. Recovery of a write whose acknowledgment was lost is kept in memory in the existing single API process.
+
+### Verification
+
+- The corrected demo-reset tests passed before CP2 work. They cover a blocked file reset and a successful API-driven reset with the owner-scoped collection sweep.
+- The full backend suite ran on Windows with Python 3.14 and disposable standalone MongoDB 8.3.7. It passed 193 tests and skipped 43 platform-gated tests, with zero failures. Coverage included concurrent creates, stale saves, swaps, longer cycles, and interrupted temporary writes.
+- A separate planner check verified 145 deterministic permutations of full-height rectangles and checked every intermediate layout for overlap.
+
+## CP3 — Library, event, and deletion integration
+
+### Overview
+
+The backend now provides tag-sorted Library pages, opt-in catalog descriptions, and filtered calendar occurrences. Single view uses existing item details and form result history, plus a next-occurrence endpoint for events. Item and tag deletions clear container references through the existing owner-scoped deletion paths.
+
+### Files and entry points
+
+| File | Important functions and callers |
+|---|---|
+| [backend/main.py](../backend/main.py#L80), [backend/core/search.py](../backend/core/search.py#L113), [backend/core/pagination.py](../backend/core/pagination.py#L61), [backend/models/types.py](../backend/models/types.py#L177) | `get_items()` passes catalog projection and sorting to `filtered_list()`. `filtered_item_page()` uses the computed tag sort key and the shared cursor codec. |
+| [backend/routers/events.py](../backend/routers/events.py#L92), [backend/core/events.py](../backend/core/events.py#L121), [backend/core/event_occurrences.py](../backend/core/event_occurrences.py#L65) | The occurrences route filters candidates before expanding them. The next-occurrence route uses the same schedule engine to find the first future start for one event. |
+| [backend/core/containers.py](../backend/core/containers.py#L186), [backend/core/container_writes.py](../backend/core/container_writes.py#L37), [backend/core/async_work.py](../backend/core/async_work.py#L12) | `_write_settings()` remembers an uncertain patch inside the cancellation guard. `settle_pending_write()` is called under the account lock before container writes and reference deletion. |
+| [backend/core/items.py](../backend/core/items.py#L115), [backend/core/bulk.py](../backend/core/bulk.py#L54), [backend/core/file_deletion.py](../backend/core/file_deletion.py#L63), [backend/core/tags.py](../backend/core/tags.py#L146), [backend/core/accounts.py](../backend/core/accounts.py#L15) | Existing deletion entry points use the shared write barrier and cleanup operations. Note deletion translates an interrupted database operation to `503`. |
+| [backend/tests/test_pagination.py](../backend/tests/test_pagination.py), [backend/tests/test_event_api.py](../backend/tests/test_event_api.py), [backend/tests/test_form_api.py](../backend/tests/test_form_api.py), [backend/tests/test_container_api.py](../backend/tests/test_container_api.py) | Cover API payloads, paging, next starts, latest completed results, deletion paths, and recovery after lost acknowledgments. |
+
+### Execution flow
+
+1. A table or catalog request applies the existing owner, visibility, item, and tag filters. For tag sort, MongoDB joins owned tag names and sorts on the first name, then item type and ID. Untagged rows sort last in both directions. `include_description=true` adds existing descriptions to the listing projection. The cursor continues from the same boundary for either projection.
+2. The calendar route filters candidate event documents before expanding recurrence. Its cursor binds the owner, UTC window, and effective filters. Single view calls the existing form history endpoint with `limit=1` or calls `GET /events/{event_id}/next-occurrence`. The latter skips to the relevant recurrence interval and returns the first start at or after the current UTC time.
+3. Before deleting, the service settles any pending create, settings patch, or layout move for the owner. A pending patch reuses the saved selector and update fields. Its original timestamp becomes obsolete when the patch applies, so a delayed copy cannot restore a removed reference.
+4. Item deletion clears `item_id` on containers matching the owned type and item ID. Tag deletion filters the stored list and clears the match to null in the same container update when it removes the final tag. These changes advance the container timestamp and preserve its layout.
+
+### Configuration and recovery
+
+- The listing APIs reuse the existing indexes and page limits. Tag sort performs a name lookup after item filtering. Renaming a tag can change an item's position between page requests.
+- The calendar retains its existing window, candidate, and expansion limits. The next-occurrence lookup can search past the calendar window and retains the per-event candidate cap.
+- If an earlier container write cannot be settled, deletion returns `503` before deleting the item or tag. Pending commands are kept in the running API process. Standalone MongoDB applies each document update separately, so a later stage can fail after earlier cleanup succeeded. Retrying uses the existing owner-scoped lifecycle.
+- Existing container reads normalize an older empty tag filter with an obsolete match mode. New tag deletions persist the correct null value. The demo reset remains an owner-scoped, phased development workflow.
+
+### Verification
+
+- The full backend suite ran on Windows with Python 3.14 and disposable standalone MongoDB 8.3.7. It passed 204 tests and skipped 43 platform-gated tests, with zero failures.
+- Focused container API tests passed against disposable MongoDB. Fault injection covered settings patches interrupted both before and after the database applied them. Replaying the original guarded patch after deletion matched zero documents.
+- File reference cleanup was exercised through the managed deletion and recovery service on Windows with the physical unlink mocked.
+
+## CP4 — Read-only Dashboard and grid limits
+
+### Overview
+
+The authenticated home route shows the user's saved Dashboard containers. It supports initial loading, a retryable error, an empty state, and independent desktop, tablet, and mobile layouts. The four views render their saved titles in placeholder cards. Container creation, settings, dragging, resizing, and saving are scheduled for CP5. View data and interactions are scheduled for CP6–CP9.
+
+### Files and entry points
+
+| File | Important functions and callers |
+|---|---|
+| [frontend/src/pages/Dashboard.jsx](../frontend/src/pages/Dashboard.jsx#L9) | `Home()` runs the container query, renders the appropriate state, and keeps dashboard scrolling inside the authenticated shell. |
+| [frontend/src/hooks/useContainers.js](../frontend/src/hooks/useContainers.js#L6), [frontend/src/api/containersApi.js](../frontend/src/api/containersApi.js#L4) | `useContainers()` scopes the cache to the current session. `fetchContainers({ signal })` requests the snapshot through the shared cookie client and checks the response. |
+| [frontend/src/lib/dashboardLayout.js](../frontend/src/lib/dashboardLayout.js#L37), [frontend/src/components/dashboard/DashboardGrid.jsx](../frontend/src/components/dashboard/DashboardGrid.jsx#L12) | `validateDashboardSnapshot()` checks all three layouts. `DashboardGrid()` measures its width and sends a fresh list of rectangles from `dashboardGridItems()` to React Grid Layout. |
+| [frontend/src/components/dashboard/DashboardContainer.jsx](../frontend/src/components/dashboard/DashboardContainer.jsx#L4), [dashboardGrid.css](../frontend/src/components/dashboard/dashboardGrid.css), [frontend/package.json](../frontend/package.json) | `DashboardContainer()` dispatches to four placeholder views. `ContainerFrame()` provides a shared header, scrolling body, and optional footer. The frontend pins React Grid Layout 2.4.0. |
+| [backend/models/container.py](../backend/models/container.py#L31), [backend/core/container_layout.py](../backend/core/container_layout.py#L39) | The current height and row limits are enforced by rectangle validation. The existing `initial_layout()` and `plan_breakpoint()` use the shared row limit for new placement and temporary moves. |
+| [backend/core/container_layout_migration.py](../backend/core/container_layout_migration.py#L126) | `migrate_layouts(collection, apply=False)` preflights every owner and reports the affected owners, containers, breakpoint layouts, and movements. Passing `apply=True` writes the planned movements. |
+
+### Execution flow
+
+1. The existing authenticated layout mounts `Home()`. The hook uses the user ID and session version as its query key and combines the query and session abort signals. Existing session teardown cancels and clears the query cache.
+2. The API returns the user's containers and three layout versions. The validator checks recognized views, IDs, versions, dimensions, and overlap for every breakpoint before the grid renders. Retry runs the same query. A failed background refresh leaves the last validated snapshot visible unless the request returned `401`.
+3. The grid observes its own width with `useContainerWidth()`. It selects the saved desktop layout at 1,024 px and above, tablet from 640 px to below 1,024 px, and mobile below 640 px. A width change switches the rectangles in memory. It issues no layout request and preserves deliberate gaps.
+4. React Grid Layout positions the cards using 8, 4, or 2 columns, 88 px rows, and 12 px gaps. Compaction, dragging, resizing, and dropping are disabled. The grid grows to its lowest card, and CSS container queries adapt the card content to each tile's rendered width. Colors use existing light and dark theme tokens.
+
+### Configuration and errors
+
+- The API and frontend accept up to 30 containers. General container height is capped at 100 grid units, and each breakpoint's total height is capped at 3,000 rows. The view minimums and single-view maximum of 2 × 2 still apply.
+- API layout validation rejects rectangles taller than 100 units or ending after row 3,000. The frontend surfaces an invalid snapshot as a retryable error and avoids passing invalid geometry to React Grid Layout.
+
+### Offline layout migration
+
+Use the migration for databases containing layouts from the previous 900-unit and 27,000-row limits. From the backend environment with the intended `MONGO_URL`, run `python -m core.container_layout_migration` for a read-only preflight and counts.
+
+1. Stop all API writers, including any running Compose Watch instance that could restart them, before applying. Run the preflight with writers stopped.
+2. Run `python -m core.container_layout_migration --apply`. The tool shrinks tall rectangles in place, then moves out-of-bounds rectangles upward using the same column and width. It preserves in-bounds positions whenever there is room. If the gaps are too fragmented, it compacts only that owner's affected breakpoint in original row order.
+3. The tool preflights every movement before the first write. Each write checks the owner's ID, previous rectangle coordinates, and timestamp and advances the timestamp. If a database failure interrupts the run, keep the API offline and run the dry-run again. The saved rectangles remain collision-free, and a new apply continues from the saved state.
+4. Run the dry-run again and confirm it reports zero movements before starting the API with the new limits. The migration changes only affected rectangles and their container timestamps.
+
+With the development Compose file, keep MongoDB running and use the one-off API service from the repository root.
+
+```sh
+docker compose -f docker-compose.dev.yml run --rm --no-deps --build api python -m core.container_layout_migration
+docker compose -f docker-compose.dev.yml run --rm --no-deps api python -m core.container_layout_migration --apply
+docker compose -f docker-compose.dev.yml run --rm --no-deps api python -m core.container_layout_migration
+```
+
+### Verification
+
+- The backend suite ran on Windows with Python 3.14 and disposable standalone MongoDB 8.3.7. It passed 209 tests and skipped 43 platform-gated tests, with zero failures. The new tests cover the API boundaries, a three-container calendar cycle on a full grid at each breakpoint, and migration preflight and interrupted writes.
+- A disposable MongoDB CLI run verified dry-run, apply, and a final dry-run with zero movements. Migration testing used disposable data only.
+- The [Dashboard browser test](../frontend/tests/reliabilityBrowser.test.js#L252) verified independent breakpoint positions, the full grid height, intentional gaps, tile-width styling, both themes, and read-only interactions. It also checked loading, retry, an empty Dashboard, and query isolation across account switches and logout. The existing account-deletion test now selects the Settings button's current `Delete` label.
+- The full frontend regression suite passed all 103 tests, including 10 headless Chrome tests.
+- Frontend lint and the production build passed. Vite reported a bundle-size warning for a chunk over 500 kB.
+
+## CP5 — Dashboard editing and container settings
+
+### Overview
+
+The authenticated Dashboard supports layout editing at all three breakpoints, including direct swaps. Add and confirmed Remove take effect immediately. Dashboard Save and Cancel apply to position and size changes. Every container has a settings dialog with its own Save and Cancel. Single-view settings can choose or clear a same-type Library item. The four views still show placeholder content.
+
+### Files and entry points
+
+| File | Important functions and callers |
+|---|---|
+| [frontend/src/pages/Dashboard.jsx](../frontend/src/pages/Dashboard.jsx#L31) | `Home()` renders the edit toolbar, opens dialogs, and warns before leaving with unsaved changes. |
+| [frontend/src/components/dashboard/DashboardGrid.jsx](../frontend/src/components/dashboard/DashboardGrid.jsx#L55), [DashboardContainer.jsx](../frontend/src/components/dashboard/DashboardContainer.jsx#L68), [dashboardGrid.css](../frontend/src/components/dashboard/dashboardGrid.css), [frontend/src/lib/dashboardLayout.js](../frontend/src/lib/dashboardLayout.js#L58) | `DashboardGrid()` binds pointer, touch, and keyboard controls. `planDashboardGesture()` checks ordinary moves, resizes, and both endpoints of a swap. |
+| [frontend/src/lib/dashboardDraft.js](../frontend/src/lib/dashboardDraft.js#L32), [frontend/src/hooks/useDashboardEditor.js](../frontend/src/hooks/useDashboardEditor.js#L30) | `layoutBatch()` groups edits by container and breakpoint. `useDashboardEditor()` manages the saved baseline, mutation guard, and recovery. `rebaseDashboardDraft()` reapplies valid targets after a fresh server read. |
+| [frontend/src/components/dashboard/ContainerDialogs.jsx](../frontend/src/components/dashboard/ContainerDialogs.jsx#L51), [frontend/src/lib/dashboardSettings.js](../frontend/src/lib/dashboardSettings.js#L38) | Create and remove dialogs send membership changes. `ContainerSettingsDialog()` holds a local draft, reuses Library controls, and sends supported fields that changed. |
+| [frontend/src/api/containersApi.js](../frontend/src/api/containersApi.js#L9), [frontend/src/hooks/useContainers.js](../frontend/src/hooks/useContainers.js#L6) | The shared cookie client calls the existing endpoints. The query key includes the owner and session version. |
+| [FilterButton.jsx](../frontend/src/components/buttons/FilterButton.jsx), [TagSelector.jsx](../frontend/src/components/tags/TagSelector.jsx), [libraryFilterOptions.js](../frontend/src/lib/libraryFilterOptions.js) | Library and Dashboard share filter labels and tag selection. Dashboard settings pass the container filter limit to the picker. |
+| [Library.jsx](../frontend/src/pages/Library.jsx#L153), [accountQueries.js](../frontend/src/lib/accountQueries.js#L1) | Library bulk deletion invalidates the session's container cache because saved references may have been cleared. |
+
+### Execution flow
+
+1. **Edit dashboard** copies the current server snapshot into the editor baseline. The grid renders the active breakpoint's saved rectangles overlaid with local edits. Settings and content remain separate from this geometry.
+2. A drag computes the intended drop from the pointer position and the original grab offset. If exactly one other tile is in the way, the grid checks whether exchanging anchors keeps both tiles within bounds and clear of each other and stationary tiles. Each tile retains its size. The editor records both rectangles together if the swap fits. Invalid drops restore the previous draft.
+3. Dashboard Save sends one versioned batch for the changed rectangles. The backend's existing layout planner can temporarily stage tiles while saving a swap. On success, the editor installs the returned snapshot in the session's cache and exits edit mode.
+4. Add and Remove call the existing membership endpoints and then fetch the complete snapshot for updated layout versions. The editor keeps server-generated positions and reapplies draft rectangles that still fit. Removing a container uses only the container deletion endpoint.
+5. Settings reads the current saved values before patching so it can identify a conflicting edit. The settings patch sends changed fields only, treating selected tags and their match mode as a pair. The single-view picker searches the matching item type through the Library endpoint. Its Save persists the selected ID, and Clear sends null.
+
+### Configuration and recovery
+
+- CP5 uses the CP4 limits of 8/4/2 columns, 100 grid units per container, 3,000 rows per breakpoint, and 30 containers. View-specific minimums and the single-view maximum of 2 × 2 apply to pointer and keyboard changes.
+- On a stale or uncertain layout save, the editor reads a fresh snapshot and keeps the desired destinations. It recognizes confirmed temporary steps and retains compatible edits. A conflicting tile stays at its saved position until the user accepts it or chooses a valid destination. If readback fails, **Check saved layout** retries the read with the draft intact.
+- Cancel discards the outstanding draft. After an interrupted save, confirmed server changes can remain visible when Cancel exits. Layout writes use server version checks. Settings check for conflicting values before the patch and use the existing server contract.
+- After an uncertain Add, the editor checks the saved Dashboard and uses the reported ID when available. Starting another Add requires a separate action after review. The API has no durable idempotency key. A synchronous guard prevents repeated editor submissions, and an account change aborts the previous session's requests.
+
+### Verification
+
+- All 39 existing container API, layout-planner, and container model tests passed against disposable standalone MongoDB.
+- All 110 frontend regression tests passed, including 12 headless Chromium tests. [Dashboard editing tests](../frontend/tests/dashboardEditing.test.js) cover anchor swaps, blocked moves, draft recovery, membership changes, and settings payloads. [Chromium tests](../frontend/tests/reliabilityBrowser.test.js#L541) exercise mouse and touch swaps, keyboard movement, resizing, navigation guards, settings, duplicate submissions, and recovery after stale versions and interrupted saves.
+- Frontend lint and the production build passed. Vite reported a chunk-size warning for a bundle over 500 kB.
+
+## CP6 — Live Dashboard tables
+
+### Overview
+
+Table containers list one item type through the Library endpoint. Search, filters, sorting, and Settings share a local draft per container. The table supports internal paging, selection, the four Library bulk actions, and item creation with editable preselected filter tags. Catalog, single, and calendar content remain scheduled for CP7–CP9.
+
+### Files and entry points
+
+| File | Important functions and callers |
+|---|---|
+| [DashboardGrid.jsx](../frontend/src/components/dashboard/DashboardGrid.jsx#L140), [DashboardTable.jsx](../frontend/src/components/dashboard/DashboardTable.jsx#L31), [dashboardGrid.css](../frontend/src/components/dashboard/dashboardGrid.css) | `DashboardGrid()` registers a display slot per table. `DashboardTable()` keeps its own query and selection and renders its controls and rows into a stable portal host. Styles adapt the columns and badges to the tile width. |
+| [useDashboardListingDrafts.js](../frontend/src/hooks/useDashboardListingDrafts.js#L6), [useDashboardEditor.js](../frontend/src/hooks/useDashboardEditor.js#L220), [ContainerDialogs.jsx](../frontend/src/components/dashboard/ContainerDialogs.jsx#L201) | Toolbar controls and Settings update the same draft. The editor checks and saves it through the CP5 settings endpoint and readback flow. CP7 generalized the table draft hook for catalogs. |
+| [tagLookup.js](../frontend/src/api/tagLookup.js#L21), [dashboardSettings.js](../frontend/src/lib/dashboardSettings.js#L33), [TagsUpdateModal.jsx](../frontend/src/components/tags/TagsUpdateModal.jsx#L48) | Tag lookups verify ownership and availability in batches of 100. `withoutUnavailableTags()` removes confirmed unavailable IDs from filter state. Individual tag deletion refreshes saved container metadata. |
+| [useLibrary.js](../frontend/src/hooks/useLibrary.js#L18), [useLibrarySelection.js](../frontend/src/hooks/useLibrarySelection.js#L9), [LibraryResults.jsx](../frontend/src/components/library/LibraryResults.jsx#L48), [LibraryRow.jsx](../frontend/src/components/library/LibraryRow.jsx#L12) | The global Library and table containers share cursor loading, typed-ID selection, and row rendering. The compact variant shows title and tags. |
+| [ItemModalProvider.jsx](../frontend/src/providers/ItemModalProvider.jsx#L27), [ItemsModalRenderer.jsx](../frontend/src/components/items/ItemsModalRenderer.jsx#L58) | `openItem()` copies the effective tag IDs for a create opening. The renderer passes them to the Note, File, and Form create editors as editable defaults. |
+
+### Execution flow
+
+1. The Dashboard mounts each table by container ID. The table converts its saved settings or active draft into a single-collection Library request. The query key includes the owner, session, container, filters, and cursor revision. Each table keeps its own selection and pagination.
+2. The search field updates the draft immediately. Listing requests wait 300 ms for typing to settle. Toolbar Save and Settings Save read the current draft directly. A successful Save keeps the current result view when the effective query is unchanged. Cancel restores the saved settings.
+3. The settings editor checks tag IDs before a tag-changing patch. Successful lookups identify unavailable IDs, which are removed from saved draft baselines and edited values. When the last filter tag disappears, matching resets to null. A deletion that races with the patch triggers another check and leaves unrelated edits available for review.
+4. The table body keeps its React state when the grid switches breakpoints. The portal host reattaches to the new tile and restores the internal scroll offset. Title and Tags headings and the footer stay above and below the scrolling area.
+5. Item and bulk mutations invalidate the owner's shared Library query prefix, which includes active Dashboard tables. Confirmed deletions are removed from the initiating selection while other table views refresh.
+
+### Configuration and recovery
+
+- Each table requests 30 items per page. Tag sorting and cursor ordering use the server. Select all applies to loaded rows and includes newly loaded rows until the user deselects one.
+- Tag display uses one badge below 360 px, up to two from 360 px, and up to three from 560 px. Overflow is shown as a count. These thresholds apply to the tile width.
+- A failed tag lookup preserves the draft and prevents an unverified tag-changing Save. Search-only and sort-only patches omit tag fields. Draft tag status is refreshed after local tag deletions and when the window regains focus or reconnects. Save also verifies tags against changes from other clients.
+- A failed page request keeps the loaded rows available. An invalid or repeated cursor offers a reload from page one. The existing session teardown aborts retired requests and clears private cached data.
+
+### Verification
+
+- Browser coverage exercises immediate Save, filter preview and Cancel, tag-deletion reconciliation, lookup failure, and a deletion racing with a settings patch. It also checks independent paging and selection, editable tag defaults, all four bulk actions, and partial deletion retries. [Chromium tests](../frontend/tests/reliabilityBrowser.test.js#L760)
+- All 114 frontend regression tests passed, including 15 headless Chromium tests. Frontend lint and the production build passed. Vite reported a chunk-size warning for a bundle over 500 kB.
+
+## CP7 — Live Dashboard catalogs
+
+### Overview
+
+Catalog containers show cards for notes, files, or forms according to their saved item type. Each card shows a truncated title, an existing description when available, and tags with an overflow count. The title, filter toolbar, and centered Add item button stay visible while the cards scroll. Single and calendar content remain scheduled for CP8 and CP9.
+
+### Files and entry points
+
+| File | Important functions and callers |
+|---|---|
+| [DashboardGrid.jsx](../frontend/src/components/dashboard/DashboardGrid.jsx#L140), [DashboardCatalog.jsx](../frontend/src/components/dashboard/DashboardCatalog.jsx#L13), [dashboardGrid.css](../frontend/src/components/dashboard/dashboardGrid.css#L28) | `DashboardGrid()` keeps each listing mounted by container ID. `DashboardCatalog()` renders cards, uses the shared item modal, and applies card-width styles. |
+| [useDashboardListing.js](../frontend/src/hooks/useDashboardListing.js#L6), [useDashboardListingDrafts.js](../frontend/src/hooks/useDashboardListingDrafts.js#L6), [ListingControls.jsx](../frontend/src/components/dashboard/ListingControls.jsx#L6) | Tables and catalogs share query criteria, filter controls, and saved and draft settings. |
+| [useLibrary.js](../frontend/src/hooks/useLibrary.js#L18), [libraryApi.js](../frontend/src/api/libraryApi.js#L7), [LibraryResults.jsx](../frontend/src/components/library/LibraryResults.jsx#L48) | `useLibrary()` keeps pages in the session-scoped query. `fetchLibrary()` sends the cursor and catalog description option. `LibraryResults()` renders the cards, observes the pagination sentinel, and handles retries. |
+| [useDashboardListingHost.js](../frontend/src/hooks/useDashboardListingHost.js#L8), [ListingTagBadges.jsx](../frontend/src/components/library/ListingTagBadges.jsx#L7) | The host reattaches the existing listing after the grid changes. The badge component uses the card width to limit the number of visible tags. |
+
+### Execution flow
+
+1. The Dashboard mounts `DashboardCatalog()` for a saved catalog. `useDashboardListing()` reads its current draft, maps the item type to a collection, and calls `useLibrary()`. The query key includes the owner, session, container, filters, and cursor revision.
+2. The Library request includes `include_description=true` on every catalog page. The response supplies cards and the next cursor. Tag names and colors come from the existing batch lookup. An item detail request happens when the user opens a card.
+3. Toolbar or Settings edits preview in the same catalog. Search waits 300 ms before requesting results. Save reads the latest draft directly, verifies edited tag IDs, and sends the existing settings patch. Cancel restores the saved settings.
+4. As the user scrolls, the host records the first visible card by item type and ID, plus its offset from the top of the scroll area. When the tile width changes, the host restores that card and offset. It falls back to the saved pixel position when the card is unavailable. The same query retains its loaded pages.
+5. Add item opens the existing creation modal with the effective filter tags as editable defaults. The item write refreshes the account's Library queries, which include active table and catalog containers.
+
+### Configuration and recovery
+
+- Catalogs request 30 items per page. The grid uses as many 160 px preferred columns as fit, with an 8 px gap. Cards show one tag below 184 px, up to two from 184 px, and up to three from 256 px. The badge shows the remaining tag count.
+- Tag lookups remove unavailable IDs from drafts. Removing the last filter tag resets matching to null. A failed verification keeps pending edits available for retry. Cursor errors preserve loaded cards and offer a retry or reload.
+- Catalog descriptions come from the existing Library projection. The checkpoint uses the existing API and database schema.
+
+### Verification
+
+- The catalog layout test covers independent paging, description projection on every page, optional descriptions, and 1–3 visible tags with overflow. It also checks the minimum tile size, the centered footer, both themes, item opening, editable tag defaults for all three item types, and scroll restoration across column changes and all three breakpoints. [Catalog layout test](../frontend/tests/reliabilityBrowser.test.js#L970)
+- The draft test covers independent filter previews, immediate Save, Cancel, and reconciliation of deleted tags. It confirms that creating a note refreshes both catalogs, the table, and the Library. [Draft and refresh test](../frontend/tests/reliabilityBrowser.test.js#L1110)
+- All 116 frontend regression tests passed, including 17 headless Chromium tests. Existing editing and bulk-action tests now wait for restored tile positions and enabled controls. Lint and the production build passed. Vite reported its existing chunk-size warning for a bundle over 500 kB.

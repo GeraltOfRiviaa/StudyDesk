@@ -22,7 +22,7 @@ class InvalidCursor(ValueError):
 
 @dataclass(frozen=True)
 class CursorBoundary:
-    value: str | datetime
+    value: str | datetime | None
     item_id: ObjectId
     item_type: str | None = None
 
@@ -56,7 +56,7 @@ def _unique_fields(pairs):
 
 def decode_cursor(
     token: str, fingerprint: str, *, text_limit: int | None,
-    item_types: Collection[str] | None = None,
+    item_types: Collection[str] | None = None, nullable_text: bool = False,
 ) -> CursorBoundary:
     if len(token) > MAX_CURSOR_LENGTH or not re.fullmatch(r"[A-Za-z0-9_-]+={0,2}", token):
         raise InvalidCursor
@@ -88,9 +88,9 @@ def decode_cursor(
             if type(value) is not int:
                 raise InvalidCursor
             value = UTC_EPOCH + value * MILLISECOND
-        elif not isinstance(value, str) or not 1 <= len(value) <= text_limit:
-            raise InvalidCursor
-        else:
+        elif value is not None or not nullable_text:
+            if not isinstance(value, str) or not 1 <= len(value) <= text_limit:
+                raise InvalidCursor
             # Escaped lone surrogates are valid JSON but cannot be written into a BSON query.
             value.encode("utf-8")
 

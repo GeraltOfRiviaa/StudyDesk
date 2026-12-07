@@ -24,7 +24,7 @@ import { useBulkUnlinkTags } from "@/hooks/useBulkUnlinkTags"
 import { bulkErrorDescription, bulkTargetKey } from "@/api/bulkApi"
 import { useUser } from "@/context/AuthContext"
 
-export function BulkActionsButton({ size, selected, itemsMode, onDeleteSettled }) {
+export function BulkActionsButton({ size, selected, itemsMode, onDeleteSettled, compact = false, disabled = false }) {
     const { session } = useUser()
     const [action, setAction] = useState(null)
     const submitting = useRef(false)
@@ -93,11 +93,11 @@ export function BulkActionsButton({ size, selected, itemsMode, onDeleteSettled }
         <>
             <DropdownMenu>
                 <DropdownMenuTrigger
-                    disabled={!selected.length || isPending}
+                    disabled={disabled || !selected.length || isPending}
                     render={
-                        <Button variant="outline" size={size} className="px-2">
+                        <Button variant="outline" size={size} className="px-2" aria-label="Bulk actions">
                             <ChevronDown data-icon="inline-start" />
-                            Bulk actions
+                            {compact ? <span className="hidden @min-[360px]/tile:inline">Bulk actions</span> : "Bulk actions"}
                         </Button>
                     }
                 />

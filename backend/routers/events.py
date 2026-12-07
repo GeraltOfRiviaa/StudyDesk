@@ -90,7 +90,8 @@ async def list_events(
 
 # Register the static route before /{event_id}, which would treat "occurrences" as an ID.
 @router.get("/occurrences", response_model=list[EventOccurrencePublic], responses={
-    200: PAGINATION_HEADERS, 503: DATABASE_ERROR,
+    200: PAGINATION_HEADERS, 400: {"model": EventError, "description": "Invalid tag filter combination"},
+    503: DATABASE_ERROR,
     422: {"model": EventValidationResponse, "description": "Invalid UTC bounds, cursor, or calculation limit exceeded"},
 })
 async def list_occurrences(
@@ -99,12 +100,30 @@ async def list_occurrences(
     range_end: Annotated[AwareDatetime, Query(description=f"Exclusive UTC range end, within {MAX_RANGE_DAYS} days")],
     limit: Annotated[int, Query(ge=1, le=250)] = 100,
     cursor: str | None = None,
+    tags: Annotated[list[PyObjectId] | None, Query(max_length=100)] = None,
+    match: TagMatch | None = None,
     user: UserPublic = Depends(get_current_user),
 ):
     with _database_operation("Could not read event occurrences. Try again."):
-        occurrences, next_cursor = await events.occurrence_page(user.id, range_start, range_end, limit, cursor)
+        occurrences, next_cursor = await events.occurrence_page(
+            user.id, range_start, range_end, limit, cursor, tags=tags, match=match,
+        )
     _set_page_headers(response, next_cursor)
     return occurrences
+
+
+@router.get("/{event_id}/next-occurrence", response_model=EventOccurrencePublic | None, responses={
+    404: NOT_FOUND, 503: DATABASE_ERROR,
+    422: {"model": EventValidationResponse, "description": "Invalid event ID or occurrence calculation limit exceeded"},
+})
+async def get_next_occurrence(
+    event_id: EventObjectId, response: Response, user: UserPublic = Depends(get_current_user),
+):
+    """Return the next occurrence that starts at or after the current UTC time."""
+    with _database_operation("Could not read the next event occurrence. Try again."):
+        occurrence = await events.next_occurrence(user.id, event_id)
+    response.headers["Cache-Control"] = "no-store"
+    return occurrence
 
 
 @router.get("/{event_id}", response_model=EventPublic, responses={404: NOT_FOUND, 503: DATABASE_ERROR})

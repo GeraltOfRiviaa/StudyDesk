@@ -14,6 +14,7 @@ export async function fetchLibrary({
     order = "desc",
     limit = 30,
     cursor,
+    includeDescription = false,
     signal,
 } = {}) {
     //convert function params to URL params
@@ -38,6 +39,7 @@ export async function fetchLibrary({
     params.set("sort", sort)
     params.set("order", order)
     params.set("limit", String(limit))
+    if (includeDescription) params.set("include_description", "true")
 
     //make the API call and pass the signal
     //to allow TanStack Query to cancel the request

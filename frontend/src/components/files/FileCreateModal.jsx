@@ -31,7 +31,7 @@ async function uploadErrorToast(error) {
     }
 }
 
-export function FileCreateModal({ onClose }) {
+export function FileCreateModal({ onClose, initialTagIds = [] }) {
     const id = useId()
     const [selection, setSelection] = useState(null)
     const [dragging, setDragging] = useState(false)
@@ -41,7 +41,7 @@ export function FileCreateModal({ onClose }) {
     const { signal, isPending, isSubmitting, submit } = useFileUpload()
     const form = useForm({
         resolver: zodResolver(CreateFileSchema),
-        defaultValues: { title: "", tags: [], links: [] },
+        defaultValues: { title: "", tags: initialTagIds, links: [] },
     })
     const title = form.register("title")
     const titleError = form.formState.errors.title

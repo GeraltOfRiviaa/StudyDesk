@@ -679,6 +679,8 @@ class FormApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.request("GET", path, params={"limit": 101})).status_code, 422)
         await self.db.form_responses.delete_one({"_id": inconsistent["_id"]})
         self.assertEqual((await self.reset_results(form_id, 0)).status_code, 204)
+        latest = await self.request("GET", path, params={"limit": 1})
+        self.assertEqual(latest.json(), {"items": [], "next_cursor": None, "has_more": False, "results_revision": 1})
         old_page = await self.request("GET", path, params={"cursor": old_cursor})
         self.assertEqual(old_page.status_code, 422, old_page.text)
 
@@ -986,7 +988,10 @@ class FormApiTests(unittest.IsolatedAsyncioTestCase):
         path = f"/forms/{form_id}"
         selection = {"items": [target(note_id, "note"), target(form_id)]}
         with (
-            patch.object(items, "db", {"forms": self.db.forms, "notes": self.db.notes, "form_responses": broken_responses}),
+            patch.object(items, "db", {
+                "forms": self.db.forms, "notes": self.db.notes,
+                "form_responses": broken_responses, "containers": self.db.containers,
+            }),
             patch.object(form_routes.logger, "exception"),
             patch.object(bulk.logger, "exception"),
         ):

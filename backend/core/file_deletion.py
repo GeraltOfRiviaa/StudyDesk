@@ -6,8 +6,9 @@ from pathlib import Path
 from bson import ObjectId
 from fastapi.concurrency import run_in_threadpool
 
+from core.async_work import finish_on_cancel
 from core.collections import ITEM_COLLECTIONS, file_status_filter
-from core.files import finish_on_cancel
+from core.container_writes import clear_item_references, settle_pending_write
 from core.links import item_links_query
 from core.storage import StorageError, StorageIdentity, remove_empty_owner_directory, remove_managed_file, validate_managed_file_path
 from models.files import FileStatusEnum
@@ -29,6 +30,7 @@ class FileDeletionService:
     """Remove owned Files while the caller holds the account lock."""
 
     def __init__(self, database, root: Path, storage_identity: StorageIdentity):
+        self._database = database
         self._files = database[ITEM_COLLECTIONS[TypesEnum.file]]
         self._links = database["links"]
         self._root = root
@@ -66,6 +68,7 @@ class FileDeletionService:
         if not (self._files.write_concern.acknowledged and self._links.write_concern.acknowledged):
             raise FileDeletionError("File cleanup requires acknowledged writes.")
 
+        await settle_pending_write(self._database, user_id)
         owned = {"user_id": user_id, "_id": target["_id"], "storage_path": storage_path, "mime_type": target["mime_type"]}
         selector = {**owned, **file_status_filter(*statuses)} if statuses else owned
         deleting = await self._files.update_one(selector, {"$set": {
@@ -83,6 +86,7 @@ class FileDeletionService:
         links = await self._links.delete_many(item_links_query(str(user_id), TypesEnum.file, [target["_id"]]))
         if not links.acknowledged:
             raise FileDeletionError("Could not confirm file link cleanup.")
+        await clear_item_references(self._database["containers"], user_id, TypesEnum.file, [target["_id"]])
         try:
             await run_in_threadpool(remove_managed_file, self._root, self._storage_identity, storage_path)
         except (OSError, StorageError) as error:

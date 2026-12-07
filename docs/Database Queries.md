@@ -7,6 +7,12 @@ This catalog includes implemented and planned item workflows. The API serves int
 - `POST /notes/` returns `inserted_id`. The client uses it to create selected links through `POST /links/`.
 - Title and tag name searches use escaped case-insensitive substring regex.
 
+## Library listings
+
+- Item listings accept `sort=updated_at`, `created_at`, `title`, or `tags` with `order=asc` or `desc`. Tag sorting uses the alphabetically first owned tag name with case-insensitive collation. Rows with no resolvable tag sort last in both directions. Equal sort values use item type ascending and item ID in the requested direction.
+- `GET /library?include_description=true` includes the existing description when a form or event has one. The default response contains the table fields. Both projections use the same cursor.
+- Tag filters accept repeated `tags` and an optional `match`. Omit both to apply no tag restriction. `none` matches only untagged items and accepts no tag IDs. `any`, `all`, and `exact` require tags. Providing tags with no match uses `any`. Invalid combinations return `400`.
+
 ## Users
 
 - **F1** Check whether a lowercased email is already in use at registration or profile update.
@@ -52,14 +58,15 @@ This catalog includes implemented and planned item workflows. The API serves int
 | `GET /events/` | Optional `q`, `ids`, `tags`, `match`, `sort`, `order`, `limit`, and `cursor`. The default limit is 50 and the maximum is 100 | `200` with event summaries and cursor headers |
 | `GET /events/{event_id}` | Event ID | `200` with the full public event |
 | `PATCH /events/{event_id}` | Fields to update on the whole event or series. Omitted fields keep their values. `duration_minutes: null` clears the duration | `200` with the updated public event |
-| `DELETE /events/{event_id}` | Event ID | `200` with `{deleted: 1}` after removing the event and its links |
-| `GET /events/occurrences` | UTC `range_start` and `range_end`, plus optional `limit` and `cursor`. The default limit is 100 and the maximum is 250 | `200` with calculated occurrences and cursor headers |
+| `DELETE /events/{event_id}` | Event ID | `200` with `{deleted: 1}` after removing the event and its links and clearing single-view references |
+| `GET /events/occurrences` | UTC `range_start` and `range_end`, plus optional `tags`, `match`, `limit`, and `cursor`. The default limit is 100 and the maximum is 250 | `200` with calculated occurrences and cursor headers |
+| `GET /events/{event_id}/next-occurrence` | Event ID | `200` with the first occurrence starting at or after the current UTC time, or `null` when the event has no future start |
 | `PUT /events/{event_id}/exceptions/{occurrence_date}` | Local date in `YYYY-MM-DD` form | `200` with the public event after exclusion |
 | `DELETE /events/{event_id}/exceptions/{occurrence_date}` | Local date in `YYYY-MM-DD` form | `200` with the public event after restoration |
 
 All routes require the `access_token` session cookie. Browser mutations follow the same origin checks as other item routes. The API returns `404` for missing or foreign events, `400` for missing or foreign assigned tags, and `422` for invalid input, schedule conflicts, or calculation limits. A `503` during a write can mean the outcome is uncertain. Refresh the event or check the list before retrying. If link cleanup is interrupted, retry deletion to finish it.
 
-Both lists return `X-Has-More` and send `X-Next-Cursor` only when another page is available. Pass that cursor with the same filters or exact UTC bounds. Occurrence pages are ordered by UTC start time and then event ID. The cursor is scoped to the owner and window. Changes to events between requests can change subsequent pages.
+Both lists return `X-Has-More` and send `X-Next-Cursor` only when another page is available. Pass that cursor with the same effective filters and, for occurrence pages, the same exact UTC bounds. Occurrence pages are ordered by UTC start time and then event ID. The calendar applies the [Library tag filters](#library-listings) to the owned event candidates before expanding them. Changes to events between requests can change subsequent pages.
 
 Each occurrence contains `event_id`, `occurrence_date`, `start_time`, `end_time`, `title`, `description`, `tags`, `timezone`, `reminders`, and `is_repeating`. A point occurrence has `end_time: null` and qualifies when `range_start <= start_time < range_end`. Events with durations can also qualify when they start earlier and still overlap the range. Per request, the window can span at most 366 days and expand at most 250 candidate event documents and 20,000 calculated occurrences. Each event is also limited to 10,000 scheduled candidates. An exceeded limit returns `422` without a partial page. The candidate query has a three-second MongoDB execution limit.
 
@@ -134,15 +141,22 @@ Delivery requires an open, signed-in, visible StudyDesk tab and a reachable API.
 - **A1** Create a link between two items (check both exist, belong to the user, and aren't already linked)
 - **D1** Delete a link by its link ID.
 
-## Containers (planned)
+## Containers
 
-- **F1** Get all of a user's containers (runs every time the dashboard opens)
-- **F2** Get one container
-- **F3** Get what a container shows: take its chosen tags and run the matching tag list below 
-- **A1** Create a container (check that its chosen tags belong to the user)
-- **C1** Change a container (title, chosen tags, position and size)
-- **C2** Save new positions of several containers at once after dragging them around
-- **D1** Delete a container without touching the items or tags inside it
+| Method and path | Behavior |
+|---|---|
+| `GET /containers/` | List owned containers and return one layout version per breakpoint. |
+| `GET /containers/{container_id}` | Read one owned container. |
+| `POST /containers/` | Validate settings and references and generate three initial rectangles. |
+| `PATCH /containers/{container_id}` | Change settings while preserving the original type and view. |
+| `PATCH /containers/layout` | Apply rectangle changes using the current versions for the submitted breakpoints. |
+| `DELETE /containers/{container_id}` | Delete the container while preserving its displayed items and their tags and links. |
+
+Layout batches accept rectangles up to 100 grid units high, with a tighter 2 × 2 limit for single view. Each rectangle must satisfy `y + h <= 3000` at its breakpoint. A rectangle outside these limits returns `422`.
+
+Table and catalog containers use the [Library listings](#library-listings). Calendar containers use filtered event occurrences. Single view uses the existing item detail endpoints. For a form, `GET /forms/{form_id}/responses?limit=1` returns the latest completed result in the current results revision, or an empty `items` array. The next-occurrence endpoint returns the next future start for an event, including schedules beyond the monthly window.
+
+Item deletion clears the matching single-view `item_id`. Tag deletion removes the selected filter IDs and persists a null match when the last filter tag is removed. Pending container writes are settled under the owner's lock before these deletion workflows continue.
 
 
 ## Tags

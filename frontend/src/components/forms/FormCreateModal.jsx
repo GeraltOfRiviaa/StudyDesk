@@ -13,14 +13,14 @@ import { definiteCreateFailure, useFormCreation } from "@/hooks/useFormManagemen
 import { formDefaults, formMetadata, FormMetadataSchema } from "@/lib/formMetadata"
 import { toast } from "@/lib/toast"
 
-export function FormCreateModal({ onClose }) {
+export function FormCreateModal({ onClose, initialTagIds = [] }) {
     const { openItem, registerNavigationGuard } = useItemModal()
     const { signal, isWorking, creating, create } = useFormCreation()
     const allowClose = useRef(false)
     const creationUnconfirmed = useRef(false)
     const [uncertain, setUncertain] = useState(false)
     const { register, control, handleSubmit, getValues, formState: { errors, isDirty } } = useForm({
-        defaultValues: formDefaults(),
+        defaultValues: formDefaults({ tags: initialTagIds }),
         resolver: zodResolver(FormMetadataSchema),
     })
 

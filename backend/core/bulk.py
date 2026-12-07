@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from pymongo.errors import PyMongoError
 
 from core.collections import ITEM_COLLECTIONS, visible_item_filter
+from core.container_writes import settle_pending_write
 from core.file_deletion import FileDeletionError, FileDeletionService
 from core.items import delete_items, owned_items_query, prepare_item_deletion
 from core.links import item_links_query
@@ -43,10 +44,12 @@ def _bulk_failure(
     operation: str, user_id: str, completed: list[dict[str, str]], writing: bool, **counts: int
 ) -> HTTPException:
     logger.exception("Bulk %s interrupted for user %s", operation, user_id)
-    message = (
-        f"Bulk {operation} was interrupted. The failed write may have applied. Retry the unfinished targets."
-        if writing else f"Could not validate bulk {operation}. No changes were made."
-    )
+    if writing:
+        message = f"Bulk {operation} was interrupted. The failed write may have applied. Retry the unfinished targets."
+    elif operation == "deletion":
+        message = "Could not start bulk deletion. No items were deleted."
+    else:
+        message = f"Could not validate bulk {operation}. No changes were made."
     return HTTPException(status_code=503, detail={"message": message, "completed_items": completed, **counts})
 
 
@@ -68,6 +71,8 @@ async def bulk_delete(
             else:
                 owned_groups[item_type] = await prepare_item_deletion(user_id, item_type, ids)
 
+        if prepared_files or any(owned_groups.values()):
+            await settle_pending_write(db, owner)
         writing = True
         for item_type, ids in grouped.items():
             if item_type == TypesEnum.file:

@@ -10,13 +10,14 @@ from pydantic import ValidationError
 from pymongo import ReturnDocument
 
 from core.collections import ITEM_COLLECTIONS
-from core.event_occurrences import EventOccurrence, get_occurrences, is_occurrence_date, validate_occurrence_range
+from core.event_occurrences import EventOccurrence, get_next_occurrence, get_occurrences, is_occurrence_date, validate_occurrence_range
 from core.items import get_item, prepare_item_create
 from core.pagination import CursorBoundary, InvalidCursor, cursor_fingerprint, decode_cursor, encode_cursor
+from core.search import normalize_tag_filter, tag_filter_query
 from core.tags import validate_tag_ids
 from database import db
 from models.event import EventCreate, EventDB, EventOccurrencePublic, EventPublic, EventUpdate
-from models.types import MAX_EVENT_EXCEPTIONS, PyObjectId, TypesEnum
+from models.types import MAX_EVENT_EXCEPTIONS, PyObjectId, TagMatch, TypesEnum
 
 
 EVENTS_COLLECTION = ITEM_COLLECTIONS[TypesEnum.event]
@@ -119,6 +120,7 @@ async def _write_event(user_id: PyObjectId, event_id: PyObjectId, update: dict) 
 
 async def occurrence_page(
     user_id: PyObjectId, range_start: datetime, range_end: datetime, limit: int, cursor: str | None,
+    *, tags: list[PyObjectId] | None = None, match: TagMatch | None = None,
 ) -> tuple[list[EventOccurrencePublic], str | None]:
     try:
         range_start, range_end = validate_occurrence_range(range_start, range_end)
@@ -126,8 +128,12 @@ async def occurrence_page(
         raise HTTPException(status_code=422, detail=str(error)) from None
 
     owner = ObjectId(user_id)
+    tag_ids, match = normalize_tag_filter(tags, match)
+    # Keep cursors already issued to unfiltered callers valid.
+    tag_context = {"tags": list(map(str, tag_ids)), "match": match} if match is not None else {}
     fingerprint = cursor_fingerprint(
         mode="event_occurrences", owner=str(owner), range_start=range_start.isoformat(), range_end=range_end.isoformat(),
+        **tag_context,
     )
     after = None
     if cursor is not None:
@@ -139,8 +145,9 @@ async def occurrence_page(
         range_start = max(range_start, boundary.value)
 
     projection = {"_id": 1, **{name: 1 for name in EventPublic.model_fields if name != "id"}}
+    query = {**_candidate_query(owner, range_start, range_end), **tag_filter_query(tag_ids, match)}
     async with events_collection.find(
-        _candidate_query(owner, range_start, range_end), projection, max_time_ms=RANGE_QUERY_TIMEOUT_MS,
+        query, projection, max_time_ms=RANGE_QUERY_TIMEOUT_MS,
     ).limit(MAX_RANGE_EVENTS + 1) as documents:
         candidates = await documents.to_list(length=MAX_RANGE_EVENTS + 1)
     if len(candidates) > MAX_RANGE_EVENTS:
@@ -152,6 +159,15 @@ async def occurrence_page(
         last, _ = page[limit - 1]
         next_cursor = encode_cursor(CursorBoundary(last.start_time, ObjectId(last.event_id)), fingerprint)
     return [_occurrence_response(occurrence, event) for occurrence, event in page[:limit]], next_cursor
+
+
+async def next_occurrence(user_id: PyObjectId, event_id: PyObjectId) -> EventOccurrencePublic | None:
+    event = await read_event(user_id, event_id)
+    try:
+        occurrence = await run_in_threadpool(get_next_occurrence, event, datetime.now(timezone.utc))
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    return _occurrence_response(occurrence, event) if occurrence is not None else None
 
 
 def _candidate_query(owner: ObjectId, range_start: datetime, range_end: datetime) -> dict:

@@ -15,6 +15,7 @@ import { useItemModal } from "@/context/ItemsModalContext"
 import { useLibraryFilters } from "@/hooks/useLibraryFilters"
 import { useLibrary, useLibrarySequence, useLibraryTags } from "@/hooks/useLibrary"
 import { useDebounce } from "@/hooks/useDebounce"
+import { useLibrarySelection } from "@/hooks/useLibrarySelection"
 import { useTagLookup } from "@/hooks/useTagLookup"
 import { ITEM_TYPES } from "@/lib/itemTypes"
 import { refreshAccountQueries } from "@/lib/accountQueries"
@@ -27,12 +28,6 @@ const itemCreateOptions = Object.values(ITEM_TYPES).map(({ type, label, canCreat
 
 const tagCreateOptions = [{ type: "tag", label: "Tag" }]
 
-const getRowKey = ({ type = "tag", id }) => `${type}:${id}`
-
-function emptySelection(viewKey) {
-    return { viewKey, keys: new Set(), autoSelect: false, lastRows: null, lastLoadedKeys: new Set() }
-}
-
 function hasRestrictiveFilters(filters, itemsMode) {
     if (!itemsMode) return !!filters.q.trim()
 
@@ -44,7 +39,6 @@ function hasRestrictiveFilters(filters, itemsMode) {
 
 function Library() {
     const [itemsMode, setItemsMode] = useState(true)
-    const [unavailableKeys, setUnavailableKeys] = useState(() => new Set())
 
     const { user, session } = useUser()
     const { openItem } = useItemModal()
@@ -53,8 +47,6 @@ function Library() {
     // Read filters from URL
     const { filters, setFilter, resetFilters } = useLibraryFilters()
     const viewKey = JSON.stringify([user?.id, itemsMode, filters])
-    const [selection, setSelection] = useState(() => emptySelection(viewKey))
-    const selected = selection.keys
 
     // Update the URL immediately, but debounce the API search
     const debouncedSearch = useDebounce(filters.q, 300)
@@ -86,85 +78,30 @@ function Library() {
     const listFailed = activeQuery.isError && activeQuery.items.length === 0
     const initialError = !isSearchPending && listFailed
     const initialLoading = isSearchPending || (!initialError && !activeQuery.hasData)
-    const displayedItems = initialLoading || initialError ? [] :
-        activeQuery.items.filter(item => !unavailableKeys.has(getRowKey(item)))
+    const selection = useLibrarySelection(viewKey, activeQuery, !initialLoading && !initialError)
 
     const retryInitialLoad = () => {
         if (listFailed) void activeQuery.refetch({ cancelRefetch: false })
     }
 
     const reloadResults = () => {
-        // Reconciliation keeps selected IDs on the new first page and drops the rest.
-        setSelection(previous => ({ ...previous, autoSelect: false }))
+        selection.stopAutoSelect()
         sequence.restart()
     }
 
-    const toggle = (type, id) => {
-        const key = getRowKey({ type, id })
-
-        setSelection(previous => {
-            const keys = new Set(previous.keys)
-            // Removing a row turns off automatic selection and keeps the rest selected.
-            if (keys.delete(key)) return { ...previous, keys, autoSelect: false }
-            keys.add(key)
-            return { ...previous, keys }
-        })
-    }
-
-    const displayedKeys = displayedItems.map(getRowKey)
-    const selectedKeys = displayedKeys.filter(key => selected.has(key))
-
-    // The URL also changes through navigation, so clear selection before rendering a new view.
-    if (selection.viewKey !== viewKey) {
-        setSelection(emptySelection(viewKey))
-    } else if (!initialLoading && !initialError && activeQuery.isSuccess &&
-        activeQuery.fetchStatus === "idle" && selection.lastRows !== activeQuery.items) {
-        // Reconcile only successful results. The previous rows distinguish new arrivals from existing ones.
-        const keys = new Set(displayedKeys.filter(key => selected.has(key) ||
-            (selection.autoSelect && !selection.lastLoadedKeys.has(key))))
-        setSelection({ ...selection, keys, lastRows: activeQuery.items, lastLoadedKeys: new Set(displayedKeys) })
-    }
-
-    const allSelected = displayedKeys.length > 0 && selectedKeys.length === displayedKeys.length
-    const someSelected = selectedKeys.length > 0 && !allSelected
-
-    const toggleAll = () => {
-        setSelection(previous => ({
-            ...previous,
-            keys: new Set(allSelected ? [] : displayedKeys),
-            autoSelect: !allSelected,
-            lastLoadedKeys: new Set(displayedKeys),
-        }))
-    }
-
-    // Clear confirmed deletions here. The bulk dialog owns its separate retry snapshot.
-    const handleDeleteSettled = async (completedItems) => {
+    const handleDeleteSettled = async completedItems => {
         if (session.signal.aborted) return
-        if (completedItems.length) {
-            const completedKeys = new Set(completedItems.map(getRowKey))
-            setSelection(previous => ({
-                ...previous,
-                keys: new Set([...previous.keys].filter(key => !completedKeys.has(key))),
-            }))
-            // A cached page can still show a deleted row even after the deletion request succeeds.
-            setUnavailableKeys(previous => new Set([...previous, ...completedKeys]))
-        }
-
-        await refreshAccountQueries(queryClient, session)
+        selection.removeCompleted(completedItems)
+        await refreshAccountQueries(queryClient, session, { containers: true })
     }
 
-    // Convert selection keys into objects for bulk actions
-    const selectedItems = selectedKeys.map(key => {
-        const [type, id] = key.split(":")
-        return { type, id }
-    })
     const selectAll = (
         <Checkbox
             aria-label={itemsMode ? "Select all loaded items" : "Select all loaded tags"}
-            checked={allSelected}
-            indeterminate={someSelected}
-            disabled={displayedItems.length === 0}
-            onCheckedChange={toggleAll}
+            checked={selection.allSelected}
+            indeterminate={selection.someSelected}
+            disabled={selection.rows.length === 0}
+            onCheckedChange={selection.toggleAll}
         />
     )
 
@@ -191,7 +128,7 @@ function Library() {
                         <BulkActionsButton
                             size="sm"
                             itemsMode={itemsMode}
-                            selected={selectedItems}
+                            selected={selection.selected}
                             onDeleteSettled={handleDeleteSettled}
                         />
 
@@ -251,10 +188,10 @@ function Library() {
                     key={`${viewKey}:${sequence.id}`}
                     itemsMode={itemsMode}
                     query={activeQuery}
-                    rows={displayedItems}
+                    rows={selection.rows}
                     itemTags={itemTags}
-                    selected={selected}
-                    onToggle={toggle}
+                    selected={selection.keys}
+                    onToggle={selection.toggle}
                     initialLoading={initialLoading}
                     initialError={initialError}
                     initialRetrying={listFailed && activeQuery.fetchStatus !== "idle"}
@@ -279,7 +216,7 @@ function Library() {
                     </div>
 
                     <p role="status" className="min-w-0 text-center text-xs tabular-nums text-muted-foreground sm:text-sm">
-                        {selectedKeys.length} selected · {displayedItems.length} loaded
+                        {selection.selected.length} selected · {selection.rows.length} loaded
                     </p>
 
                     <div className="col-span-full justify-self-center min-[400px]:col-auto min-[400px]:justify-self-end">

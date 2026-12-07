@@ -181,11 +181,13 @@ class ContainerLayoutTests(unittest.TestCase):
                     rectangle[dimension] = 2
 
     def test_vertical_safety_limits(self):
-        for view, height in (("table", 900), ("catalog", 900), ("calendar", 900), ("single", 2)):
-            with self.subTest(view=view):
+        for (view, height), breakpoint in product(
+            (("table", 100), ("catalog", 100), ("calendar", 100), ("single", 2)), COLUMNS,
+        ):
+            with self.subTest(view=view, breakpoint=breakpoint):
                 fields = create_fields(view)
-                rectangle = fields["layout"]["desktop"]
-                rectangle.update(y=27_000 - height, h=height)
+                rectangle = fields["layout"][breakpoint]
+                rectangle.update(y=3_000 - height, h=height)
                 ContainerCreate(**fields)
                 rectangle["y"] += 1
                 with self.assertRaisesRegex(ValidationError, "rows"):

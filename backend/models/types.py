@@ -181,6 +181,7 @@ class TableItem(BaseModel):
     tags: Tags
     created_at: AwareDatetime
     updated_at: AwareDatetime
+    description: str | None = None
     
 class PaginatedItems(BaseModel):
     items: list[TableItem]

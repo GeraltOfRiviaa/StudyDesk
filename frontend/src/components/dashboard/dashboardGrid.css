@@ -1,0 +1,80 @@
+/* Saved positions take effect together when the measured breakpoint changes. */
+[data-dashboard-grid] .react-grid-layout {
+    position: relative;
+}
+
+[data-dashboard-grid] .react-grid-item {
+    transition: none;
+}
+
+.dashboard-table-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 6rem); }
+[data-table-tag="2"], [data-table-tag="3"],
+[data-table-overflow="2"], [data-table-overflow="3"] { display: none; }
+
+@container tile (min-width: 360px) {
+    .dashboard-table-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 9.5rem); }
+    [data-table-tag="2"] { display: block; }
+    [data-table-overflow="1"] { display: none; }
+    [data-table-overflow="2"] { display: inline-flex; }
+}
+
+@container tile (min-width: 560px) {
+    .dashboard-table-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 13rem); }
+    [data-table-tag="3"] { display: block; }
+    [data-table-overflow="2"] { display: none; }
+    [data-table-overflow="3"] { display: inline-flex; }
+}
+
+[data-catalog-scroll] { overflow-anchor: none; }
+.dashboard-catalog-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr)); }
+[data-catalog-tag="2"], [data-catalog-tag="3"],
+[data-catalog-overflow="2"], [data-catalog-overflow="3"] { display: none; }
+
+@container catalog-card (min-width: 184px) {
+    [data-catalog-tag="2"] { display: block; }
+    [data-catalog-overflow="1"] { display: none; }
+    [data-catalog-overflow="2"] { display: inline-flex; }
+}
+
+@container catalog-card (min-width: 256px) {
+    [data-catalog-tag="3"] { display: block; }
+    [data-catalog-overflow="2"] { display: none; }
+    [data-catalog-overflow="3"] { display: inline-flex; }
+}
+
+[data-dashboard-grid] [data-dashboard-grip] {
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+
+[data-dashboard-grid] .react-draggable-dragging,
+[data-dashboard-grid] .resizing {
+    z-index: 2;
+}
+
+[data-dashboard-grid] [data-swap-target] > article {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+}
+
+[data-dashboard-grid][data-editing] .react-resizable-handle-se {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    inline-size: 40px;
+    block-size: 40px;
+    cursor: nwse-resize;
+    touch-action: none;
+}
+
+[data-dashboard-grid][data-editing] .react-resizable-handle-se::after {
+    content: "";
+    position: absolute;
+    right: 7px;
+    bottom: 7px;
+    inline-size: 9px;
+    block-size: 9px;
+    border-right: 2px solid var(--muted-foreground);
+    border-bottom: 2px solid var(--muted-foreground);
+}

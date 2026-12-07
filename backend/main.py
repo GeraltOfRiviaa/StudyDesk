@@ -30,7 +30,7 @@ from database import db
 from models.users import UserPublic
 from models.types import PyObjectId, Title, PaginatedItems, TypesEnum
 from core.security import get_current_user
-from routers import users, notes, tags, links, bulk, files, forms, form_responses, events
+from routers import users, notes, tags, links, bulk, files, forms, form_responses, events, containers
 
 
 @asynccontextmanager
@@ -91,6 +91,7 @@ async def get_items(
     sort: ItemSort = "updated_at",
     order: Literal["asc", "desc"] = "desc",
     collections: Annotated[list[str] | None, Query()] = None,
+    include_description: Annotated[bool, Query(description="Include existing descriptions for catalog listings")] = False,
     user: UserPublic = Depends(get_current_user),
 ):
     return await filtered_list(
@@ -103,7 +104,8 @@ async def get_items(
         limit=limit,
         cursor=cursor,
         sort=sort,
-        order=order
+        order=order,
+        include_description=include_description,
     )
 
 
@@ -125,7 +127,8 @@ def create_app() -> FastAPI:
     app.include_router(forms.router)
     app.include_router(form_responses.router)
     app.include_router(events.router)
-    app.get("/library", response_model=PaginatedItems)(get_items)
+    app.include_router(containers.router)
+    app.get("/library", response_model=PaginatedItems, response_model_exclude_unset=True)(get_items)
 
     app.middleware("http")(protect_browser_writes)
     # CORS wraps the CSRF guard and handlers so their 403 and 429 responses carry CORS headers.

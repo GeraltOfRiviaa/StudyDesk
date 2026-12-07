@@ -10,7 +10,9 @@ from pymongo.errors import PyMongoError
 
 from models.tag import PaginatedTags, TagPublic
 from database import db
+from core.async_work import finish_on_cancel
 from core.collections import ALLOWED_COLLECTIONS, ITEM_COLLECTIONS, visible_item_filter
+from core.container_writes import remove_filter_tags, settle_pending_write
 from core.indexes import SIMPLE_COLLATION, TAG_NAME_COLLATION
 from core.pagination import CursorBoundary, cursor_fingerprint, decode_cursor, encode_cursor
 
@@ -142,6 +144,10 @@ async def count_usage(
 
 
 async def delete_tags(user_id: str, tag_ids: Sequence[str], *, confirm: bool) -> int:
+    return await finish_on_cancel(_delete_tags(user_id, tag_ids, confirm=confirm))
+
+
+async def _delete_tags(user_id: str, tag_ids: Sequence[str], *, confirm: bool) -> int:
     uid = ObjectId(user_id)
     ids = normalize_tag_ids(tag_ids)
     owned_tags = {"_id": {"$in": ids}, "user_id": uid}
@@ -151,6 +157,10 @@ async def delete_tags(user_id: str, tag_ids: Sequence[str], *, confirm: bool) ->
         # A retry can see different ownership or usage after the previous attempt released its lock.
         if await tags_collection.count_documents(owned_tags) != len(ids):
             raise HTTPException(status_code=404, detail="Tag not found")
+        # A recovered settings patch can change usage, so settle it before asking for confirmation.
+        stage = "pending_write"
+        await settle_pending_write(db, uid)
+        stage = "inspection"
         by_collection = await count_usage(uid, ids)
         total = sum(by_collection.values())
         if total and not confirm:
@@ -162,11 +172,12 @@ async def delete_tags(user_id: str, tag_ids: Sequence[str], *, confirm: bool) ->
         stage = "cleanup"
         now = datetime.now(timezone.utc)
         # Clean references at every lifecycle status, including items hidden from usage counts.
-        for collection, field in TAG_REFS:
+        for collection in ITEM_COLLECTIONS.values():
             await db[collection].update_many(
-                {"user_id": uid, field: {"$in": ids}},
-                {"$pull": {field: {"$in": ids}}, "$set": {"updated_at": now}},
+                {"user_id": uid, "tags": {"$in": ids}},
+                {"$pull": {"tags": {"$in": ids}}, "$set": {"updated_at": now}},
             )
+        await remove_filter_tags(db["containers"], uid, ids)
 
         stage = "deletion"
         result = await tags_collection.delete_many(owned_tags)
@@ -175,6 +186,7 @@ async def delete_tags(user_id: str, tag_ids: Sequence[str], *, confirm: bool) ->
         logger.exception("Tag deletion interrupted during %s for user %s", stage, uid)
         message = {
             "inspection": "Could not check tag ownership or usage. Try again.",
+            "pending_write": "Could not confirm an earlier container write. Tag deletion has not started.",
             "cleanup": "Tag cleanup was interrupted. Some references may have been removed. Try again to finish.",
             "deletion": "Could not confirm tag deletion. Refresh and retry any remaining tags.",
         }[stage]

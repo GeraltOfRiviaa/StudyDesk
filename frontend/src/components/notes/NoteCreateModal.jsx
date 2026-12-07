@@ -14,14 +14,14 @@ import { syncItemLinks } from "@/api/linkApi";
 import { useModalWork } from "@/hooks/useModalWork";
 
 // CREATE NOTE MODAL
-export function NoteCreateModal({ onClose }) {
+export function NoteCreateModal({ onClose, initialTagIds = [] }) {
     const { signal, write } = useModalWork();
     const form = useForm({
         resolver: zodResolver(CreateNoteSchema),
         defaultValues: {
             title: "",
             content: "",
-            tags: [],
+            tags: initialTagIds,
             links: [],
         },
     });

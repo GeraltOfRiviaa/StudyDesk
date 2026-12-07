@@ -28,7 +28,7 @@ function tagLabelSuffixes(tags) {
     return suffixes;
 }
 
-export function TagSelector({ value = [], onChange, allowCreate = true, disabled = false, modalSignal }) {
+export function TagSelector({ value = [], onChange, allowCreate = true, disabled = false, modalSignal, maxTags = Infinity }) {
     const [query, setQuery] = useState("");
     const [chosenTags, setChosenTags] = useState([]);
     const [keyboardNavigation, setKeyboardNavigation] = useState(false);
@@ -65,7 +65,8 @@ export function TagSelector({ value = [], onChange, allowCreate = true, disabled
     });
     const locked = disabled || creation.isPending;
     const name = query.trim();
-    const canCreate = allowCreate && !!name && search.hasResults && !search.loading && !search.error;
+    const atLimit = selectedIds.length >= maxTags;
+    const canCreate = allowCreate && !atLimit && !!name && search.hasResults && !search.loading && !search.error;
     const optionClass = `mb-1 last:mb-0 min-w-0 cursor-pointer rounded-sm! px-3 py-2 bg-transparent!
         ${keyboardNavigation ? "data-[selected=true]:bg-accent!" : "hover:bg-accent!"}`;
 
@@ -80,7 +81,7 @@ export function TagSelector({ value = [], onChange, allowCreate = true, disabled
     }
 
     function selectTag(tag) {
-        if (disabled || modalSignal?.aborted || session.signal.aborted) return;
+        if (disabled || atLimit || modalSignal?.aborted || session.signal.aborted) return;
         if (!selectedIds.includes(tag.id)) {
             setChosenTags(previous => [...previous, tag]);
             onChange([...selectedIds, tag.id]);
@@ -151,7 +152,7 @@ export function TagSelector({ value = [], onChange, allowCreate = true, disabled
                     {!search.loading && (suggestions.length > 0 || canCreate) && (
                         <CommandGroup className="border my-2 rounded-md">
                             {suggestions.map(tag => (
-                                <CommandItem key={tag.id} value={tag.id} disabled={locked}
+                                <CommandItem key={tag.id} value={tag.id} disabled={locked || atLimit}
                                     onSelect={() => selectTag(tag)} className={optionClass}>
                                     {renderLabel(tag)}
                                 </CommandItem>
@@ -169,6 +170,7 @@ export function TagSelector({ value = [], onChange, allowCreate = true, disabled
                     )}
                 </CommandList>
             </Command>
+            {atLimit && <p className="text-sm text-muted-foreground">Choose up to {maxTags} tags.</p>}
             {search.error && (
                 <div className="flex items-center gap-2">
                     <p role="alert" className="text-sm">Could not load tags.</p>
