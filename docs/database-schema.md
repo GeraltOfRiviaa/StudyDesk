@@ -11,7 +11,7 @@ This document transcribes the MongoDB database design diagram. It is a design re
 | `archive` | `files` |
 | `master_tags` | `tags` |
 
-The diagram's container types are `note`, `archive`, `calendar`, and `form`. The current item and planned container models use `note`, `file`, `event`, and `form`. Users, notes, files, events, forms, tags, and links have implemented API workflows. Collections for planned features have baseline indexes.
+The diagram's container types are `note`, `archive`, `calendar`, and `form`. The current item and container models use `note`, `file`, `event`, and `form`. Users, notes, files, events, forms, tags, and links have implemented API workflows. Dashboard CP1 implements the container models and uses the existing baseline index. See the [Dashboard checkpoint log](dashboard-v1-progress.md).
 
 ## Collections
 
@@ -176,12 +176,20 @@ A changed question edit or result reset advances `results_revision` before delet
 |---|---|---|
 | `_id` | ObjectId | Primary key |
 | `user_id` | ObjectId | References users |
-| `title` | string | Container title |
-| `type` | string | Planned container item type: note, file, event, form |
-| `filter_tags` | ObjectId[] | References tags |
-| `layout` | object | Embedded layout |
+| `title` | string | Container title, 1–150 characters |
+| `type` | string | Immutable item type. One of `note`, `file`, `event`, or `form`. |
+| `view` | string | Immutable view. Notes, files, and forms support `table`, `catalog`, and `single`. Events support `single` and `calendar`. |
+| `filter_tags` | ObjectId[] | Up to 100 distinct references to tags. Defaults to an empty list. |
+| `filter_match` | string or null | Null applies no tag restriction. `none` matches only untagged items. `any`, `all`, and `exact` require at least one tag. |
+| `filter_query` | string | Title search for table and catalog, up to 150 characters. Defaults to an empty string. |
+| `sort` | string | Table and catalog accept `updated_at`, `created_at`, `title`, and `tags`. Defaults to `updated_at`. Serving tag sort is part of API integration. |
+| `order` | string | Table and catalog accept `asc` and `desc`. Defaults to `desc`. |
+| `item_id` | ObjectId or null | Optional item reference for single view. The container's `type` identifies the item collection. Defaults to null. |
+| `layout` | object | Embedded desktop, tablet, and mobile grid rectangles |
 | `created_at` | date | Creation date |
 | `updated_at` | date | Last update |
+
+Table, catalog, and calendar accept tag filtering. When creating a container with filter tags and an omitted match, the mode defaults to `any`. Single view keeps the default filter and sort values. Calendar keeps the default search and sort values.
 
 ### tags (master_tags in diagram)
 
@@ -244,14 +252,23 @@ Parent: `form_responses.answers[]`.
 
 ### layout
 
-Parent: `containers.layout`.
+Each entry under `containers.layout` (`desktop`, `tablet`, `mobile`) is an independent rectangle in grid units.
 
 | Field | Type | Description |
 |---|---|---|
-| `x` | int | Horizontal position |
-| `y` | int | Vertical position |
+| `x` | int | Nonnegative horizontal position |
+| `y` | int | Nonnegative vertical position |
 | `w` | int | Width |
 | `h` | int | Height |
+
+| Minimum width × height | Desktop · 8 columns | Tablet · 4 columns | Mobile · 2 columns |
+|---|---:|---:|---:|
+| Table | 3 × 2 | 3 × 2 | 2 × 2 |
+| Catalog | 2 × 2 | 2 × 2 | 2 × 2 |
+| Single | 1 × 1 | 1 × 1 | 1 × 1 |
+| Calendar | 4 × 4 | 4 × 4 | 2 × 4 |
+
+A rectangle must fit horizontally within its breakpoint. Single view is capped at 2 × 2. Other views have a 900-unit height limit, and every rectangle must end at or before row 27,000. A layout patch replaces each supplied rectangle and preserves omitted breakpoints.
 
 ## Relationships
 
@@ -260,6 +277,7 @@ Parent: `containers.layout`.
 | users | notes, files, events, forms, links, containers, tags, form_attempts, form_responses | One-to-many ownership via user_id |
 | tags | notes, files, events, forms | Referenced through tags arrays |
 | tags | containers | Referenced through filter_tags |
+| notes, files, events, forms | containers | Optionally referenced through `type` and `item_id` in single view |
 | forms | form_responses | One-to-many via form_id |
 | forms | form_attempts | One-to-many via form_id, with temporary attempt records |
 | forms | questions and options | Embedded |
@@ -313,7 +331,7 @@ The following rules supplement the diagram; they are not claims that future feat
 - Form editing and test-taking must use appropriate separate response models/projections. Never expose correct answers in test-taking responses.
 - Individual, bulk, and account deletion use the shared file deletion service to remove the stored binary, associated links, and metadata. Recovery retries interrupted deletions.
 - Event reminders are embedded in the diagram; any future external scheduled jobs will require separate cleanup.
-- Deleting a tag must remove its references from item tags and container filter_tags.
+- Tag deletion removes references from item tags and container filter tags. Dashboard CP3 will clear `filter_match` to null when deletion removes a container's last filter tag and will clear single-view references to deleted items.
 - Account deletion must cover all owned collections and future external storage.
 - MongoDB references do not automatically enforce foreign keys or cascade deletion. Handle dependency cleanup and partial failures explicitly.
 

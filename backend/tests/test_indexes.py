@@ -88,6 +88,8 @@ class DatabaseIndexTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tag_name["key"], [("user_id", 1), ("name", 1), ("_id", 1)])
         self.assertEqual((tag_name["collation"]["locale"], tag_name["collation"]["strength"]), ("en", 2))
         self.assertNotIn("collation", first["users"]["users_username_unique"])
+        container_index = first["containers"]["containers_owner_filter_tags"]
+        self.assertEqual(container_index["key"], [("user_id", 1), ("filter_tags", 1)])
         attempt_expiry = first["form_attempts"]["form_attempts_expiry"]
         self.assertEqual(attempt_expiry["key"], [("expires_at", 1)])
         self.assertEqual(attempt_expiry["expireAfterSeconds"], 0)

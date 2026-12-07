@@ -283,7 +283,7 @@ The app supports password authentication, the Library, Notes, Files, Forms, Even
 Students use too many disconnected tools (Notion, Google Disk , Google Calendar/ Notion Calendar, RemNote, AnkiCards). They need **one place** to plan, study, and track progress — with items that can **talk to each other**.
 
 ##  Solution
-A **modular dashboard web app** where students add different containers of one item type(Note, Archive, Calendar, Form). Containers are standardized in size but customizable, and **can connect** to show related data by tags or relations.
+A **modular dashboard web app** where students add resizable containers for notes, files, events, and forms.
 
 ---
 
@@ -319,11 +319,11 @@ Basic calendar where you can create events as in Google Calendar with the abilit
 Forms with multiple types of questions to quiz yourself on your knowledge.
 
 # Containers (planned)
-A Dashboard container stores a layout, item type, and tag filters. It shows matching items owned by the user. Items live in independent collections.
+A Dashboard container stores its item type, view, settings, and independent desktop, tablet, and mobile layouts. Items live in independent collections. The [Dashboard V1 checkpoint log](docs/dashboard-v1-progress.md) tracks the models and upcoming API and UI work.
 
 ---
 # Views (planned)
-Containers can have one of 3 views and every item can be viewed with them(catalogue, table, single). Events are the exception, they can be viewed in a normal calendar view or with a single view, other views are not supported.  The view can be changed when on dashboard. **You cannot change the type of items a container displays after creation of the container**.  
+Notes, files, and forms support table, catalog, and single views. Events support calendar and single views. **Container type and view are fixed at creation.**
 
 ---
 
@@ -336,7 +336,7 @@ Containers can have one of 3 views and every item can be viewed with them(catalo
 - **Archive files can be linked to anything**
 - **Calendar supports calendar and single views** 
 - **Note, Archive, and Form support table, catalogue and single view**
-- **Container type is set at creation and immutable**
+- **Container type and view are set at creation and immutable**
 
 ---
 

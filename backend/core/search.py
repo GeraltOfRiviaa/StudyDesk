@@ -8,11 +8,10 @@ from core.collections import ALLOWED_COLLECTIONS, visible_item_filter
 from core.indexes import SIMPLE_COLLATION, TAG_NAME_COLLATION
 from core.pagination import CursorBoundary, cursor_fingerprint, decode_cursor, encode_cursor
 from database import db
-from models.types import PaginatedItems, PyObjectId, TableItem, Title
+from models.types import PaginatedItems, PyObjectId, TableItem, TagMatch, Title
 
 
 ItemSort = Literal["updated_at", "created_at", "title"]
-TagMatch = Literal["none", "any", "all", "exact"]
 
 
 def to_item(doc: dict) -> TableItem:
