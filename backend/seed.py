@@ -13,7 +13,6 @@ from bson import ObjectId
 
 USERNAME = 'studydesk-demo'
 EMAIL = 'studydesk-demo@example.com'
-PASSWORD = 'StudyDeskDemo123!'
 MARKER = 'studydesk-seed-v1'
 LOOPBACK_HOSTS = {'localhost', '127.0.0.1', '::1'}
 
@@ -96,7 +95,7 @@ def timestamps(now):
     return {'created_at': created, 'updated_at': updated}
 
 
-async def seed_user(db, hash_password, now, create=True):
+async def seed_user(db, hash_password, now, *, password, create=True):
     existing = await db.users.find_one({'$or': [{'username': USERNAME}, {'email': EMAIL}]})
     if existing:
         if existing.get('seed_marker') != MARKER or existing.get('username') != USERNAME or existing.get('email') != EMAIL:
@@ -105,7 +104,7 @@ async def seed_user(db, hash_password, now, create=True):
     if not create:
         return None, False
     from models.users import UserCreate
-    user = UserCreate(username=USERNAME, email=EMAIL, password=PASSWORD)
+    user = UserCreate(username=USERNAME, email=EMAIL, password=password)
     result = await db.users.insert_one({
         'username': user.username, 'email': user.email, 'password_hash': await hash_password(user.password),
         'seed_marker': MARKER, 'created_at': now, 'updated_at': now,
@@ -342,15 +341,19 @@ async def main():
     modes.add_argument('--reset', action='store_true', help='Replace the demo workspace data.')
     modes.add_argument('--clear', action='store_true', help='Empty the demo workspace; retain its login.')
     parser.add_argument('--dev', action='store_true', required=True, help='Confirm this is a development database.')
-    parser.add_argument('--api-url', default='http://127.0.0.1:80', help='Local API URL (defaults to the Docker API port).')
+    parser.add_argument('--api-port', type=int, default=80, help='Local HTTP API port (default: 80).')
     args = parser.parse_args()
+    if not 1 <= args.api_port <= 65535:
+        parser.error('--api-port must be between 1 and 65535')
+    # Only the port is configurable. Login requests always go to IPv4 loopback.
+    api_url = f'http://127.0.0.1:{args.api_port}'
+    password = os.getenv('STUDYDESK_DEMO_PASSWORD')
+    if not password:
+        raise SystemExit('Set STUDYDESK_DEMO_PASSWORD first.')
+
     url = urlsplit(os.environ.get('MONGO_URL', ''))
     if url.scheme != 'mongodb' or url.hostname not in LOOPBACK_HOSTS | {'mongodb'} or ',' in url.netloc:
         raise SystemExit('Refusing to seed a non-local MongoDB connection.')
-    api_url = urlsplit(args.api_url)
-    if (api_url.scheme not in {'http', 'https'} or api_url.hostname not in LOOPBACK_HOSTS or
-            api_url.username is not None or api_url.path not in {'', '/'} or api_url.query or api_url.fragment):
-        raise SystemExit('Refusing to use a non-local or invalid API URL.')
 
     from httpx import AsyncClient, RequestError
     from core.auth_config import CSRF_REQUEST_HEADER
@@ -360,24 +363,23 @@ async def main():
     try:
         await db.command('ping')
         now = datetime.now(timezone.utc)
-        uid, created = await seed_user(db, hash_password, now, create=not args.clear)
+        uid, created = await seed_user(db, hash_password, now, password=password, create=not args.clear)
         if uid is None:
             print('No demo account found.')
             return
         if not created and not (args.reset or args.clear):
             print('Demo account already exists. Use --reset to regenerate its workspace.')
             return
-        password = PASSWORD if created else os.getenv('STUDYDESK_DEMO_PASSWORD', PASSWORD)
-        async with AsyncClient(base_url=args.api_url, headers={CSRF_REQUEST_HEADER: '1'},
+        async with AsyncClient(base_url=api_url, headers={CSRF_REQUEST_HEADER: '1'},
                                timeout=30, trust_env=False) as client:
             login = await client.post('/auth/login', data={'username': USERNAME, 'password': password})
             if not login.is_success:
                 raise SystemExit(f'Demo login failed (HTTP {login.status_code}). '
-                                 'If the demo password was changed, set STUDYDESK_DEMO_PASSWORD.')
+                                 'Check that STUDYDESK_DEMO_PASSWORD matches the demo account.')
             owner = await seed_request(client, 'GET', '/auth/user')
             # Confirm the API points at the same demo account before uploading or deleting data.
             if owner['id'] != str(uid):
-                raise SystemExit('The API and MongoDB connection identify different demo accounts. Check --api-url and MONGO_URL.')
+                raise SystemExit('The API and MongoDB connection identify different demo accounts. Check --api-port and MONGO_URL.')
             if not created:
                 await clear_demo_data(db, uid, client)
             if args.clear:
@@ -392,8 +394,6 @@ async def main():
         print(f'Seeded {len(tags)} tags, {len(notes)} notes, {len(files)} files, {len(forms)} forms, '
               f'{len(events)} events and {links} links.')
         print(f'Username: {USERNAME}')
-        if password == PASSWORD:
-            print(f'Password: {PASSWORD}')
     except RequestError:
         retry = '--clear' if args.clear else '--reset'
         raise SystemExit(f'Could not reach the local API. Check that it is running, then retry with {retry}.') from None

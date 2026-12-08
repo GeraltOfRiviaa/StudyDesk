@@ -1,7 +1,9 @@
 import os
+import sys
 import unittest
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, redirect_stderr
 from datetime import datetime, timedelta, timezone
+from io import StringIO
 from secrets import token_hex
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -21,7 +23,7 @@ with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:1/?serverSelectio
 from core import security
 from core.limiter import AuthLimiter
 from routers import bulk, links, notes, tags, users
-from seed import seed_user
+from seed import main as seed_main, seed_user
 
 
 SECRET = token_hex(32)
@@ -379,7 +381,23 @@ class SeedPasswordTests(unittest.IsolatedAsyncioTestCase):
     async def test_seed_awaits_hash_before_writing_fixture(self):
         users_fixture = MemoryUsers()
         hash_password = AsyncMock(return_value="fixture-hash")
-        user_id, created = await seed_user(SimpleNamespace(users=users_fixture), hash_password, datetime.now(timezone.utc))
+        supplied = token_hex(16)
+        user_id, created = await seed_user(
+            SimpleNamespace(users=users_fixture), hash_password, datetime.now(timezone.utc), password=supplied,
+        )
         self.assertTrue(created)
-        hash_password.assert_awaited_once()
+        hash_password.assert_awaited_once_with(supplied)
         self.assertEqual(users_fixture.rows[user_id]["password_hash"], "fixture-hash")
+
+    async def test_seed_rejects_out_of_range_api_ports(self):
+        for port in ("0", "65536"):
+            with self.subTest(port=port), patch.object(sys, "argv", ["seed.py", "--dev", "--api-port", port]):
+                with redirect_stderr(StringIO()) as stderr, self.assertRaises(SystemExit) as error:
+                    await seed_main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn("--api-port must be between 1 and 65535", stderr.getvalue())
+
+    async def test_seed_requires_demo_password_before_database_access(self):
+        with patch.object(sys, "argv", ["seed.py", "--dev"]), patch.dict(os.environ, {"STUDYDESK_DEMO_PASSWORD": ""}):
+            with self.assertRaisesRegex(SystemExit, "Set STUDYDESK_DEMO_PASSWORD first"):
+                await seed_main()
