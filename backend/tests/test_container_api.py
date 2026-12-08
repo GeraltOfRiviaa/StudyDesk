@@ -18,11 +18,11 @@ with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:1/?serverSelectio
 from core import accounts, bulk, container_writes, containers, file_deletion, items, links, security, tags
 from core.container_layout import overlaps
 from core.storage import generate_storage_path
-from models.container import GRID_COLUMNS, MAX_CONTAINERS_PER_USER, ContainerLayout
+from models.container import BREAKPOINTS, MAX_CONTAINERS_PER_USER, ContainerLayout
 from models.types import MimeTypesEnum
 from routers import users as user_routes
 from seed import clear_demo_data
-from test_containers import NOW
+from test_containers import NOW, create_fields
 
 
 ORIGIN = "http://localhost:5173"
@@ -48,16 +48,18 @@ class ContainerOpenApiTests(unittest.TestCase):
             for operation in operations.values():
                 self.assertEqual(operation["security"], [{"SessionCookie": []}])
                 self.assertIn("401", operation["responses"])
+        create = paths["/containers/"]["post"]["requestBody"]["content"]["application/json"]
+        self.assertIn("calendar", create["examples"])
         layout = paths["/containers/layout"]["patch"]
         self.assertIn("move", layout["requestBody"]["content"]["application/json"]["examples"])
         for status in ("409", "503"):
             self.assertIn("example", layout["responses"][status]["content"]["application/json"])
         schemas = spec["components"]["schemas"]
-        self.assertNotIn("layout", schemas["ContainerCreateRequest"]["properties"])
+        self.assertTrue({"layout", "expected_versions"} <= set(schemas["ContainerCreateRequest"]["required"]))
         rectangle = schemas["ContainerLayout"]["properties"]
-        self.assertEqual(rectangle["h"]["maximum"], 100)
-        self.assertIn("3000", rectangle["y"]["description"])
-        self.assertEqual(set(schemas["ContainerLayoutVersions"]["properties"]), set(GRID_COLUMNS))
+        self.assertEqual(rectangle["h"]["maximum"], 900)
+        self.assertIn("27000", rectangle["y"]["description"])
+        self.assertEqual(set(schemas["ContainerLayoutVersions"]["properties"]), set(BREAKPOINTS))
         for field in ("type", "view", "layout", "user_id"):
             self.assertNotIn(field, schemas["ContainerSettingsUpdate"]["properties"])
         self.assertNotIn("user_id", schemas["ContainerPublic"]["properties"])
@@ -104,15 +106,22 @@ class ContainerApiTests(unittest.IsolatedAsyncioTestCase):
         cookie = {"cookie": self.cookies[owner]} if owner is not None else {}
         return await self.client.request(method, path, headers={**cookie, **(headers or {})}, **options)
 
+    async def create_payload(self, *, owner=OWNER, **fields):
+        saved = await self.snapshot(owner=owner)
+        payload = create_fields(fields.get("view", "table"), **{key: value for key, value in fields.items() if key != "view"})
+        if "layout" not in fields:
+            for point, rectangle in payload["layout"].items():
+                rectangle["y"] = max((item["layout"][point]["y"] + item["layout"][point]["h"]
+                                      for item in saved["items"]), default=0)
+        return {**payload, "expected_versions": saved["layout_versions"]}
+
     async def create(self, *, owner=OWNER, **fields):
-        response = await self.request("POST", owner=owner, json={
-            "title": "Study", "type": "note", "view": "table", **fields,
-        })
+        response = await self.request("POST", owner=owner, json=await self.create_payload(owner=owner, **fields))
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()
 
-    async def snapshot(self):
-        response = await self.request("GET")
+    async def snapshot(self, *, owner=OWNER):
+        response = await self.request("GET", owner=owner)
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
@@ -147,7 +156,7 @@ class ContainerApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.request("POST", headers={"origin": "http://foreign.test"}, json={})).status_code, 403)
         empty = await self.snapshot()
         self.assertEqual(empty["items"], [])
-        self.assertEqual(set(empty["layout_versions"]), set(GRID_COLUMNS))
+        self.assertEqual(set(empty["layout_versions"]), set(BREAKPOINTS))
 
         note = ObjectId()
         await self.db.notes.insert_one({"_id": note, "user_id": OWNER})
@@ -183,14 +192,12 @@ class ContainerApiTests(unittest.IsolatedAsyncioTestCase):
             {"_id": uploading, "user_id": OWNER, "status": "uploading"},
         ])
         for tag in (foreign_tag, ObjectId()):
-            response = await self.request("POST", json={
-                "title": "Study", "type": "note", "view": "table", "filter_tags": [str(tag)],
-            })
+            response = await self.request("POST", json=await self.create_payload(filter_tags=[str(tag)]))
             self.assertEqual(response.status_code, 400)
         for item, kind, owner in ((uploading, "file", OWNER), (ready, "file", OTHER), (ready, "note", OWNER)):
-            response = await self.request("POST", owner=owner, json={
-                "title": "Study", "type": kind, "view": "single", "item_id": str(item),
-            })
+            response = await self.request("POST", owner=owner, json=await self.create_payload(
+                owner=owner, type=kind, view="single", item_id=str(item),
+            ))
             self.assertEqual(response.status_code, 404)
         chosen = await self.create(type="file", view="single", item_id=str(ready))
         response = await self.request("PATCH", f"/containers/{chosen['id']}", json={"item_id": str(uploading)})
@@ -208,19 +215,38 @@ class ContainerApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(response.json()["filter_match"])
         self.assertEqual((await self.db.containers.find_one({"_id": ObjectId(table["id"])}))["filter_match"], "any")
 
-    async def test_initial_placement_and_limit_concurrent_creates(self):
+    async def test_supplied_placement_and_limit_concurrent_creates(self):
         first = await self.create(type="event", view="calendar")
         second = await self.create()
         self.assertEqual(first["layout"]["mobile"], {"x": 0, "y": 0, "w": 2, "h": 4})
-        for breakpoint in GRID_COLUMNS:
+        for breakpoint in BREAKPOINTS:
             self.assertEqual(second["layout"][breakpoint]["y"], 4)
         for _ in range(MAX_CONTAINERS_PER_USER - 3):
             await self.create()
-        payload = {"title": "Last", "type": "note", "view": "table"}
+        payload = await self.create_payload(title="Last")
         responses = await asyncio.gather(*(self.request("POST", json=payload) for _ in range(3)))
         self.assertEqual(sorted(response.status_code for response in responses), [201, 409, 409])
         self.assertEqual(len((await self.snapshot())["items"]), MAX_CONTAINERS_PER_USER)
         await self.create(owner=OTHER)
+
+    async def test_create_requires_current_versions_and_rejects_collisions(self):
+        payload = await self.create_payload(layout={
+            point: {"x": 18, "y": 90, "w": 1, "h": 1} for point in BREAKPOINTS
+        })
+        for omit in ("layout", "expected_versions"):
+            invalid = {key: value for key, value in payload.items() if key != omit}
+            self.assertEqual((await self.request("POST", json=invalid)).status_code, 422)
+        responses = await asyncio.gather(self.request("POST", json=payload), self.request("POST", json=payload))
+        created, stale = sorted(responses, key=lambda response: response.status_code)
+        self.assertEqual(created.status_code, 201, created.text)
+        self.assertEqual(created.json()["layout"], payload["layout"])
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(stale.json()["detail"]["code"], "layout_stale")
+        latest = await self.snapshot()
+        overlap = await self.request("POST", json={**payload, "expected_versions": latest["layout_versions"]})
+        self.assertEqual(overlap.status_code, 409)
+        self.assertEqual(overlap.json()["detail"]["code"], "layout_overlap")
+        self.assertEqual(await self.snapshot(), latest)
 
     async def test_retry_after_uncertain_creation_uses_the_same_id(self):
         insert_one = type(self.db.containers).insert_one
@@ -234,7 +260,7 @@ class ContainerApiTests(unittest.IsolatedAsyncioTestCase):
                         await insert_one(collection, document, **options)
                     raise AutoReconnect("simulated lost create acknowledgment")
 
-                payload = {"title": f"Study {applied_before_error}", "type": "note", "view": "table"}
+                payload = await self.create_payload(title=f"Study {applied_before_error}")
                 with patch.object(type(self.db.containers), "insert_one", new=interrupt):
                     first = await self.request("POST", json=payload)
                 self.assertEqual(first.status_code, 503)
@@ -249,11 +275,11 @@ class ContainerApiTests(unittest.IsolatedAsyncioTestCase):
         foreign = await self.create(owner=OTHER)
         start = await self.snapshot()
         for changes, status in (
-            ([move(own["id"], "desktop", 0, h=101)], 422),
-            ([move(own["id"], "desktop", 2_901, h=100)], 422),
+            ([move(own["id"], "desktop", 0, h=901)], 422),
+            ([move(own["id"], "desktop", 26_101, h=900)], 422),
             ([move(own["id"], "desktop", 10), move(own["id"], "mobile", 10, w=2)], 422),
             ([move(own["id"], "desktop", 10), move(stationary["id"], "mobile", 0, w=2)], 409),
-            ([move(own["id"], "desktop", 10), move(stationary["id"], "mobile", 10, w=3)], 422),
+            ([move(own["id"], "desktop", 10), move(stationary["id"], "mobile", 10, w=27_001)], 422),
             ([move(foreign["id"], "desktop", 10)], 404),
         ):
             with self.subTest(status=status):
@@ -261,7 +287,8 @@ class ContainerApiTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status_code, status, response.text)
                 self.assertEqual(await self.snapshot(), start)
 
-        edge = await self.save(start, move(own["id"], "desktop", 2_900, h=100))
+        edge = await self.save(start, move(own["id"], "desktop", 26_100, x=26_999, w=1, h=900),
+                               move(stationary["id"], "mobile", 30, x=9, w=15, h=1))
         self.assertEqual(edge.status_code, 200, edge.text)
 
     async def test_concurrent_layout_versions_are_independent_and_membership_sensitive(self):
@@ -479,9 +506,9 @@ class ContainerApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_pending_create_is_settled_before_deleting_its_item(self):
         item = await self.add_item("note")
         with patch.object(type(self.db.containers), "insert_one", side_effect=AutoReconnect()):
-            response = await self.request("POST", json={
-                "title": "Pending", "type": "note", "view": "single", "item_id": str(item["_id"]),
-            })
+            response = await self.request("POST", json=await self.create_payload(
+                title="Pending", type="note", view="single", item_id=str(item["_id"]),
+            ))
         self.assertEqual(response.status_code, 503)
         pending = container_writes.pending_writes[OWNER]
         deleted = await self.request("DELETE", f"/notes/{item['_id']}")

@@ -65,7 +65,7 @@ export function DashboardTable({ item, slot, listingDrafts, working }) {
                     {...results} onReload={() => { selection.stopAutoSelect(); sequence.restart() }}
                     onScroll={onScroll} />
             </div>
-            <footer className="flex min-h-7 shrink-0 items-center justify-between gap-1 px-2 py-0.5">
+            <footer data-dashboard-listing-footer className="@container/listing-footer flex min-h-7 shrink-0 items-center justify-between gap-1 px-2 py-0.5">
                 <span role="status" title={message} className="min-w-0 truncate text-xs text-muted-foreground">
                     {message || `${selection.selected.length} selected · ${selection.rows.length} loaded`}
                 </span>

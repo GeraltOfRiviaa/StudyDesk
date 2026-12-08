@@ -76,8 +76,9 @@ function CalendarNavigation({ title, month, changeMonth, today, filters, navigat
 }
 
 function EventDot({ color, today = false }) {
+    // A tag color can match the calendar surface. The text-colored ring keeps the marker visible.
     return <span aria-hidden="true" data-event-dot
-        className={`inline-block size-1.5 shrink-0 rounded-full ring-1 ring-current/15 ${today ? "bg-primary-foreground" : "bg-primary"}`}
+        className={`inline-block size-1.5 shrink-0 rounded-full ring-1 ring-current ${today ? "bg-primary-foreground" : "bg-primary"}`}
         style={color ? { backgroundColor: color } : undefined} />
 }
 
@@ -116,7 +117,12 @@ function CalendarWeekday({ children, ...props }) {
     )
 }
 
-const dayComponents = { DayButton: CalendarDayButton, Weekday: CalendarWeekday }
+function CalendarWeekdays(props) {
+    // DayPicker hides its weekday row by default. Keep the column labels in the accessible grid.
+    return <thead><tr {...props} /></thead>
+}
+
+const dayComponents = { DayButton: CalendarDayButton, Weekday: CalendarWeekday, Weekdays: CalendarWeekdays }
 const formatters = { formatWeekdayName: date => weekdays.format(date) }
 const calendarClasses = {
     month_caption: "sr-only",
@@ -125,7 +131,7 @@ const calendarClasses = {
     weekday: "h-6 overflow-hidden truncate rounded-sm bg-muted px-0.5 text-center text-xs font-medium text-muted-foreground",
     day: "rounded-md p-0.5",
     day_button: "flex h-[var(--calendar-row-height)] w-full min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-md border bg-card px-0.5 text-card-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring",
-    today: "[&>button]:bg-primary [&>button]:text-primary-foreground",
+    today: "[&>button]:bg-primary [&>button:hover]:bg-primary [&>button]:text-primary-foreground",
 }
 
 function occurrenceTime({ start, end }, day, formatter) {
@@ -248,7 +254,7 @@ export function DashboardCalendar({ item, slot, listingDrafts, working }) {
                     </DayContents.Provider>
                 )}
             </div>
-            <footer className="shrink-0 border-t px-2 py-1">
+            <footer data-dashboard-listing-footer className="@container/listing-footer shrink-0 border-t px-2 py-1">
                 {filters.message && <p role="status" title={filters.message} className="truncate text-center text-xs">{filters.message}</p>}
                 <ListingDraftActions listing={filters}>
                     <Button type="button" size="icon-sm" className="col-start-2 row-start-1" disabled={filters.disabled}

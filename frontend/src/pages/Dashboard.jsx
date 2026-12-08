@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, useState } from "react"
+import { useCallback, useLayoutEffect, useRef, useState } from "react"
 import { useBeforeUnload, useBlocker, useOutletContext } from "react-router-dom"
+import { useContainerWidth } from "react-grid-layout"
 import { LayoutDashboard, Pencil, Plus } from "lucide-react"
 import { ContainerSettingsDialog, CreateContainerDialog, RemoveContainerDialog } from "@/components/dashboard/ContainerDialogs"
-import { DashboardGrid } from "@/components/dashboard/DashboardGrid"
+import { DashboardGrid, UnplacedDashboardTile } from "@/components/dashboard/DashboardGrid"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
@@ -11,7 +12,7 @@ import { useContainers } from "@/hooks/useContainers"
 import { useDashboardEditor } from "@/hooks/useDashboardEditor"
 import { useDashboardListingDrafts } from "@/hooks/useDashboardListingDrafts"
 import { hasFilterDraft } from "@/lib/dashboardSettings"
-import { InvalidDashboardLayout, MAX_CONTAINERS_PER_USER, planDashboardGesture } from "@/lib/dashboardLayout"
+import { InvalidDashboardLayout, MAX_CONTAINERS_PER_USER, planDashboardGesture, recoveryPlacement } from "@/lib/dashboardLayout"
 
 function DashboardConfirmation({ title, description, onClose, action, onConfirm }) {
     return (
@@ -34,17 +35,53 @@ function Home() {
     const { session } = useUser()
     const { data, error, isError, isFetching, isPending, refetch } = useContainers()
     const unauthorized = error instanceof Response && error.status === 401
-    const editor = useDashboardEditor(session, unauthorized ? undefined : data)
+    const grid = useContainerWidth({ measureBeforeMount: true })
+    const width = grid.mounted ? grid.width : 0
+    const editor = useDashboardEditor(session, unauthorized ? undefined : data, width)
     const listingDrafts = useDashboardListingDrafts(session, unauthorized ? [] : data?.items ?? [], editor.settings)
     const savedById = new Map(data?.items.map(item => [item.id, item]))
     // Item deletion can refresh the server snapshot while a local layout draft is open.
-    const items = unauthorized ? undefined : editor.items?.map(item => item.view === "single" && savedById.has(item.id)
+    const items = unauthorized ? undefined : editor.items
+    const visible = (editor.preview?.items ?? []).map(item => item.view === "single" && savedById.has(item.id)
         ? { ...item, item_id: savedById.get(item.id).item_id } : item)
     const [dialog, setDialog] = useState(null)
     const [settingsDirty, setSettingsDirty] = useState(false)
     const [cancelReview, setCancelReview] = useState(false)
-    const [gestureMessage, setGestureMessage] = useState("")
-    const toolbarButton = useRef(null)
+    const pencilButton = useRef(null)
+    const addButton = useRef(null)
+    const cancelButton = useRef(null)
+    const focusEditingControl = useRef(false)
+    const dock = useCallback(node => {
+        const area = node?.closest("[data-dashboard-scroll]")
+        if (!node || !area) return
+        // The dock is in flow at the end of the grid. Scroll padding also
+        // keeps focused controls clear of the dock while it is stuck.
+        const measure = () => {
+            const height = `${node.offsetHeight}px`
+            area.style.setProperty("--dashboard-dock-height", height)
+            // Toasts are portaled outside the Dashboard. On narrow screens
+            // this clearance keeps their hit targets above the floating buttons.
+            document.documentElement.style.setProperty("--dashboard-toast-clearance", height)
+        }
+        measure()
+        const observer = new ResizeObserver(measure)
+        observer.observe(node)
+        return () => {
+            observer.disconnect()
+            area.style.removeProperty("--dashboard-dock-height")
+            document.documentElement.style.removeProperty("--dashboard-toast-clearance")
+        }
+    }, [])
+
+    useLayoutEffect(() => {
+        if (focusEditingControl.current) {
+            const target = editor.editing
+                ? (addButton.current?.disabled ? cancelButton.current : addButton.current)
+                : pencilButton.current
+            target?.focus({ preventScroll: true })
+            focusEditingControl.current = false
+        }
+    }, [editor.editing])
     const registerLogoutGuard = useOutletContext()
     const shouldWarn = editor.dirty || settingsDirty || listingDrafts.dirty
     const blocker = useBlocker(({ currentLocation, nextLocation }) =>
@@ -67,133 +104,183 @@ function Home() {
         setSettingsDirty(false)
     }
 
-    function cancelLayout() {
-        if (editor.partial || editor.pending) setCancelReview(true)
-        else editor.cancel()
-        setGestureMessage("")
+    function beginEditing() {
+        focusEditingControl.current = true
+        editor.start()
     }
 
-    function move(point, rectangles) {
-        editor.move(point, rectangles)
-        setGestureMessage("")
+    function returnFocus(event) {
+        return event.trigger.isConnected && !event.trigger.disabled ? event.trigger
+            : [addButton.current, cancelButton.current, pencilButton.current].find(button => button && !button.disabled)
+    }
+
+    function cancelLayout() {
+        if (editor.partial || editor.pending) setCancelReview(true)
+        else {
+            focusEditingControl.current = true
+            editor.cancel()
+        }
+    }
+
+    function placeUnplaced(item, rectangle) {
+        const next = recoveryPlacement(item, visible, editor.breakpoint, width, rectangle)
+        if (!next) return false
+        editor.move(editor.breakpoint, { [item.id]: next })
+        return true
     }
 
     const frozen = editor.working || !!editor.pending
+    const unplaced = items ? editor.preview?.unplaced ?? [] : []
+    const needsRepair = items && (unplaced.length > 0 || Object.keys(editor.preview?.repairs ?? {}).length > 0)
     const atCapacity = (items?.length ?? 0) >= MAX_CONTAINERS_PER_USER
 
     return (
-        <section aria-label="Dashboard" data-dashboard-scroll className="h-full overflow-auto [scrollbar-gutter:stable]">
-            {items && (
-                <div className="sticky top-0 z-10 mb-3 bg-background pb-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2">
-                        <h1 className="font-semibold">Dashboard</h1>
-                        <div className="flex flex-wrap gap-2">
+        <section aria-label="Dashboard" data-dashboard-scroll className="dashboard-scroll">
+            <div className="dashboard-scroll-content">
+                <div className="dashboard-scroll-body">
+                    {isError && (
+                        <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3">
+                            <p role="alert" className="text-sm">
+                                {error instanceof InvalidDashboardLayout
+                                    ? "The saved Dashboard layout could not be displayed."
+                                    : "Could not load the Dashboard."}
+                            </p>
+                            <Button type="button" variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
+                                Retry
+                            </Button>
+                        </div>
+                    )}
+                    {isPending && (
+                        <div className="flex min-h-full items-center justify-center">
+                            <Spinner aria-label="Loading Dashboard" />
+                        </div>
+                    )}
+                    {items?.length === 0 && !isError && (
+                        <div className="grid min-h-3/4 place-content-center justify-items-center gap-2 px-4 text-center">
+                            <span className="mb-1 rounded-xl border bg-card p-3">
+                                <LayoutDashboard aria-hidden="true" className="size-6 text-muted-foreground" />
+                            </span>
+                            <h2 className="text-lg font-semibold">Add your first container</h2>
+                            <p className="text-sm text-muted-foreground">Keep the items you use most on your Dashboard.</p>
+                        </div>
+                    )}
+                    {editor.conflicts.length > 0 && (
+                        <div id="dashboard-conflicts" tabIndex={-1} aria-label="Layout conflicts"
+                            className="mb-3 grid gap-2 rounded-lg border bg-card p-3 text-sm">
+                            {editor.conflicts.map(({ point, id, title, reason, rectangle, missing }) => {
+                                const plan = point === editor.breakpoint && width && planDashboardGesture(visible, point, id, rectangle, false, width)
+                                return (
+                                    <div key={`${point}:${id}`} className="flex flex-wrap items-center gap-2">
+                                        <p className="flex-1"><strong>{title}</strong> ({point}) · {reason}</p>
+                                        <Button type="button" size="sm" variant="outline" disabled={frozen}
+                                            onClick={() => editor.dismiss(point, id)}>{missing ? "Dismiss" : "Use saved position"}</Button>
+                                        {plan && <Button type="button" size="sm" variant="outline" disabled={frozen}
+                                            onClick={() => editor.move(point, plan)}>Use draft position</Button>}
+                                    </div>
+                                )
+                            })}
+                        </div>
+                    )}
+                    {needsRepair && (
+                        <p role="status" data-dashboard-repair className="mb-3 rounded-lg border bg-card p-3 text-sm">
+                            The {editor.breakpoint} layout needs adjustment.
+                            {unplaced.length > 0 && (
+                                <> <a href="#dashboard-unplaced" className="font-medium underline">Some containers need a new position.</a></>
+                            )}
+                            {editor.editing ? " Select Save to keep the adjustments."
+                                : " Review the layout in Edit dashboard and select Save to keep the changes."}
+                        </p>
+                    )}
+                    <DashboardGrid items={items ? visible : []} hasItems={!!items?.length} width={width} breakpoint={editor.breakpoint}
+                        containerRef={grid.containerRef} editing={editor.editing} working={frozen} listingDrafts={listingDrafts}
+                        onChange={editor.move} onRejected={editor.rejectPlacement}
+                        onSettings={(item, event) => openDialog("settings", item, event)}
+                        onRemove={(item, event) => openDialog("remove", item, event)} />
+                    {unplaced.length > 0 && (
+                        <section id="dashboard-unplaced" aria-label="Containers needing placement" tabIndex={-1}
+                            className="my-3 grid scroll-mt-24 gap-2">
+                            {unplaced.map(item => (
+                                <UnplacedDashboardTile key={`${editor.breakpoint}:${item.id}`} item={item}
+                                    editing={editor.editing} disabled={frozen}
+                                    onPlace={rectangle => placeUnplaced(item, rectangle)}
+                                    onRemove={event => openDialog("remove", item, event)} />
+                            ))}
+                        </section>
+                    )}
+                </div>
+                {items && (
+                    <div className="dashboard-dock" ref={dock}>
+                        {(editor.pending?.message || editor.conflicts.length > 0) && (
+                            <div data-dashboard-recovery className="grid gap-2 rounded-md border bg-card p-2 text-sm">
+                                {editor.pending?.message && <p role="status">{editor.pending.message}</p>}
+                                {editor.pending?.message && (
+                                    <div className="flex flex-wrap gap-2">
+                                        <Button type="button" size="sm" variant="outline" onClick={editor.review} disabled={editor.working}>
+                                            {editor.pending.kind === "layout" ? "Check saved layout" : "Check saved Dashboard"}
+                                        </Button>
+                                        {editor.pending.reviewed && (
+                                            <Button type="button" size="sm" variant="outline" onClick={editor.acknowledgeReview} disabled={editor.working}>
+                                                Continue after review
+                                            </Button>
+                                        )}
+                                    </div>
+                                )}
+                                {editor.conflicts.length > 0 && <a className="underline" href="#dashboard-conflicts">Review layout conflicts</a>}
+                            </div>
+                        )}
+                        <div role="group" aria-label="Dashboard editing controls"
+                            title={editor.editing && atCapacity ? "Your Dashboard has reached its 30-container limit." : undefined}
+                            className="flex w-fit max-w-full flex-wrap gap-1.5 p-[calc(0.375rem_+_1px)]">
+                            {editor.editing && atCapacity && (
+                                <span id="dashboard-capacity" className="sr-only">Your Dashboard has reached its 30-container limit.</span>
+                            )}
                             {editor.editing ? (
                                 <>
-                                    <Button type="button" variant="outline" ref={toolbarButton}
-                                        onClick={event => openDialog("add", null, event)} disabled={frozen || atCapacity}>
+                                    <Button type="button" size="sm" variant="outline" ref={addButton}
+                                        aria-describedby={atCapacity ? "dashboard-capacity" : undefined}
+                                        onClick={event => openDialog("add", null, event)} disabled={frozen || atCapacity || !width}>
                                         <Plus aria-hidden="true" /> Add container
                                     </Button>
-                                    <Button type="button" variant="outline" onClick={cancelLayout} disabled={editor.working}>Cancel</Button>
-                                    <Button type="button" onClick={editor.save} disabled={frozen || !!editor.conflicts.length}>
+                                    <Button type="button" size="sm" variant="outline" ref={cancelButton}
+                                        onClick={cancelLayout} disabled={editor.working}>Cancel</Button>
+                                    <Button type="button" size="sm" onClick={() => {
+                                        focusEditingControl.current = true
+                                        editor.save()
+                                    }}
+                                        disabled={frozen || !!editor.conflicts.length || !width || !!unplaced.length}>
                                         {editor.working ? "Working…" : "Save"}
                                     </Button>
                                 </>
                             ) : (
-                                <Button type="button" variant="outline" ref={toolbarButton} onClick={editor.start}
+                                <Button type="button" variant="outline" size="icon-sm" ref={pencilButton}
+                                    aria-label="Edit dashboard" title="Edit dashboard" onClick={beginEditing}
                                     disabled={editor.working || !!dialog}>
-                                    <Pencil aria-hidden="true" /> Edit dashboard
+                                    <Pencil aria-hidden="true" />
                                 </Button>
                             )}
                         </div>
-                        {editor.editing && (
-                            <p className="basis-full text-xs text-muted-foreground">
-                                Adding and removing containers takes effect immediately. Save applies layout changes.
-                                {atCapacity && " Your Dashboard has reached its 30-container limit."}
-                            </p>
-                        )}
                     </div>
-                </div>
-            )}
-            {isError && (
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3">
-                    <p role="alert" className="text-sm">
-                        {error instanceof InvalidDashboardLayout
-                            ? "The saved Dashboard layout could not be displayed."
-                            : "Could not load the Dashboard."}
-                    </p>
-                    <Button type="button" variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
-                        Retry
-                    </Button>
-                </div>
-            )}
-            {isPending && (
-                <div className="flex min-h-full items-center justify-center">
-                    <Spinner aria-label="Loading Dashboard" />
-                </div>
-            )}
-            {items?.length === 0 && !isError && (
-                <div className="grid min-h-3/4 place-content-center justify-items-center gap-2 px-4 text-center">
-                    <span className="mb-1 rounded-xl border bg-card p-3">
-                        <LayoutDashboard aria-hidden="true" className="size-6 text-muted-foreground" />
-                    </span>
-                    <h2 className="text-lg font-semibold">Add your first container</h2>
-                    <p className="text-sm text-muted-foreground">Keep the items you use most on your Dashboard.</p>
-                </div>
-            )}
-            {(editor.notice || gestureMessage || editor.pending || !!editor.conflicts.length) && (
-                <div className="mb-3 grid gap-2 rounded-lg border bg-card p-3 text-sm">
-                    {(editor.notice || gestureMessage) && <p role="status">{gestureMessage || editor.notice}</p>}
-                    {editor.pending && (
-                        <div className="flex flex-wrap gap-2">
-                            <Button type="button" variant="outline" onClick={editor.review} disabled={editor.working}>
-                                {editor.pending.kind === "layout" ? "Check saved layout" : "Check saved Dashboard"}
-                            </Button>
-                            {editor.pending.reviewed && (
-                                <Button type="button" variant="outline" onClick={editor.acknowledgeReview} disabled={editor.working}>
-                                    Continue after review
-                                </Button>
-                            )}
-                        </div>
-                    )}
-                    {editor.conflicts.map(({ point, id, title, reason, rectangle, missing }) => {
-                        const plan = items && planDashboardGesture(items, point, id, rectangle, false)
-                        return (
-                            <div key={`${point}:${id}`} className="flex flex-wrap items-center gap-2">
-                                <p className="flex-1"><strong>{title}</strong> ({point}) · {reason}</p>
-                                <Button type="button" size="sm" variant="outline" disabled={frozen}
-                                    onClick={() => editor.dismiss(point, id)}>{missing ? "Dismiss" : "Use saved position"}</Button>
-                                {plan && <Button type="button" size="sm" variant="outline" disabled={frozen}
-                                    onClick={() => move(point, plan)}>Use draft position</Button>}
-                            </div>
-                        )
-                    })}
-                </div>
-            )}
-            {!!items?.length && (
-                <DashboardGrid items={items} editing={editor.editing} working={frozen} listingDrafts={listingDrafts}
-                    onChange={move} onRejected={() => setGestureMessage("That position is unavailable.")}
-                    onSettings={(item, event) => openDialog("settings", item, event)}
-                    onRemove={(item, event) => openDialog("remove", item, event)} />
-            )}
+                )}
+            </div>
             {dialog?.kind === "add" && (
                 <CreateContainerDialog working={editor.working} onClose={closeDialog} onAdd={editor.add}
-                    trigger={() => dialog.trigger.isConnected ? dialog.trigger : toolbarButton.current} />
+                    trigger={() => returnFocus(dialog)} />
             )}
             {dialog?.kind === "remove" && (
                 <RemoveContainerDialog item={dialog.item} working={editor.working} onClose={closeDialog} onRemove={editor.remove}
-                    trigger={() => dialog.trigger.isConnected ? dialog.trigger : toolbarButton.current} />
+                    trigger={() => returnFocus(dialog)} />
             )}
             {dialog?.kind === "settings" && (
                 <ContainerSettingsDialog item={dialog.item} working={editor.working} onClose={closeDialog}
                     onSave={editor.settings} onDirty={setSettingsDirty}
                     listingDrafts={hasFilterDraft(dialog.item.view) ? listingDrafts : undefined}
-                    trigger={() => dialog.trigger.isConnected ? dialog.trigger : toolbarButton.current} />
+                    trigger={() => returnFocus(dialog)} />
             )}
             {cancelReview && (
                 <DashboardConfirmation title="Discard remaining layout changes?"
                     description="Changes already saved, including any parts of an interrupted save, will stay on the Dashboard."
                     action="Discard draft" onClose={() => setCancelReview(false)} onConfirm={() => {
+                        focusEditingControl.current = true
                         editor.cancel()
                         setCancelReview(false)
                     }} />

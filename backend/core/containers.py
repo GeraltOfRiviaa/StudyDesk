@@ -9,14 +9,14 @@ from pymongo.errors import PyMongoError
 
 from core import container_writes
 from core.async_work import finish_on_cancel
-from core.container_layout import LayoutPlanningError, PlannedMove, initial_layout, plan_breakpoint
+from core.container_layout import LayoutPlanningError, PlannedMove, overlaps, plan_breakpoint
 from core.container_writes import PendingCreate, PendingUpdate
 from core.items import get_item
 from core.pagination import cursor_fingerprint
 from core.tags import validate_tag_ids
 from database import db
 from models.container import (
-    GRID_COLUMNS,
+    BREAKPOINTS,
     MAX_CONTAINERS_PER_USER,
     Breakpoint,
     ContainerCreate,
@@ -75,7 +75,7 @@ def _versions(containers: list[ContainerDB]) -> ContainerLayoutVersions:
             breakpoint=breakpoint,
             rectangles=[(container.id, getattr(container.layout, breakpoint).model_dump()) for container in containers],
         )
-        for breakpoint in GRID_COLUMNS
+        for breakpoint in BREAKPOINTS
     })
 
 
@@ -140,23 +140,28 @@ async def create_container(user_id: str, data: ContainerCreateRequest) -> Contai
     container_writes.require_acknowledged_writes(db.containers)
     pending = container_writes.pending_writes.get(owner)
     await _reconcile(owner)
+    create = data.model_dump(exclude={"expected_versions"})
     if isinstance(pending, PendingCreate):
         # A retry of the same request returns the recovered insert instead of allocating a second ID.
-        original_settings = pending.container.model_dump(include=set(ContainerCreateRequest.model_fields))
-        if original_settings == data.model_dump():
+        original_create = pending.container.model_dump(include=set(ContainerCreate.model_fields))
+        if original_create == create:
             return await read_container(user_id, pending.container.id)
     stored = await _load_owned(owner)
     if len(stored) >= MAX_CONTAINERS_PER_USER:
         raise HTTPException(409, f"A dashboard can contain at most {MAX_CONTAINERS_PER_USER} containers.")
 
+    versions = _versions(stored)
+    for breakpoint in BREAKPOINTS:
+        if getattr(data.expected_versions, breakpoint) != getattr(versions, breakpoint):
+            raise _conflict("layout_stale", "The dashboard layout changed. Review before adding.", breakpoint)
+    for breakpoint in BREAKPOINTS:
+        rectangle = getattr(data.layout, breakpoint)
+        if any(overlaps(rectangle, getattr(item.layout, breakpoint)) for item in stored):
+            raise _conflict("layout_overlap", "The new container overlaps a saved container.", breakpoint)
+
     await _check_references(user_id, data, {"filter_tags", "item_id"})
-    try:
-        layout = initial_layout(data.view, stored)
-    except LayoutPlanningError as error:
-        raise _conflict(error.code, str(error), error.breakpoint) from None
-    create = ContainerCreate(**data.model_dump(), layout=layout)
     now = _timestamp()
-    container = ContainerDB(**create.model_dump(), id=ObjectId(), user_id=owner, created_at=now, updated_at=now)
+    container = ContainerDB(**create, id=ObjectId(), user_id=owner, created_at=now, updated_at=now)
     await finish_on_cancel(_insert(owner, container))
     return ContainerPublic.model_validate(container)
 
@@ -208,7 +213,7 @@ async def delete_container(user_id: str, container_id: str) -> None:
 def _batch_moves(stored: list[ContainerDB], batch: ContainerLayoutBatch) -> list[PlannedMove]:
     by_id = {container.id: container for container in stored}
     versions = _versions(stored)
-    targets: dict[Breakpoint, dict[str, ContainerLayout]] = {breakpoint: {} for breakpoint in GRID_COLUMNS}
+    targets: dict[Breakpoint, dict[str, ContainerLayout]] = {breakpoint: {} for breakpoint in BREAKPOINTS}
     for item in batch.items:
         if item.id not in by_id:
             raise HTTPException(404, CONTAINER_NOT_FOUND)
@@ -220,7 +225,7 @@ def _batch_moves(stored: list[ContainerDB], batch: ContainerLayoutBatch) -> list
             targets[breakpoint][item.id] = getattr(updated.layout, breakpoint)
 
     moves = []
-    for breakpoint in GRID_COLUMNS:
+    for breakpoint in BREAKPOINTS:
         if not targets[breakpoint]:
             continue
         if batch.expected_versions[breakpoint] != getattr(versions, breakpoint):

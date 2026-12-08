@@ -1,8 +1,8 @@
 import unittest
 from itertools import combinations
 
-from models.container import GRID_COLUMNS, MAX_CONTAINER_HEIGHT, MAX_CONTAINERS_PER_USER, MAX_GRID_ROWS, ContainerLayout
-from core.container_layout import LayoutPlanningError, initial_layout, overlaps, plan_breakpoint
+from models.container import BREAKPOINTS, MAX_CONTAINER_HEIGHT, MAX_CONTAINERS_PER_USER, ContainerLayout
+from core.container_layout import LayoutPlanningError, overlaps, plan_breakpoint
 from test_containers import stored_container
 
 
@@ -32,7 +32,7 @@ class LayoutPlannerTests(unittest.TestCase):
             self.assertEqual(step.breakpoint, breakpoint)
             self.assertIn(step.id, targets)
             self.assertEqual(move.previous, current[step.id])
-            step.rectangle.validate_at(breakpoint, stored[step.id].view)
+            ContainerLayout.model_validate(step.rectangle.model_dump())
             current[step.id] = step.rectangle
             self.assertFalse(any(overlaps(left, right) for left, right in combinations(current.values(), 2)))
         self.assertEqual(current, {**initial, **targets})
@@ -41,13 +41,13 @@ class LayoutPlannerTests(unittest.TestCase):
     def test_direct_swaps_at_every_breakpoint(self):
         stored = table_at(rectangle(0), rectangle(8))
         first, second = stored
-        for breakpoint in GRID_COLUMNS:
+        for breakpoint in BREAKPOINTS:
             with self.subTest(breakpoint=breakpoint):
                 moves = self.assert_reaches_target(stored, {
                     first: getattr(stored[second].layout, breakpoint),
                     second: getattr(stored[first].layout, breakpoint),
                 }, breakpoint)
-                self.assertEqual([move.step.phase for move in moves], ["temporary", "final", "final"])
+                self.assertEqual([move.step.phase for move in moves], ["temporary", "temporary", "final", "final"])
 
     def test_long_cycle_keeps_stationary_rectangle_and_gaps(self):
         stored = table_at(rectangle(0), rectangle(8), rectangle(12), rectangle(20))
@@ -66,25 +66,25 @@ class LayoutPlannerTests(unittest.TestCase):
         moves = self.assert_reaches_target(stored, {
             first: stored[second].layout.desktop, second: stored[first].layout.desktop,
         })
-        self.assertTrue(any(move.step.phase == "temporary" and move.step.rectangle.h == 2 for move in moves))
+        self.assertTrue(any(move.step.phase == "temporary" and move.step.rectangle.h == 1 for move in moves))
 
-    def test_calendar_cycle_fits_its_four_row_temporary_rectangle_at_every_breakpoint(self):
+    def test_calendar_cycle_stages_one_cell_rectangles_at_every_breakpoint(self):
         stored = {}
         for index in range(MAX_CONTAINERS_PER_USER):
             container = stored_container(view="calendar", layout={
-                breakpoint: rectangle(index * MAX_CONTAINER_HEIGHT, w=cols, h=MAX_CONTAINER_HEIGHT)
-                for breakpoint, cols in GRID_COLUMNS.items()
+                breakpoint: rectangle(index * MAX_CONTAINER_HEIGHT, w=20, h=MAX_CONTAINER_HEIGHT)
+                for breakpoint in BREAKPOINTS
             })
             stored[container.id] = container
         first, second, third, *_ = stored
-        for breakpoint in GRID_COLUMNS:
+        for breakpoint in BREAKPOINTS:
             with self.subTest(breakpoint=breakpoint):
                 moves = self.assert_reaches_target(stored, {
                     first: getattr(stored[second].layout, breakpoint),
                     second: getattr(stored[third].layout, breakpoint),
                     third: getattr(stored[first].layout, breakpoint),
                 }, breakpoint)
-                self.assertTrue(any(move.step.phase == "temporary" and move.step.rectangle.h == 4 for move in moves))
+                self.assertTrue(any(move.step.phase == "temporary" and move.step.rectangle.h == 1 for move in moves))
 
     def test_chain_moves_use_final_positions_and_touching_edges_are_allowed(self):
         stored = table_at(rectangle(0), rectangle(2), rectangle(4))
@@ -95,10 +95,3 @@ class LayoutPlannerTests(unittest.TestCase):
         with self.assertRaises(LayoutPlanningError) as error:
             plan_breakpoint("desktop", stored, {first: stored[stationary].layout.desktop})
         self.assertEqual(error.exception.code, "layout_overlap")
-
-    def test_initial_layout_fills_a_gap_only_if_placement_at_bottom_would_overflow(self):
-        stored = table_at(rectangle(MAX_GRID_ROWS - 2, w=8))
-        layout = initial_layout(next(iter(stored.values())).view, list(stored.values()))
-        self.assertEqual(layout.desktop, rectangle(0))
-        self.assertEqual(layout.tablet, rectangle(2))
-        self.assertEqual(layout.mobile, rectangle(2, w=2))

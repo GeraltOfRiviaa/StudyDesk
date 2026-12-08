@@ -34,7 +34,8 @@ function useNextOccurrence(id, session, enabled) {
             return occurrence
         },
         retry: false,
-        staleTime: 0,
+        // A breakpoint can remount a shortcut. Reuse its occurrence until the next scheduled check.
+        staleTime: occurrenceRefreshDelay,
         refetchOnWindowFocus: "always",
         refetchOnReconnect: "always",
         refetchInterval: occurrenceRefreshDelay,

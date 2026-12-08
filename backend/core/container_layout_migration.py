@@ -14,15 +14,35 @@ from pymongo.errors import PyMongoError
 from core.container_layout import overlaps
 from core.container_writes import require_acknowledged_writes
 from models.container import (
-    GRID_COLUMNS,
-    MAX_CONTAINER_HEIGHT,
     MAX_CONTAINERS_PER_USER,
-    MAX_GRID_ROWS,
     Breakpoint,
     ContainerLayout,
     ContainerView,
     ResponsiveContainerLayout,
 )
+
+
+# This historical utility still targets the CP4 grid and height limits.
+LEGACY_COLUMNS: dict[Breakpoint, int] = {"desktop": 8, "tablet": 4, "mobile": 2}
+LEGACY_MINIMUMS = {
+    ContainerView.table: (3, 3, 2, 2),
+    ContainerView.catalog: (2, 2, 2, 2),
+    ContainerView.single: (1, 1, 1, 1),
+    ContainerView.calendar: (4, 4, 2, 4),
+}
+CP4_MAX_HEIGHT = 100
+CP4_MAX_ROWS = MAX_CONTAINERS_PER_USER * CP4_MAX_HEIGHT
+
+
+def _validate_legacy(rectangle: ContainerLayout, breakpoint: Breakpoint, view: ContainerView, max_rows: int):
+    desktop, tablet, mobile, height = LEGACY_MINIMUMS[view]
+    width = {"desktop": desktop, "tablet": tablet, "mobile": mobile}[breakpoint]
+    if rectangle.w < width or rectangle.h < height:
+        raise ValueError(f"{breakpoint} layout must be at least {width} x {height}")
+    if view == ContainerView.single and (rectangle.w > 2 or rectangle.h > 2):
+        raise ValueError(f"{breakpoint} single layout cannot exceed 2 x 2")
+    if rectangle.x + rectangle.w > LEGACY_COLUMNS[breakpoint] or rectangle.y + rectangle.h > max_rows:
+        raise ValueError(f"{breakpoint} layout exceeds its historical bounds")
 
 
 class LegacyRectangle(ContainerLayout):
@@ -52,8 +72,8 @@ class SavedLayout:
             raise ValueError("A container has an invalid update timestamp.")
         view = ContainerView(document.get("view"))
         layout = LegacyLayout.model_validate(document.get("layout"))
-        for breakpoint in GRID_COLUMNS:
-            getattr(layout, breakpoint).validate_at(breakpoint, view, max_rows=27_000)
+        for breakpoint in LEGACY_COLUMNS:
+            _validate_legacy(getattr(layout, breakpoint), breakpoint, view, max_rows=27_000)
         return cls(id_, owner, updated_at, view, layout)
 
 
@@ -94,17 +114,17 @@ def _plan_breakpoint(saved: list[SavedLayout], breakpoint: Breakpoint) -> list[M
     current: dict[ObjectId, ContainerLayout] = original.copy()
     moves: list[MigrationMove] = []
     for container_id, rectangle in original.items():
-        if rectangle.h > MAX_CONTAINER_HEIGHT:
-            move(container_id, rectangle.model_copy(update={"h": MAX_CONTAINER_HEIGHT}))
+        if rectangle.h > CP4_MAX_HEIGHT:
+            move(container_id, rectangle.model_copy(update={"h": CP4_MAX_HEIGHT}))
 
     shrunk, shrink_moves = current.copy(), moves.copy()
     order = sorted(current, key=lambda key: (current[key].y, current[key].x, key))
     for container_id in order:
         rectangle = current[container_id]
-        if rectangle.y + rectangle.h <= MAX_GRID_ROWS:
+        if rectangle.y + rectangle.h <= CP4_MAX_ROWS:
             continue
         y = _first_clear_row(rectangle, (other for key, other in current.items() if key != container_id))
-        if y + rectangle.h > MAX_GRID_ROWS:
+        if y + rectangle.h > CP4_MAX_ROWS:
             # Fragmentation can leave no large gap. Restart from the shrunk layout
             # and move upwards in original row order, so unprocessed tiles stay clear.
             current, moves = shrunk, shrink_moves
@@ -119,7 +139,7 @@ def _plan_breakpoint(saved: list[SavedLayout], breakpoint: Breakpoint) -> list[M
         move(container_id, rectangle.model_copy(update={"y": y}))
 
     for item in saved:
-        ContainerLayout.model_validate(current[item.id].model_dump()).validate_at(breakpoint, item.view)
+        _validate_legacy(current[item.id], breakpoint, item.view, max_rows=CP4_MAX_ROWS)
     return moves
 
 
@@ -135,7 +155,7 @@ async def migrate_layouts(collection, *, apply: bool = False) -> dict[str, int]:
     for owner, saved in owners.items():
         if len(saved) > MAX_CONTAINERS_PER_USER:
             raise ValueError("An owner has more than 30 containers.")
-        plans[owner] = [move for breakpoint in GRID_COLUMNS for move in _plan_breakpoint(saved, breakpoint)]
+        plans[owner] = [move for breakpoint in LEGACY_COLUMNS for move in _plan_breakpoint(saved, breakpoint)]
 
     if apply:
         require_acknowledged_writes(collection)

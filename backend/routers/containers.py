@@ -82,6 +82,22 @@ LAYOUT_DATABASE_ERROR = {
         "pending_create_id": None,
     }}}},
 }
+CREATE_EXAMPLE = {
+    "calendar": {
+        "summary": "Add a calendar with client-chosen rectangles",
+        "value": {
+            "title": "Course calendar",
+            "type": "event",
+            "view": "calendar",
+            "layout": {
+                "desktop": {"x": 0, "y": 4, "w": 4, "h": 4},
+                "tablet": {"x": 0, "y": 0, "w": 3, "h": 4},
+                "mobile": {"x": 0, "y": 0, "w": 2, "h": 4},
+            },
+            "expected_versions": {"desktop": "a" * 64, "tablet": "b" * 64, "mobile": "c" * 64},
+        },
+    },
+}
 LAYOUT_EXAMPLE = {
     "move": {
         "summary": "Move one desktop rectangle",
@@ -116,8 +132,11 @@ async def list_containers(user: UserPublic = Depends(get_current_user)):
 @router.post("/", status_code=201, response_model=ContainerPublic, responses={
     400: INVALID_TAGS, 403: ORIGIN_ERROR, 404: NOT_FOUND, 409: CONFLICT, 422: VALIDATION_ERROR, 503: DATABASE_ERROR,
 })
-async def create_container(data: ContainerCreateRequest, user: UserPublic = Depends(get_account_writer)):
-    """Create a container with server-generated desktop, tablet, and mobile rectangles."""
+async def create_container(
+    data: Annotated[ContainerCreateRequest, Body(openapi_examples=CREATE_EXAMPLE)],
+    user: UserPublic = Depends(get_account_writer),
+):
+    """Create using client-supplied rectangles and current layout versions for all three breakpoints."""
     with _database_operation():
         return await containers.create_container(user.id, data)
 

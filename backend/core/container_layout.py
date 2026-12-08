@@ -2,16 +2,12 @@ from dataclasses import dataclass
 from itertools import combinations
 
 from models.container import (
-    GRID_COLUMNS,
-    MAX_GRID_ROWS,
-    MIN_GRID_SIZE,
+    MAX_LAYOUT_EDGE,
     Breakpoint,
     ContainerDB,
     ContainerLayout,
     ContainerLayoutStep,
-    ContainerView,
     LayoutPhase,
-    ResponsiveContainerLayout,
 )
 
 
@@ -36,33 +32,6 @@ def overlaps(left: ContainerLayout, right: ContainerLayout) -> bool:
     )
 
 
-def initial_layout(view: ContainerView, stored: list[ContainerDB]) -> ResponsiveContainerLayout:
-    rectangles = {}
-    for breakpoint, columns in GRID_COLUMNS.items():
-        existing = [getattr(container.layout, breakpoint) for container in stored]
-        width, height = MIN_GRID_SIZE[view][breakpoint]
-        bottom = max((rectangle.y + rectangle.h for rectangle in existing), default=0)
-        if bottom + height <= MAX_GRID_ROWS:
-            rectangles[breakpoint] = ContainerLayout(x=0, y=bottom, w=width, h=height)
-            continue
-
-        # A first-fit position can start at zero or immediately below an existing rectangle.
-        candidates = sorted({0, *(rectangle.y + rectangle.h for rectangle in existing)})
-        for y in candidates:
-            if y + height > MAX_GRID_ROWS:
-                break
-            for x in range(columns - width + 1):
-                candidate = ContainerLayout(x=x, y=y, w=width, h=height)
-                if all(not overlaps(candidate, rectangle) for rectangle in existing):
-                    rectangles[breakpoint] = candidate
-                    break
-            if breakpoint in rectangles:
-                break
-        if breakpoint not in rectangles:
-            raise LayoutPlanningError("layout_unplaceable", "No space for the new container.", breakpoint)
-    return ResponsiveContainerLayout.model_validate(rectangles)
-
-
 def _placement_blockers(
     container_id: str, target: ContainerLayout, current: dict[str, ContainerLayout],
 ) -> list[str]:
@@ -72,14 +41,14 @@ def _placement_blockers(
     )
 
 
-def _first_empty_row(rectangles: list[ContainerLayout], height: int) -> int | None:
+def _first_empty_row(rectangles: list[ContainerLayout]) -> int | None:
     # Reserve full-width row spans so a temporary rectangle can always use x=0.
     y = 0
     for rectangle in sorted(rectangles, key=lambda rectangle: rectangle.y):
-        if y + height <= rectangle.y:
+        if y < rectangle.y:
             return y
         y = max(y, rectangle.y + rectangle.h)
-    return y if y + height <= MAX_GRID_ROWS else None
+    return y if y < MAX_LAYOUT_EDGE else None
 
 
 def plan_breakpoint(
@@ -101,7 +70,6 @@ def plan_breakpoint(
     def move(container_id: str, rectangle: ContainerLayout, phase: LayoutPhase) -> None:
         if rectangle == current[container_id]:
             return
-        rectangle.validate_at(breakpoint, stored[container_id].view)
         if _placement_blockers(container_id, rectangle, current):
             raise LayoutPlanningError("layout_unplaceable", "A planned move is blocked.", breakpoint)
         moves.append(PlannedMove(
@@ -118,18 +86,16 @@ def plan_breakpoint(
             container_id = min(pending)
             target = targets[container_id]
             old = current[container_id]
-            width, height = MIN_GRID_SIZE[stored[container_id].view][breakpoint]
-            move(container_id, ContainerLayout(x=old.x, y=old.y, w=width, h=height), "temporary")
+            move(container_id, ContainerLayout(x=old.x, y=old.y, w=1, h=1), "temporary")
 
             for blocker in _placement_blockers(container_id, target, current):
                 # Final preflight ensures stationary and already finalized rectangles cannot block this target.
-                width, height = MIN_GRID_SIZE[stored[blocker].view][breakpoint]
                 reserved = [target, *(rectangle for key, rectangle in current.items() if key != blocker)]
                 # Shrinking the selected container leaves room to stage a blocker even at the row limit.
-                y = _first_empty_row(reserved, height)
+                y = _first_empty_row(reserved)
                 if y is None:
                     raise LayoutPlanningError("layout_unplaceable", "No room to stage a blocked container.", breakpoint)
-                temporary = ContainerLayout(x=0, y=y, w=width, h=height)
+                temporary = ContainerLayout(x=0, y=y, w=1, h=1)
                 phase = "final" if temporary == targets[blocker] else "temporary"
                 move(blocker, temporary, phase)
                 if phase == "final":

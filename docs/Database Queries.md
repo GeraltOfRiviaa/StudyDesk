@@ -147,12 +147,14 @@ Delivery requires an open, signed-in, visible StudyDesk tab and a reachable API.
 |---|---|
 | `GET /containers/` | List owned containers and return one layout version per breakpoint. |
 | `GET /containers/{container_id}` | Read one owned container. |
-| `POST /containers/` | Validate settings and references and generate three initial rectangles. |
+| `POST /containers/` | Validate settings, references, and the three client-supplied rectangles and version tokens. |
 | `PATCH /containers/{container_id}` | Change settings while preserving the original type and view. |
 | `PATCH /containers/layout` | Apply rectangle changes using the current versions for the submitted breakpoints. |
 | `DELETE /containers/{container_id}` | Delete the container while preserving its displayed items and their tags and links. |
 
-Layout batches accept rectangles up to 100 grid units high, with a tighter 2 × 2 limit for single view. Each rectangle must satisfy `y + h <= 3000` at its breakpoint. A rectangle outside these limits returns `422`.
+The create request includes `layout` with `desktop`, `tablet`, and `mobile` rectangles, and `expected_versions` with all three tokens from `GET /containers/`. The frontend calculates initial rectangles. Layout batches take version tokens for the submitted breakpoints. Stale tokens or colliding rectangles return `409`. Invalid geometry returns `422`. The [layout schema](database-schema.md#layout) describes the API safety bounds.
+
+The backend stages swap and cycle moves through collision-free temporary positions. Layout saves can report confirmed steps and an uncertain step on `503`. Read the saved snapshot before retrying. Deploy the CP10.1 frontend and backend together so both use the same create request.
 
 Table and catalog containers use the [Library listings](#library-listings). Calendar containers use filtered event occurrences. Single view uses the existing item detail endpoints. For a form, `GET /forms/{form_id}/responses?limit=1` returns the latest completed result in the current results revision, or an empty `items` array. The next-occurrence endpoint returns the next future start for an event, including schedules beyond the monthly window.
 

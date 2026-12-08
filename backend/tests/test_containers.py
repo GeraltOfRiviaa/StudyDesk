@@ -148,53 +148,23 @@ class ContainerConfigurationTests(unittest.TestCase):
 
 
 class ContainerLayoutTests(unittest.TestCase):
-    def test_minimum_and_right_boundary_at_each_breakpoint(self):
+    def test_geometry_does_not_depend_on_view_or_breakpoint(self):
+        for view, breakpoint, width in product(MINIMUMS, COLUMNS, (1, 120)):
+            with self.subTest(view=view, breakpoint=breakpoint, width=width):
+                fields = create_fields(view)
+                fields["layout"][breakpoint].update(x=20, y=12_300, w=width, h=1)
+                ContainerCreate(**fields)
+
+    def test_uniform_numerical_safety_bounds(self):
         for view, breakpoint in product(MINIMUMS, COLUMNS):
             with self.subTest(view=view, breakpoint=breakpoint):
                 fields = create_fields(view)
                 rectangle = fields["layout"][breakpoint]
-                rectangle["x"] = COLUMNS[breakpoint] - rectangle["w"]
+                rectangle.update(x=26_999, y=26_100, w=1, h=900)
                 ContainerCreate(**fields)
-                rectangle["x"] += 1
-                with self.assertRaisesRegex(ValidationError, "columns"):
-                    ContainerCreate(**fields)
-
-    def test_below_minimum_dimensions_at_each_breakpoint(self):
-        for view, breakpoint, dimension in product(MINIMUMS, COLUMNS, ("w", "h")):
-            with self.subTest(view=view, breakpoint=breakpoint, dimension=dimension):
-                fields = create_fields(view)
-                fields["layout"][breakpoint][dimension] -= 1
-                with self.assertRaises(ValidationError):
-                    ContainerCreate(**fields)
-
-    def test_single_maximum_dimensions_at_each_breakpoint(self):
-        for breakpoint in COLUMNS:
-            fields = create_fields("single")
-            rectangle = fields["layout"][breakpoint]
-            rectangle.update(w=2, h=2)
-            ContainerCreate(**fields)
-            for dimension in ("w", "h"):
-                with self.subTest(breakpoint=breakpoint, dimension=dimension):
-                    rectangle[dimension] = 3
-                    with self.assertRaisesRegex(ValidationError, "cannot exceed 2 x 2"):
-                        ContainerCreate(**fields)
-                    rectangle[dimension] = 2
-
-    def test_vertical_safety_limits(self):
-        for (view, height), breakpoint in product(
-            (("table", 100), ("catalog", 100), ("calendar", 100), ("single", 2)), COLUMNS,
-        ):
-            with self.subTest(view=view, breakpoint=breakpoint):
-                fields = create_fields(view)
-                rectangle = fields["layout"][breakpoint]
-                rectangle.update(y=3_000 - height, h=height)
-                ContainerCreate(**fields)
-                rectangle["y"] += 1
-                with self.assertRaisesRegex(ValidationError, "rows"):
-                    ContainerCreate(**fields)
-                rectangle.update(y=0, h=height + 1)
-                with self.assertRaises(ValidationError):
-                    ContainerCreate(**fields)
+                for change in ({"x": 27_000}, {"y": 26_101}, {"w": 0}, {"h": 0}, {"y": 0, "h": 901}):
+                    with self.assertRaises(ValidationError):
+                        ContainerCreate(**{**fields, "layout": {**fields["layout"], breakpoint: {**rectangle, **change}}})
 
     def test_strict_grid_integers_and_shape(self):
         for field, invalid in product(("x", "y", "w", "h"), (-1, True, 2.0, "2", None)):
@@ -248,9 +218,10 @@ class ContainerUpdateTests(unittest.TestCase):
         self.assertEqual((updated.id, updated.updated_at), (stored.id, stored.updated_at))
         self.assertEqual(stored.layout.mobile.y, 0)
 
-        invalid = ContainerUpdate(layout={"mobile": {**rectangle, "x": 1}})
-        with self.assertRaisesRegex(ValidationError, "columns"):
-            invalid.apply_to(stored)
+        off_grid = ContainerUpdate(layout={"mobile": {**rectangle, "x": 50}})
+        self.assertEqual(off_grid.apply_to(stored).layout.mobile.x, 50)
+        with self.assertRaisesRegex(ValidationError, "27000"):
+            ContainerUpdate(layout={"mobile": {**rectangle, "x": 27_000}})
 
     def test_merged_update_checks_tag_match_and_view(self):
         stored = stored_container(filter_tags=[TAG_ID], filter_match="all")

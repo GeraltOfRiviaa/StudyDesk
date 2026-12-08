@@ -46,7 +46,7 @@ export function DashboardCatalog({ item, slot, listingDrafts, working }) {
                         })}
                     </div>
                 } />
-            <footer className="shrink-0 border-t px-2 py-1">
+            <footer data-dashboard-listing-footer className="@container/listing-footer shrink-0 border-t px-2 py-1">
                 {message && <p role="status" title={message} className="truncate text-center text-xs text-muted-foreground">{message}</p>}
                 <ListingDraftActions listing={listing}>
                     <Button type="button" size="icon-sm" className="col-start-2 row-start-1" disabled={listing.disabled}

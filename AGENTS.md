@@ -215,3 +215,38 @@ The documentation is maintained separately by the developer. Do not assume its l
 - Provide the documentation in a format that can be directly appended to an existing feature documentation file.
 
 The goal is to maintain a living technical reference that allows the developer to understand, explain, maintain and extend the project independently.
+
+## Testing and Verification
+
+Do not run the entire test suite after every implementation, bug fix, or checkpoint. Use targeted testing to reduce execution time and token consumption without compromising code quality.
+
+- Run only tests directly related to the modified functionality and its affected dependencies.
+- Add or update tests when introducing new functionality or fixing bugs.
+- Run relevant integration tests when modifying shared components, API contracts, database operations, or authentication.
+- Run browser tests only when changes affect UI behaviour, user interactions, or responsive layouts.
+- Run lint and build checks when relevant to the modified code.
+- Do not repeatedly run previously passing tests unless subsequent changes could affect them.
+- Expand testing when a failure indicates a potential regression outside the modified functionality.
+
+Run the complete regression suite only when:
+- Completing the final verification checkpoint of a feature.
+- Making architectural changes with application-wide consequences.
+- Explicitly requested by the user.
+
+Always document which tests were executed, their results, and any relevant tests that could not be executed. Never claim that the entire application has been verified when only targeted tests were run.
+
+During planning, avoid executing tests unless necessary to investigate or reproduce a specific issue.
+
+## Visual Verification
+
+All subjective visual verification and design approval are delegated to the developer.
+
+- Follow the provided design references and written requirements during implementation.
+- Do not spend excessive time taking screenshots, repeatedly comparing designs, or making speculative visual adjustments.
+- Automated browser tests should focus on functional behaviour, accessibility, interactions, and measurable layout issues such as overflow, clipping, and overlapping controls.
+- Do not modify a working design based solely on subjective visual preferences without developer approval.
+- After implementing visual changes, provide a short checklist of what the developer should manually inspect, including relevant screen sizes, themes, and UI states.
+- Clearly distinguish automated verification from pending manual visual approval.
+- Treat visual feedback from the developer as authoritative.
+
+Do not claim that a design visually matches its reference until the developer has confirmed it.

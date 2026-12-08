@@ -28,14 +28,14 @@ export function ListingDraftActions({ listing, children }) {
             : "flex shrink-0 gap-1"}>
             {active && <Button type="button" size="xs" variant="outline" aria-label="Cancel" disabled={working} onClick={cancel}
                 className={children ? "col-start-1 row-start-1 justify-self-start" : undefined}>
-                {children ? <><X aria-hidden="true" className="@min-[270px]/tile:hidden" />
-                    <span className="hidden @min-[270px]/tile:inline">Cancel</span></> : "Cancel"}
+                <X aria-hidden="true" className="@min-[254px]/listing-footer:hidden" />
+                <span className="hidden @min-[254px]/listing-footer:inline">Cancel</span>
             </Button>}
             {children}
             {active && <Button type="button" size="xs" aria-label={label} disabled={working} onClick={save}
                 className={children ? "col-start-3 row-start-1 justify-self-end" : undefined}>
-                {children ? <><Check aria-hidden="true" className="@min-[270px]/tile:hidden" />
-                    <span className="hidden @min-[270px]/tile:inline">{label}</span></> : label}
+                <Check aria-hidden="true" className="@min-[254px]/listing-footer:hidden" />
+                <span className="hidden @min-[254px]/listing-footer:inline">{label}</span>
             </Button>}
         </div>
     )

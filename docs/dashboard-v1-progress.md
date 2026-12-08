@@ -352,3 +352,109 @@ Calendar containers display a Monday-first month in the browser's local timezone
 - Unit coverage checks 4–6 week months, year boundaries, DST, overlap and midnight rules, cursor errors, and aborts. It also checks that split windows share the 100-request budget and that a mutation restarts a pending calendar read. [Calendar tests](../frontend/tests/dashboardCalendar.test.js)
 - Chromium coverage checks independent calendars, paging, filter Save and Cancel, deleted tags, display modes, themes, day-dialog focus, creation defaults, and refresh after event edits. The request-limit test verifies the error, absence of partial results, and Retry from the first page. [Calendar interaction test](../frontend/tests/reliabilityBrowser.test.js#L1568) [Request-limit test](../frontend/tests/reliabilityBrowser.test.js#L1822)
 - Visual review for the maintainer. Compare the minimum tile and an expanded six-week month against the mockup in both themes, including the current-week highlight, overflow count, and centered footer. [Calendar design](design/dashboard/calendar-view.png)
+
+## CP10 — Responsive polish and regression verification
+
+### Overview
+
+At 320 px in edit mode, the table's resize handle intercepted the right edge of Save filters. Chromium also showed that DayPicker hid the calendar's weekday headers from assistive technology. A 30-container fixture found that crossing a breakpoint triggered a second request for the same event shortcut summary. CP10 fixes these cases and gives event markers a visible outline when a tag color matches the calendar surface.
+
+### Files and entry points
+
+| File | Important functions and callers |
+|---|---|
+| [DashboardTable.jsx](../frontend/src/components/dashboard/DashboardTable.jsx#L68), [DashboardCatalog.jsx](../frontend/src/components/dashboard/DashboardCatalog.jsx#L49), [ListingControls.jsx](../frontend/src/components/dashboard/ListingControls.jsx#L21) | The listing views mount `ListingDraftActions()` in a footer. The shared controls use the available footer width to choose text or icon labels. |
+| [dashboardGrid.css](../frontend/src/components/dashboard/dashboardGrid.css#L66), [DashboardSingle.jsx](../frontend/src/components/dashboard/DashboardSingle.jsx#L115) | Edit-mode spacing reserves the resize hit area and moves single-view summary Retry clear of it. Equal footer padding keeps Add centered. |
+| [DashboardCalendar.jsx](../frontend/src/components/dashboard/DashboardCalendar.jsx#L78) | `EventDot()` uses the surrounding text color for its outline. `CalendarWeekdays()` exposes the DayPicker column headings. The calendar uses the shared listing footer. |
+| [useDashboardSingle.js](../frontend/src/hooks/useDashboardSingle.js#L22) | `useNextOccurrence()` shares the current result across shortcut remounts until its existing refresh delay marks it stale. |
+| [reliabilityBrowser.test.js](../frontend/tests/reliabilityBrowser.test.js#L553) | The 30-container regression checks layout gestures, shared request counts, and mobile Save filters. The calendar regression checks the accessible weekday headings. |
+
+### Execution flow
+
+1. **Edit dashboard** enables the grid's 40 px resize handle. CSS reserves that space at both ends of each listing footer. When the footer's content width drops below 254 px, `ListingDraftActions()` renders icons and keeps the button names available to assistive technology. Save still sends the current filter draft through the existing settings flow. Failed saves retain the existing retry and reconciliation behavior.
+2. The calendar supplies `CalendarWeekdays()` to DayPicker. The layout keeps the short weekday text on compact tiles and exposes the full weekday names in the accessibility tree. Event dots retain their tag fill and use the day text color for their outline. Today keeps its primary background on hover.
+3. If a breakpoint remounts an expanded event shortcut, `useNextOccurrence()` can reuse the most recent response through TanStack Query. The existing expiry checks, interval, focus and reconnect refresh, session abort, and mutation invalidation still apply. Compact shortcuts disable the summary query.
+
+### Verification
+
+- Compared all four views with the supplied designs. A Chromium layout probe sampled 320, 760, and 1200 px in both themes and found no sampled controls crossing tile edges. The browser suite covers scroll restoration, fixed controls, tag counts, loading and retry states, keyboard and touch gestures, and item editor interactions.
+- The 30-container fixture used eight tables, eight catalogs, seven single shortcuts, and seven calendars. It made one Dashboard read, 16 independent listing reads, one shared event detail read, one shared next-occurrence read, and one shared calendar month read. Dragging, resizing, and crossing breakpoints added zero requests for those data sets. One filter edit requested only the affected listing, and tapping Save at its right edge persisted the draft.
+- In the headless development fixture, React Profiler counted 29 app commits through initial load and 18 more during the edit, drag, resize, and breakpoint sequence. Chromium measured seven main-thread long tasks during that profiled sequence, with a maximum of 348 ms. A separate timing sample reached 501 ms. Production timing on physical devices remains unverified. Code inspection confirmed the existing observer disconnects, timer cleanup, and combined query and session abort signals.
+- Vite's size warning comes from the shared entry chunk at 1,121.44 kB minified and 350.11 kB gzip. The manifest shows that Dashboard calendar code already loads on demand. Its chunk is 12.92 kB minified and 4.99 kB gzip. The chart and event-editor chunks also have existing lazy boundaries. CP10 keeps the current chunking and warning threshold.
+- All 128 frontend regressions passed, including 22 headless Chromium cases. No tests were skipped. Frontend lint, the production build, and the Git whitespace check passed. The browser suite uses a local mock API.
+
+## CP10.1 — Responsive grid, geometry validation, and layout recovery
+
+### Overview
+
+Dashboard uses 12 desktop, 6 tablet, and 2 mobile columns. Each breakpoint keeps its own positions and intentional gaps. The frontend applies visual constraints and previews repairs. The API accepts structurally valid rectangles and checks versions and collisions before writing. This checkpoint uses the existing MongoDB document shape and requires no migration.
+
+### Files and entry points
+
+| File | Important functions and callers |
+|---|---|
+| [Dashboard.jsx](../frontend/src/pages/Dashboard.jsx#L34), [DashboardGrid.jsx](../frontend/src/components/dashboard/DashboardGrid.jsx#L137) | `Home()` measures the grid and displays the preview and warnings. `DashboardGrid()` passes pointer, touch, and keyboard gestures through the shared geometry checks. `UnplacedDashboardTile()` lets users enter a position or remove a tile when no placement fits. |
+| [dashboardLayout.js](../frontend/src/lib/dashboardLayout.js#L181) | `previewDashboardLayout()` preserves valid rectangles and proposes repairs. `initialDashboardLayout()` places new tiles against saved and draft rectangles. `planDashboardGesture()` checks positions, resizing, and both sides of swaps. |
+| [useDashboardEditor.js](../frontend/src/hooks/useDashboardEditor.js#L34) | `save()` submits manual edits and repairs for reviewed breakpoints. `membership()` generates all three initial rectangles and sends the current version tokens. `reviewLayout()` reads back stale or interrupted saves and rebases the draft. |
+| [container.py](../backend/models/container.py#L32), [containers.py](../backend/core/containers.py#L138), [container_layout.py](../backend/core/container_layout.py#L54) | `ContainerLayout` validates numerical bounds. `create_container()` checks the three version tokens, owner references, capacity, and collisions. `plan_breakpoint()` prepares collision-free steps for a layout batch. |
+
+### Execution flow
+
+1. The Dashboard reads the owner's containers and per-breakpoint version tokens. The frontend checks structural bounds before deriving the preview for the measured grid. Automatic placement compares the nearest positions and sizes inside free gaps between occupied row intervals. At most 78 horizontal spans are examined per desktop tile, with at most four candidate heights in each gap.
+2. Edit dashboard records the measured width of each breakpoint visited in that session. Gestures update the draft. Save combines manual edits with the displayed repairs and sends the relevant base tokens. Cancel discards the draft, and viewport changes only recompute the preview.
+3. Add generates initial positions in all three layouts, using actual widths where available and reference widths otherwise. The create endpoint checks those rectangles against the owner's saved layouts while holding the existing account write lock. It returns the created container, then the editor refreshes the snapshot and reapplies pending edits.
+4. The backend preflights a layout batch and may stage cycle participants through collision-free 1 × 1 rectangles. If a save becomes stale or is interrupted, the editor compares the saved rectangles with the submitted batch, keeps manual edits available for review, and regenerates suggestions from the persisted geometry.
+
+### Configuration and recovery
+
+- The grid uses 88 px rows and 12 px gaps. Measured widths of 640 and 1,024 px start tablet and desktop layouts. Unmeasured mobile creation uses a 288 px reference width.
+- Table starts at 272 × 240 px with a 2:1 aspect cap. Catalog starts at 248 × 240 px and Calendar at 280 × 360 px. Within a breakpoint, saved rectangles and position-only moves allow a 12 px minimum-width tolerance and a Table ratio up to 2.1:1. Single tiles are always compact at 1 × 1. Larger Single tiles use a 340 px nominal cap on desktop and tablet and 420 px on mobile, with 16 px tolerance for existing positions. The mobile cap leaves room for expanded two-column tiles on common phone widths. Single tiles use at most two rows and 3/3/2 columns.
+- Frontend editing allows 100 rows per tile and 3,000 rows per layout. The backend accepts strict integer rectangles with height up to 900 and edges up to 27,000. Unplaced tiles stay available in the recovery list while other tiles remain usable. CP10.4 and CP10.6 cover the visual redesigns.
+
+### Verification
+
+- All 41 container backend tests passed against an isolated MongoDB on port 27179. Coverage includes the new create contract, ownership, strict geometry, stale versions, collisions, swaps, interrupted saves, and historical recovery. The broader backend run passed 207 tests and skipped 43 platform-dependent file tests on Windows.
+- All 17 Dashboard unit tests and all 15 Dashboard Chromium regressions passed in the final targeted runs. Chromium used the local mock API. It covered width tolerance with no background writes, reviewed-breakpoint Save, the 30-container recovery path, stale creates, compact shortcuts, and usable calendar controls. An earlier broad frontend run passed 129 of 133 tests. Its four Dashboard failures were addressed and passed in the final targeted run.
+- Frontend lint, the production build, and the Git whitespace check passed. The build reported Vite's existing warning for an entry bundle over 500 kB.
+
+
+## CP10.2 — Floating controls, placement previews, and Dashboard scrolling
+
+### Overview
+
+Dashboard has a bottom-left editing dock and a full-height native scroll area. Drag and resize previews use the same CP10.1 placement rules as the existing editor. The dock retains the Add, Cancel, and Save flows. The application's shared toasts report completed actions and retryable failures.
+
+### Files and entry points
+
+| File | Important functions and callers |
+|---|---|
+| [Dashboard.jsx](../frontend/src/pages/Dashboard.jsx#L34) | `Home()` renders the scroll area and dock. `beginEditing()` calls the editor and moves focus into the dock. The transparent dock keeps actionable recovery controls in reach. |
+| [useDashboardEditor.js](../frontend/src/hooks/useDashboardEditor.js#L83), [ContainerDialogs.jsx](../frontend/src/components/dashboard/ContainerDialogs.jsx#L51) | `notify()` publishes action results to the shared toast manager and suppresses identical active notifications. Dialogs retain editable fields and any instructions needed to verify or review a draft. |
+| [DashboardGrid.jsx](../frontend/src/components/dashboard/DashboardGrid.jsx#L104) | `captureGesture()` records the original geometry and pointer. `intendedPlacement()` evaluates the snapped request. `updatePreview()` shows the result, and `commitPlacement()` sends a valid plan to the editor's draft. |
+| [Layout.jsx](../frontend/src/Layout.jsx), [dashboardGrid.css](../frontend/src/components/dashboard/dashboardGrid.css#L138) | The application shell exposes its existing inset. Dashboard uses it for the full-width scroll area, matched content padding, and sticky dock. The CSS also styles native and custom previews with theme tokens. |
+
+### Execution flow
+
+1. The Dashboard starts immediately below the app header and scrolls to the viewport bottom. Stable gutters reserve equal space along both edges. The dock stays in the scroll area's flow, so its height and inset leave enough room for the last tile. A resize observer updates scroll padding as the controls or recovery messages change height.
+2. A drag grip or southeast resize handle captures the pointer and the original tile rectangle. The editor snaps the pointer's requested position or size and checks it against the current grid. If the Dashboard scrolls during a gesture, the preview is recalculated from the last pointer position and the new grid bounds.
+3. For an accepted destination that matches React Grid Layout's placeholder, CSS styles the native placeholder. A blocked request shows a dashed outline over the requested footprint. A swap shows both final footprints using the two tiles' original sizes.
+4. Release validates the final request and updates the local draft if it is valid. Invalid release, Escape, cancellation, and window blur clear the preview and restore the original geometry where needed. Save uses the existing versioned layout flow, with result toasts emitted after the save or readback. The dock displays persistent feedback only for a pending check or conflict that needs action.
+
+### Configuration and scope
+
+- Normal mode uses a 32 px icon button. The transparent control group keeps the existing shadcn button variants, positions, and spacing. Narrow Dashboard viewports reserve clearance above the dock for the shared toast viewport.
+- The full-height scroll area lets tiles pass behind the dock while scrolling. End space and scroll padding make the last tile's controls reachable. Table and catalog containers retain their own scroll areas.
+- CP10.2 uses the existing layout sizing rules, database structure, and API contract.
+
+### Verification
+
+- All 12 Dashboard layout and editor unit tests passed. The focused Chromium run passed all 18 Dashboard and shared navigation checks against the local mock API. The final rerun of four dock and gesture cases passed after adding both-theme geometry checks, collision footprints, and scrolling during a gesture.
+- Chromium measured the dock and scrollbar at 320, 760, and 1,250 px. It checked stable gutters, keyboard focus, last-tile clearance, and independent table and catalog scrolling. Gesture coverage includes native and custom previews, mouse and touch swaps and resizing, invalid aspect ratios and collisions, cancellation, and interrupted-save recovery.
+- Frontend lint, the production build, and the Git whitespace check passed. Vite reported its existing bundle-size warning.
+
+- Final corrections passed five focused Chromium cases across the initial run and a two-case rerun after fixing the toast test selector. Coverage includes single notifications for saved layouts, Add, Remove, and settings, retained recovery actions, mobile toast clearance, and transparent controls in both modes. Lint and the production build passed. Vite reported the existing bundle-size warning.
+
+### Manual visual review
+
+- At mobile, tablet, and desktop widths in both themes, inspect the transparent pencil and editing controls at the top and bottom of a long Dashboard. Trigger a toast on a narrow screen and check that all dock buttons remain reachable.
+- Check that the valid, invalid, and swap previews read clearly over tile content and remain easy to distinguish while scrolling. Subjective visual approval is pending.

@@ -30,7 +30,7 @@ const Layout = () => {
   return (
     <ThemeProvider defaultTheme="dark" storageKey="vite-ui-theme">
       <ItemModalProvider key={session.version}>
-        <div className="flex flex-col h-dvh gap-2 p-2 overflow-hidden">
+        <div className="flex flex-col h-dvh gap-[var(--app-inset)] p-[var(--app-inset)] overflow-hidden [--app-inset:0.5rem]">
           <Navbar canLogout={() => logoutGuard.current?.() ?? true} />
           <main className="flex-1 min-h-0">
             <Outlet context={registerLogoutGuard} />

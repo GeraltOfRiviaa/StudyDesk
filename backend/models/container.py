@@ -21,17 +21,10 @@ Breakpoint = Literal["desktop", "tablet", "mobile"]
 LayoutVersion = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
 LayoutPhase = Literal["temporary", "final"]
 
-GRID_COLUMNS: dict[Breakpoint, int] = {"desktop": 8, "tablet": 4, "mobile": 2}
-MIN_GRID_SIZE = {
-    ContainerView.table: {"desktop": (3, 2), "tablet": (3, 2), "mobile": (2, 2)},
-    ContainerView.catalog: {"desktop": (2, 2), "tablet": (2, 2), "mobile": (2, 2)},
-    ContainerView.single: {"desktop": (1, 1), "tablet": (1, 1), "mobile": (1, 1)},
-    ContainerView.calendar: {"desktop": (4, 4), "tablet": (4, 4), "mobile": (2, 4)},
-}
-MAX_CONTAINER_HEIGHT = 100
+BREAKPOINTS: tuple[Breakpoint, ...] = ("desktop", "tablet", "mobile")
+MAX_CONTAINER_HEIGHT = 900
 MAX_CONTAINERS_PER_USER = 30
-# Leave enough rows to stack 30 containers at the maximum height.
-MAX_GRID_ROWS = MAX_CONTAINERS_PER_USER * MAX_CONTAINER_HEIGHT
+MAX_LAYOUT_EDGE = MAX_CONTAINERS_PER_USER * MAX_CONTAINER_HEIGHT
 DEFAULT_SORT: ContainerSort = "updated_at"
 DEFAULT_ORDER: ContainerOrder = "desc"
 
@@ -39,22 +32,16 @@ DEFAULT_ORDER: ContainerOrder = "desc"
 class ContainerLayout(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    x: int = Field(strict=True, ge=0)
-    y: int = Field(strict=True, ge=0, description=f"The sum of y and h must not exceed {MAX_GRID_ROWS}.")
+    x: int = Field(strict=True, ge=0, description=f"x + w must not exceed {MAX_LAYOUT_EDGE}.")
+    y: int = Field(strict=True, ge=0, description=f"y + h must not exceed {MAX_LAYOUT_EDGE}.")
     w: int = Field(strict=True, ge=1)
     h: int = Field(strict=True, ge=1, le=MAX_CONTAINER_HEIGHT)
 
-    def validate_at(self, breakpoint: Breakpoint, view: ContainerView, *, max_rows: int = MAX_GRID_ROWS) -> None:
-        min_width, min_height = MIN_GRID_SIZE[view][breakpoint]
-        if self.w < min_width or self.h < min_height:
-            raise ValueError(f"{breakpoint} layout must be at least {min_width} x {min_height}")
-        if view == ContainerView.single and (self.w > 2 or self.h > 2):
-            raise ValueError(f"{breakpoint} single layout cannot exceed 2 x 2")
-        columns = GRID_COLUMNS[breakpoint]
-        if self.x + self.w > columns:
-            raise ValueError(f"{breakpoint} layout must fit within {columns} columns")
-        if self.y + self.h > max_rows:
-            raise ValueError(f"{breakpoint} layout must fit within {max_rows} rows")
+    @model_validator(mode="after")
+    def validate_edges(self) -> Self:
+        if self.x + self.w > MAX_LAYOUT_EDGE or self.y + self.h > MAX_LAYOUT_EDGE:
+            raise ValueError(f"layout edges must not exceed {MAX_LAYOUT_EDGE}")
+        return self
 
 
 class ResponsiveContainerLayout(BaseModel):
@@ -63,10 +50,6 @@ class ResponsiveContainerLayout(BaseModel):
     desktop: ContainerLayout
     tablet: ContainerLayout
     mobile: ContainerLayout
-
-    def validate_for_view(self, view: ContainerView) -> None:
-        for breakpoint in GRID_COLUMNS:
-            getattr(self, breakpoint).validate_at(breakpoint, view)
 
 
 class ResponsiveLayoutUpdate(UpdateModel):
@@ -117,27 +100,28 @@ class ContainerSettings(BaseModel):
 class ContainerBase(ContainerSettings):
     layout: ResponsiveContainerLayout
 
-    @model_validator(mode="after")
-    def validate_layout(self) -> Self:
-        self.layout.validate_for_view(self.view)
-        return self
-
 
 def _default_filter_match(data: dict) -> TagMatch | None:
     # Pydantic passes earlier validated fields only when match is omitted.
     return "any" if data["filter_tags"] else None
 
 
-class ContainerCreateRequest(ContainerSettings):
-    model_config = ConfigDict(extra="forbid")
-
-    filter_match: TagMatch | None = Field(default_factory=_default_filter_match)
-
-
 class ContainerCreate(ContainerBase):
     model_config = ConfigDict(extra="forbid")
 
     filter_match: TagMatch | None = Field(default_factory=_default_filter_match)
+
+
+class ContainerLayoutVersions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    desktop: LayoutVersion
+    tablet: LayoutVersion
+    mobile: LayoutVersion
+
+
+class ContainerCreateRequest(ContainerCreate):
+    expected_versions: ContainerLayoutVersions
 
 
 class ContainerPublic(ContainerBase):
@@ -209,12 +193,6 @@ class ContainerLayoutBatch(BaseModel):
         if self.expected_versions.keys() != breakpoints:
             raise ValueError("expected_versions must contain exactly the submitted breakpoints")
         return self
-
-
-class ContainerLayoutVersions(BaseModel):
-    desktop: LayoutVersion
-    tablet: LayoutVersion
-    mobile: LayoutVersion
 
 
 class ContainerSnapshot(BaseModel):

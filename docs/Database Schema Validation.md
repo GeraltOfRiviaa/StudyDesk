@@ -67,17 +67,17 @@ db.createCollection("users", {
 
 # Containers
 
-Dashboard V1 validates container documents in Pydantic. The [container schema](database-schema.md#containers) records the current BSON fields and [breakpoint limits](database-schema.md#layout). Startup provisions the collection through its existing index.
+Dashboard V1 validates container documents in Pydantic. The [container schema](database-schema.md#containers) records the current BSON fields and [geometry safety limits](database-schema.md#layout). Startup provisions the collection through its existing index.
 
 | Rule | Enforcement |
 |---|---|
 | Item type and view | The full model checks valid combinations. The patch model excludes both fields. |
 | Tag settings | Null applies no tag restriction. `none` matches only untagged items. `any`, `all`, and `exact` require one or more distinct tag IDs. |
 | Item reference | Single view accepts a nullable ObjectId. Other views keep this field null. |
-| Responsive layout | Desktop, tablet, and mobile each store strict integer `x`, `y`, `w`, and `h` values. The model checks the bounds for the saved view and breakpoint. |
-| Updates | Validation runs again on the merged document, using the saved view and untouched layout rectangles. |
+| Responsive layout | Desktop, tablet, and mobile each store strict integer `x`, `y`, `w`, and `h` values. Coordinates are nonnegative, dimensions are positive, height is at most 900, and both rectangle edges are at most 27,000. The frontend applies viewport and view sizing. |
+| Updates | Validation runs again on the merged document, preserving untouched layout rectangles. |
 
-Reference existence, ownership, the per-user limit, and collisions across containers require database reads and belong to CP2. CP3 will clear the match to null when deletion removes a container's last filter tag.
+Reference existence, ownership, the per-user limit, collision checks, and layout-version checks use the owner's stored data under the account write lock. Deleting the last filter tag clears the match to null.
 
 ---
 

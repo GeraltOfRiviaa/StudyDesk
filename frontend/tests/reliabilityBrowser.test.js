@@ -269,9 +269,9 @@ test("Dashboard uses saved layouts and isolates pending snapshots across session
     })
     const rect = (x, y, w, h) => ({ x, y, w, h })
     const items = [
-        tile(51, "Alice table", "note", "table", rect(0, 3, 3, 2), rect(1, 0, 3, 2), rect(0, 8, 2, 2)),
+        tile(51, "Alice table", "note", "table", rect(0, 3, 3, 3), rect(1, 0, 3, 3), rect(0, 8, 2, 3)),
         tile(52, "Alice single", "file", "single", rect(5, 0, 1, 1), rect(0, 8, 2, 1), rect(1, 0, 1, 1)),
-        tile(53, "Alice catalog", "form", "catalog", rect(6, 2900, 2, 100), rect(0, 2900, 2, 100), rect(0, 2900, 2, 100)),
+        tile(53, "Alice catalog", "form", "catalog", rect(6, 2900, 3, 100), rect(0, 2900, 2, 100), rect(0, 2900, 2, 100)),
         tile(54, "Alice calendar", "event", "calendar", rect(4, 3, 4, 4), rect(0, 3, 4, 4), rect(0, 12, 2, 4)),
     ]
     let status = "hold"
@@ -324,7 +324,7 @@ test("Dashboard uses saved layouts and isolates pending snapshots across session
                     shellClipped: document.documentElement.scrollHeight === window.innerHeight,
                 }
             }, breakpoint, items.map(item => item.id)), breakpoint + " grid geometry")
-            const columns = { desktop: 8, tablet: 4, mobile: 2 }[breakpoint]
+            const columns = { desktop: 12, tablet: 6, mobile: 2 }[breakpoint]
             const column = (result.width - 12 * (columns - 1)) / columns
             for (const [index, item] of items.entries()) {
                 const { x, y, w, h } = item.layout[breakpoint]
@@ -453,8 +453,11 @@ function editableDashboardFixture(items) {
                 return send(snapshot)
             }
             if (req.method === "POST") {
-                const next = dashboardItem(95, input.title, input.view,
-                    gridRect(0, 7, 4, 4), gridRect(0, 11, 4, 4), gridRect(0, 12, 2, 4), input.type)
+                if (Object.keys(layoutVersions).some(point => input.expected_versions?.[point] !== snapshot.layout_versions[point])) {
+                    return send({ detail: { code: "layout_stale", message: "The dashboard layout changed." } }, 409)
+                }
+                const { desktop, tablet, mobile } = input.layout
+                const next = dashboardItem(95, input.title, input.view, desktop, tablet, mobile, input.type)
                 snapshot.items.push(next)
                 rotateVersions(Object.keys(layoutVersions))
                 if (fixture.addWrite) return fixture.addWrite(res, send, next)
@@ -504,6 +507,13 @@ function dashboardActions({ command, evaluate }) {
         return true
     }, dialog, label, value), label)
     const text = value => waitFor(() => evaluate(value => document.body.textContent.includes(value), value), value)
+    const toast = title => waitFor(() => evaluate(title => {
+        const active = [...document.querySelectorAll('[data-slot="toast"]:not([data-ending-style]) [data-slot="toast-title"]')]
+        const matches = active.filter(node => node.textContent === title)
+        const dock = document.querySelector(".dashboard-dock")
+        const dialog = document.querySelector('[data-slot="dialog-content"]')
+        return matches.length === 1 && !dock?.textContent.includes(title) && !dialog?.textContent.includes(title)
+    }, title), "single Dashboard toast: " + title)
     const viewport = width => command("Emulation.setDeviceMetricsOverride", {
         width, height: 800, deviceScaleFactor: 1, mobile: false,
     })
@@ -547,8 +557,465 @@ function dashboardActions({ command, evaluate }) {
         const width = document.querySelector("[data-dashboard-grid]").getBoundingClientRect().width
         return Math.round(x * (width + 12) / columns)
     }, x, columns)
-    return { dialog, click, input, select, text, viewport, breakpoint, coordinate, drag, xAt }
+    return { dialog, click, input, select, text, toast, viewport, breakpoint, coordinate, drag, xAt }
 }
+
+test("Dashboard floating controls keep the last tile reachable and the native gutter stable in Chrome", {
+    skip: !executable, timeout: 75_000,
+}, async () => {
+    const table = dashboardItem(290, "Scrolling table", "table", gridRect(0, 0, 4, 3),
+        gridRect(0, 0, 3, 3), gridRect(0, 0, 2, 3))
+    const catalog = dashboardItem(291, "Last catalog", "catalog", gridRect(0, 7, 4, 3),
+        gridRect(0, 7, 3, 3), gridRect(0, 7, 2, 3))
+    const { fixture, writes } = editableDashboardFixture([table, catalog])
+    fixture.libraryResponse = send => send({ items: Array.from({ length: 28 }, (_, index) => ({
+        id: id(820 + index), title: "Study row " + index, type: "note", tags: [],
+    })), has_more: false })
+
+    await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const ui = dashboardActions(browser)
+        const viewport = (width, height) => command("Emulation.setDeviceMetricsOverride",
+            { width, height, deviceScaleFactor: 1, mobile: false })
+        const measure = () => evaluate(id => {
+            const area = document.querySelector("[data-dashboard-scroll]")
+            const header = document.querySelector("header")
+            const grid = document.querySelector("[data-dashboard-grid]")
+            const dock = document.querySelector(".dashboard-dock")
+            const last = document.querySelector('[data-container-id="' + id + '"]')
+            if (!area || !grid || !dock || !last) return null
+            const a = area.getBoundingClientRect()
+            const g = grid.getBoundingClientRect()
+            const d = dock.getBoundingClientRect()
+            return { left: a.left, right: a.right, top: a.top, bottom: a.bottom, headerBottom: header.getBoundingClientRect().bottom,
+                leftSpace: g.left - a.left, rightSpace: a.right - g.right, dockLeft: d.left, dockTop: d.top, dockBottom: d.bottom,
+                lastBottom: last.getBoundingClientRect().bottom, gridWidth: g.width, overflow: area.scrollHeight > area.clientHeight,
+                outerWidth: document.documentElement.scrollWidth, pageWidth: window.innerWidth, scrollWidth: area.scrollWidth,
+                clientWidth: area.clientWidth, gutter: getComputedStyle(area).scrollbarGutter }
+        }, catalog.id)
+        const transparentControls = () => evaluate(() => {
+            const group = document.querySelector('[aria-label="Dashboard editing controls"]')
+            const style = getComputedStyle(group)
+            const item = group.querySelector("button")
+            return style.backgroundColor === "rgba(0, 0, 0, 0)" && style.borderTopWidth === "0px" &&
+                style.borderRadius === "0px" && style.boxShadow === "none" && style.columnGap === "6px" &&
+                Math.round(item.getBoundingClientRect().left - group.getBoundingClientRect().left) === 7
+        })
+        await viewport(1250, 800)
+        await command("Page.navigate", { url: new URL("/", libraryUrl).href })
+        await waitFor(measure, "Dashboard dock and grid")
+        for (const [width, point] of [[1250, "desktop"], [760, "tablet"], [320, "mobile"]]) {
+            await viewport(width, 800)
+            await ui.breakpoint(point)
+            const before = await waitFor(async () => {
+                const result = await measure()
+                return result?.right === width && result.overflow && result.bottom === 800 ? result : null
+            }, "full-height scrolling region")
+            assert.equal(before.top, before.headerBottom)
+            assert.equal(before.left, 0)
+            assert.equal(before.gutter, "stable both-edges")
+            assert.ok(Math.abs(before.leftSpace - before.rightSpace) <= 1)
+            assert.ok(Math.abs(before.leftSpace - before.dockLeft) <= 1)
+            assert.equal(before.outerWidth, before.pageWidth)
+            assert.equal(before.scrollWidth, before.clientWidth)
+            assert.ok(await evaluate(() => {
+                const pencil = document.querySelector('.dashboard-dock button[aria-label="Edit dashboard"]')
+                return pencil && pencil.textContent.trim() === "" && !document.querySelector("[data-dashboard-scroll] h1")
+            }))
+
+            assert.ok(await transparentControls())
+            await ui.click("Edit dashboard")
+            assert.ok(await transparentControls())
+            await waitFor(() => evaluate(() => document.activeElement?.textContent.trim() === "Add container"),
+                "focus moved into editing controls")
+            await evaluate(() => {
+                const area = document.querySelector("[data-dashboard-scroll]")
+                area.scrollTop = area.scrollHeight
+            })
+            await waitFor(async () => {
+                const result = await measure()
+                return result.dockBottom <= 800 && result.lastBottom < result.dockTop
+            }, "last tile clears the floating controls")
+            assert.ok(await evaluate(() => {
+                const area = document.querySelector("[data-dashboard-scroll]")
+                const before = area.scrollTop
+                const table = document.querySelector("[data-table-rows]")
+                const catalog = document.querySelector("[data-catalog-scroll]")
+                table.scrollTop = table.scrollHeight
+                catalog.scrollTop = catalog.scrollHeight
+                return table.scrollTop > 0 && catalog.scrollTop > 0 && area.scrollTop === before
+            }))
+
+            await ui.click("Cancel", ".dashboard-dock button")
+            await waitFor(() => evaluate(() => document.activeElement?.getAttribute("aria-label") === "Edit dashboard"),
+                "focus returned to the pencil")
+            await viewport(width, 1300)
+            const tall = await waitFor(async () => {
+                const result = await measure()
+                return result.bottom === 1300 && !result.overflow ? result : null
+            }, "scrollbar-free layout")
+            assert.equal(tall.gridWidth, before.gridWidth)
+        }
+        await ui.click("Toggle theme", "header button")
+        await ui.click("Light", '[role="menuitem"]')
+        await waitFor(() => evaluate(() => document.documentElement.classList.contains("light")), "light theme")
+        for (const width of [1250, 760, 320]) {
+            await viewport(width, 800)
+            const light = await waitFor(async () => {
+                const result = await measure()
+                return result?.right === width && result.overflow && result.bottom === 800 ? result : null
+            }, "light theme scroll geometry")
+            assert.ok(Math.abs(light.leftSpace - light.rightSpace) <= 1)
+            assert.equal(light.outerWidth, light.pageWidth)
+            assert.ok(light.dockBottom <= 800)
+        }
+        assert.deepEqual(writes, [])
+    })
+})
+
+test("Dashboard previews snapped drag, resize, and swap destinations before committing in Chrome", {
+    skip: !executable, timeout: 75_000,
+}, async () => {
+    const first = dashboardItem(292, "First shortcut", "single", gridRect(0, 0), gridRect(0, 0), gridRect(0, 0))
+    const second = dashboardItem(293, "Second shortcut", "single", gridRect(3, 0, 2), gridRect(3, 0, 2), gridRect(1, 0))
+    const table = dashboardItem(294, "Resize table", "table", gridRect(0, 2, 4, 3),
+        gridRect(0, 2, 3, 3), gridRect(0, 2, 2, 3))
+    const blocker = dashboardItem(295, "Resize blocker", "single", gridRect(0, 6), gridRect(0, 6), gridRect(0, 14))
+    const { fixture, writes } = editableDashboardFixture([first, second, table, blocker])
+
+    await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const ui = dashboardActions(browser)
+        const begin = async (item, { touch = false, resize = false } = {}) => {
+            const start = await evaluate((id, resize) => {
+                const tile = document.querySelector('[data-container-id="' + id + '"]')
+                const handle = tile.querySelector(resize ? ".react-resizable-handle" : "[data-dashboard-grip]")
+                const bounds = handle.getBoundingClientRect()
+                return { x: Math.round(bounds.left + bounds.width / 2), y: Math.round(bounds.top + bounds.height / 2) }
+            }, item.id, resize)
+            let current = start
+            if (touch) {
+                await command("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 })
+                await command("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] })
+            } else await command("Input.dispatchMouseEvent", { type: "mousePressed", ...start, button: "left", clickCount: 1 })
+            return {
+                move: async (dx, dy) => {
+                    current = { x: start.x + dx, y: start.y + dy }
+                    if (touch) await command("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [current] })
+                    else await command("Input.dispatchMouseEvent", { type: "mouseMoved", ...current, buttons: 1 })
+                },
+                end: async (cancel = false) => {
+                    if (touch) {
+                        await command("Input.dispatchTouchEvent", { type: cancel ? "touchCancel" : "touchEnd", touchPoints: [] })
+                        await command("Emulation.setTouchEmulationEnabled", { enabled: false })
+                    } else await command("Input.dispatchMouseEvent", { type: "mouseReleased", ...current, button: "left" })
+                },
+            }
+        }
+        const outlines = () => evaluate(() => {
+            const grid = document.querySelector(".react-grid-layout").getBoundingClientRect()
+            return [...document.querySelectorAll(".dashboard-native-preview .react-grid-placeholder, [data-placement-preview]")]
+                .map(node => {
+                    const rect = node.getBoundingClientRect()
+                    return { state: node.dataset.placementPreview ?? "native", x: Math.round(rect.left - grid.left),
+                        y: Math.round(rect.top - grid.top), width: Math.round(rect.width), height: Math.round(rect.height),
+                        border: getComputedStyle(node).borderTopStyle }
+                })
+        })
+        await ui.viewport(1250)
+        await command("Page.navigate", { url: new URL("/", libraryUrl).href })
+        await ui.click("Edit dashboard")
+        let input = await begin(first)
+        const col1 = await ui.xAt(1, 12)
+        const col3 = await ui.xAt(3, 12)
+        await input.move(col1, 0)
+        await waitFor(async () => (await outlines()).some(o => o.state === "native" && o.x === col1 && o.height === 88),
+            "native placeholder on the current cell")
+        await input.move(col3, 0)
+        const swap = await waitFor(async () => {
+            const result = await outlines()
+            return result.length === 2 ? result : null
+        }, "both swap destinations")
+        assert.deepEqual(swap.map(o => [o.state, o.x, o.height, o.border]), [
+            ["valid", col3, 88, "solid"], ["swap-partner", 0, 88, "double"],
+        ])
+        assert.ok(swap[1].width > swap[0].width)
+        await input.end()
+        await ui.coordinate(first.id, col3, 0)
+        await ui.coordinate(second.id, 0, 0)
+        await waitFor(async () => (await outlines()).length === 0, "cleared swap preview")
+
+        input = await begin(table, { resize: true })
+        await input.move(0, 100)
+        await waitFor(async () => (await outlines()).some(o => o.state === "native" && o.height === 388),
+            "valid resized destination")
+        await input.move(await ui.xAt(7, 12), 100)
+        await waitFor(async () => (await outlines()).some(o => o.state === "invalid" && o.border === "dashed"),
+            "invalid aspect ratio")
+        await input.end()
+        await ui.text("That position or size is unavailable.")
+        const tableHeight = () => evaluate(id => document.querySelector('[data-container-id="' + id + '"]').offsetHeight, table.id)
+        assert.equal(await tableHeight(), 288)
+
+        input = await begin(table, { resize: true })
+        await input.move(0, 200)
+        await waitFor(async () => (await outlines()).some(o => o.state === "invalid" && o.height === 488),
+            "invalid collision shows the requested footprint")
+        await input.end()
+        assert.equal(await tableHeight(), 288)
+
+        input = await begin(table, { touch: true, resize: true })
+        await input.move(0, 100)
+        await waitFor(async () => (await outlines()).some(o => o.height === 388), "touch resize preview")
+        await input.end()
+        await waitFor(async () => await tableHeight() === 388 && (await outlines()).length === 0, "touch resize commit")
+
+        input = await begin(first)
+        await input.move(0, 100)
+        await waitFor(async () => (await outlines()).length > 0, "preview before Escape")
+        await command("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" })
+        await input.end()
+        await waitFor(async () => (await outlines()).length === 0, "Escape clears the preview")
+        await ui.coordinate(first.id, col3, 0)
+
+        await ui.viewport(390)
+        await ui.breakpoint("mobile")
+        input = await begin(first, { touch: true })
+        await input.move(await ui.xAt(1, 2), 0)
+        await waitFor(async () => (await outlines()).some(o => o.state === "swap-partner"), "touch swap preview")
+        await input.end(true)
+        await waitFor(async () => (await outlines()).length === 0, "touch cancellation clears the preview")
+        await ui.coordinate(first.id, 0, 0)
+
+        input = await begin(first, { touch: true })
+        await input.move(0, 70)
+        await waitFor(async () => (await outlines()).some(o => o.y === 100), "start a move before scrolling")
+        await evaluate(() => { document.querySelector("[data-dashboard-scroll]").scrollTop = 100 })
+        await waitFor(async () => (await outlines()).some(o => o.state === "invalid" && o.y === 200),
+            "scrolled grid updates the stationary pointer's destination")
+        await input.end()
+        await ui.coordinate(first.id, 0, 0)
+        await waitFor(async () => (await outlines()).length === 0, "scroll gesture cleared")
+        assert.deepEqual(writes, [])
+    })
+})
+
+test("Dashboard previews only out-of-tolerance geometry and saves reviewed repairs in Chrome", {
+    skip: !executable, timeout: 75_000,
+}, async () => {
+    const table = dashboardItem(294, "Legacy table", "table", gridRect(0, 0, 6, 3),
+        gridRect(0, 0), gridRect(0, 0))
+    const shortcut = dashboardItem(295, "Compact shortcut", "single", gridRect(11, 0),
+        gridRect(5, 0), gridRect(1, 4))
+    const calendar = dashboardItem(296, "Small calendar", "calendar",
+        gridRect(0, 5, 3, 4), gridRect(0, 5, 3, 4), gridRect(0, 5, 2, 4), "event")
+    const { fixture, snapshot, writes } = editableDashboardFixture([table, shortcut, calendar])
+    fixture.libraryResponse = send => send({ items: Array.from({ length: 8 }, (_, index) => ({
+        id: id(900 + index), title: "Test row " + index, type: "note", tags: [],
+    })), has_more: false })
+    await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const ui = dashboardActions(browser)
+        const selector = item => `[data-container-id="${item.id}"]`
+        const warning = shown => waitFor(() => evaluate(shown =>
+            !!document.querySelector("[data-dashboard-repair]") === shown, shown), "layout warning visibility")
+        const height = () => evaluate(selector => document.querySelector(selector)?.offsetHeight, selector(table))
+        await ui.viewport(1200)
+        await command("Page.navigate", { url: new URL("/", libraryUrl).href })
+        await ui.breakpoint("desktop")
+        await ui.coordinate(shortcut.id, await ui.xAt(11, 12), 0)
+        await warning(false)
+        const offset = 1200 - await evaluate(() => document.querySelector("[data-dashboard-grid]").offsetWidth)
+        await ui.viewport(1220 + offset)
+        await warning(false)
+        assert.equal(await height(), 288)
+        await waitFor(() => evaluate(selector => {
+            const viewport = document.querySelector(selector + " [data-table-rows]")
+            if (!viewport) return false
+            const bounds = viewport.getBoundingClientRect()
+            return [...viewport.querySelectorAll("[role=row]")].filter(row => {
+                const rect = row.getBoundingClientRect()
+                return rect.top >= bounds.top && rect.bottom <= bounds.bottom
+            }).length >= 3
+        }, selector(table)), "three fully visible table rows")
+        await ui.viewport(1280 + offset)
+        await warning(true)
+        await waitFor(async () => await height() === 388, "proposed table height")
+        await ui.viewport(1220 + offset)
+        await warning(false)
+        await waitFor(async () => await height() === 288, "original table height")
+        await ui.viewport(1280 + offset)
+        await warning(true)
+        await waitFor(async () => await height() === 388, "deterministic table repair")
+        assert.equal(writes.length, 0)
+
+        await ui.click("Edit dashboard")
+        await ui.click("Cancel")
+        assert.equal(writes.length, 0)
+        await ui.click("Edit dashboard")
+        await ui.viewport(760)
+        await ui.breakpoint("tablet")
+        await ui.coordinate(shortcut.id, await ui.xAt(5, 6), 0)
+        await warning(true)
+        await waitFor(() => evaluate((single, calendar) => {
+            const root = document.querySelector(calendar)
+            const day = root?.querySelector("[data-calendar-day]")
+            const navigation = root?.querySelector('button[aria-label="Next month"]')
+            return day?.getBoundingClientRect().width >= 28 && !!navigation?.offsetWidth &&
+                root.getBoundingClientRect().width >= 280 &&
+                !!document.querySelector(single + ' [data-single-view="compact"]')
+        }, selector(shortcut), selector(calendar)), "compact tablet shortcut and usable calendar")
+        // Save from tablet. The mobile repair remains local until mobile is reviewed in an edit.
+        await ui.click("Save")
+        await ui.click("Edit dashboard")
+        assert.deepEqual(Object.keys(writes[0].input.expected_versions), ["desktop", "tablet"])
+        assert.deepEqual(snapshot.items[0].layout.mobile, gridRect(0, 0))
+        await ui.click("Cancel")
+        for (const viewport of [320, 575]) {
+            await ui.viewport(viewport)
+            await ui.breakpoint("mobile")
+            await warning(true)
+            await waitFor(() => evaluate((single, calendar) => {
+                const root = document.querySelector(calendar)
+                const day = root?.querySelector("[data-calendar-day]")
+                return day?.getBoundingClientRect().width >= 28 && root.offsetWidth >= Math.min(280, root.closest("[data-dashboard-grid]").offsetWidth) &&
+                    !!document.querySelector(single + ' [data-single-view="compact"]')
+            }, selector(shortcut), selector(calendar)), "mobile compact shortcut and calendar")
+        }
+        assert.equal(writes.length, 1)
+    })
+})
+
+test("Dashboard keeps the grid editable when a legacy tile has no valid placement in Chrome", {
+    skip: !executable, timeout: 75_000,
+}, async () => {
+    const blockers = Array.from({ length: 29 }, (_, index) => dashboardItem(700 + index, "Catalog " + index, "catalog",
+        gridRect(0, index * 103 + Math.min(index, 14), 12, 100), gridRect(0, index * 3, 3, 3),
+        gridRect(0, index * 3, 2, 3)))
+    const legacy = dashboardItem(729, "Unplaced table", "table", gridRect(14, 2801),
+        gridRect(0, 87, 3, 3), gridRect(0, 87, 2, 3))
+    const { fixture, writes } = editableDashboardFixture([...blockers, legacy])
+    await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const ui = dashboardActions(browser)
+        await ui.viewport(1200)
+        await command("Page.navigate", { url: new URL("/", libraryUrl).href })
+        await waitFor(() => evaluate(() => {
+            const grid = document.querySelector("[data-dashboard-grid]")
+            if (!grid) return false
+            grid.style.width = "12000px"
+            return true
+        }), "measure an unusually wide grid")
+        await ui.text("Some containers need a new position.")
+        await ui.click("Edit dashboard")
+        await ui.click("Find space")
+        await ui.text("No placement fits.")
+        assert.equal(await evaluate(() => [...document.querySelectorAll("[data-dashboard-scroll] button")]
+            .find(button => button.textContent.trim() === "Save")?.disabled), true)
+        const shrink = id => evaluate(id => document.querySelector('[data-container-id="' + id + '"] [data-dashboard-grip]')
+            .dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", shiftKey: true, bubbles: true })), id)
+        await shrink(blockers[0].id)
+        await waitFor(() => evaluate(id => document.querySelector('[data-container-id="' + id + '"]').offsetHeight === 9888,
+            blockers[0].id), "first row freed")
+        await shrink(blockers[0].id)
+        await ui.coordinate(legacy.id, await ui.xAt(11, 12), 9800)
+        assert.deepEqual(writes, [])
+        await ui.click("Save")
+        await ui.click("Edit dashboard")
+        assert.equal(writes.length, 1)
+        assert.deepEqual(writes[0].input.items.map(item => item.id), [blockers[0].id, legacy.id])
+    })
+})
+
+test("Dashboard minimum-width footer controls and layout gestures work with 30 tiles in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable", timeout: 75_000,
+}, async () => {
+    const views = [...Array(8).fill("table"), ...Array(8).fill("catalog"),
+        ...Array(7).fill("single"), ...Array(7).fill("calendar")]
+    const items = views.map((view, index) => {
+        const [desktop, tablet, mobile, height] = {
+            table: [3, 3, 2, 3], catalog: [3, 3, 2, 3], single: [2, 2, 1, 1], calendar: [4, 4, 2, 4],
+        }[view]
+        const y = index * 6
+        const type = view === "calendar" || view === "single" ? "event" : "note"
+        const item = dashboardItem(300 + index, view + " " + index, view,
+            gridRect(0, y, desktop, height), gridRect(0, y, tablet, height), gridRect(0, y, mobile, height), type)
+        if (view === "single") item.item_id = id(999)
+        if (view === "calendar") Object.assign(item, { filter_tags: [id(1)], filter_match: "any" })
+        return item
+    })
+    const { fixture, writes } = editableDashboardFixture(items)
+    let monthReads = 0
+    fixture.shortcutResponse = (send, route, url) => {
+        if (route === "/events/" + id(999)) {
+            send({ id: id(999), title: "Shared meeting", tags: [], timezone: "UTC", start_time: stamp })
+        } else if (route === "/events/" + id(999) + "/next-occurrence") send(null)
+        else if (route === "/events/occurrences") {
+            // Only the calendars use this filter. The global reminders have their own reads.
+            if (url.searchParams.get("tags") === id(1)) monthReads += 1
+            return false
+        } else return false
+        return true
+    }
+
+    await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const ui = dashboardActions(browser)
+        const tile = `[data-container-id="${items[0].id}"]`
+        const reads = route => fixture.requests.filter(request => request.method === "GET" && request.route === route).length
+        await ui.viewport(1400)
+        await command("Page.navigate", { url: new URL("/", libraryUrl).href })
+        await waitFor(() => evaluate(() =>
+            document.querySelectorAll("[data-container-id]").length === 30 &&
+            document.querySelectorAll("[data-single-state=ready]").length === 7 &&
+            document.querySelectorAll("[data-calendar-scroll] [role=grid]").length === 7 &&
+            document.querySelectorAll("[data-listing-scroll]").length === 23) && reads("/library") === 16 &&
+            reads("/events/" + id(999) + "/next-occurrence") >= 1 && monthReads >= 1,
+        "all Dashboard queries settled")
+        const observedRoutes = ["/containers/", "/library", "/events/" + id(999),
+            "/events/" + id(999) + "/next-occurrence"]
+        const initial = observedRoutes.map(reads)
+        assert.deepEqual(initial, [1, 16, 1, 1])
+        assert.equal(monthReads, 1)
+
+        await ui.click("Edit dashboard")
+        await ui.drag(items[0].id, items[0].id, { deltaY: 100 })
+        await ui.coordinate(items[0].id, 0, 100)
+        await ui.drag(items[0].id, items[0].id, { resize: true, deltaY: 100 })
+        await waitFor(() => evaluate(selector => document.querySelector(selector).offsetHeight === 388, tile), "resized table")
+        await ui.viewport(760)
+        await ui.breakpoint("tablet")
+        await ui.viewport(320)
+        await ui.breakpoint("mobile")
+        await ui.coordinate(items[0].id, 0, 0)
+        assert.deepEqual(observedRoutes.map(reads), initial)
+        assert.equal(monthReads, 1)
+        assert.deepEqual(writes, [])
+
+        await evaluate(selector => {
+            const field = document.querySelector(selector + ' input[aria-label="Search table 0"]')
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, "new filter")
+            field.dispatchEvent(new Event("input", { bubbles: true }))
+        }, tile)
+        const selector = tile + ' button[aria-label="Save filters"]'
+        const point = await waitFor(() => evaluate(selector => {
+            const button = document.querySelector(selector)
+            if (!button) return false
+            button.scrollIntoView({ block: "nearest" })
+            const { left, right, top, height } = button.getBoundingClientRect()
+            return { x: Math.floor(right - 2), y: Math.floor(top + height / 2),
+                reachable: [left + 2, right - 2].every(x => button.contains(document.elementFromPoint(x, top + height / 2))) }
+        }, selector), "minimum-width Save filters")
+        assert.equal(point.reachable, true)
+        await waitFor(() => reads("/library") === 17, "only the edited table refetches")
+        await command("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 })
+        await command("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: point.x, y: point.y }] })
+        await command("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+        await waitFor(() => writes.some(write => write.input?.filter_query === "new filter"), "save by touch")
+        await waitFor(() => evaluate(selector => !document.querySelector(selector), selector), "saved filters")
+        await ui.click("Cancel")
+    })
+})
 
 test("Dashboard editing swaps tiles, preserves breakpoints, and recovers interrupted saves in Chrome", {
     skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
@@ -556,7 +1023,7 @@ test("Dashboard editing swaps tiles, preserves breakpoints, and recovers interru
 }, async () => {
     const a = dashboardItem(71, "First tile", "single", gridRect(0, 0), gridRect(0, 1), gridRect(0, 0))
     const b = dashboardItem(72, "Second tile", "single", gridRect(2, 0), gridRect(2, 1), gridRect(1, 0))
-    const c = dashboardItem(73, "Wide tile", "table", gridRect(4, 0, 3, 2), gridRect(0, 4, 3, 2), gridRect(0, 5, 2, 2))
+    const c = dashboardItem(73, "Wide tile", "table", gridRect(4, 0, 4, 3), gridRect(0, 4, 3, 3), gridRect(0, 5, 2, 3))
     const { fixture, snapshot, writes, rotateVersions, applyLayout } = editableDashboardFixture([a, b, c])
     await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
         const { command, evaluate } = browser
@@ -567,11 +1034,11 @@ test("Dashboard editing swaps tiles, preserves breakpoints, and recovers interru
         await ui.breakpoint("desktop")
         await ui.coordinate(a.id, 0, 0)
         await ui.drag(a.id, b.id)
-        const desktopX = await ui.xAt(2, 8)
+        const desktopX = await ui.xAt(2, 12)
         await ui.coordinate(a.id, desktopX, 0)
         await ui.coordinate(b.id, 0, 0)
         await ui.drag(a.id, c.id)
-        await ui.text("That position is unavailable.")
+        await ui.toast("That position or size is unavailable.")
         await ui.coordinate(a.id, desktopX, 0)
         assert.equal(writes.length, 0)
 
@@ -582,7 +1049,7 @@ test("Dashboard editing swaps tiles, preserves breakpoints, and recovers interru
         await ui.coordinate(a.id, await ui.xAt(1, 2), 0)
         await ui.viewport(1250)
         await ui.breakpoint("desktop")
-        await ui.coordinate(a.id, await ui.xAt(2, 8), 0)
+        await ui.coordinate(a.id, await ui.xAt(2, 12), 0)
         await evaluate(() => document.querySelector('a[href="/library"]').click())
         await ui.text("Leave the Dashboard?")
         await ui.click("Stay", ui.dialog + " button")
@@ -593,7 +1060,7 @@ test("Dashboard editing swaps tiles, preserves breakpoints, and recovers interru
         await ui.click("Edit dashboard")
         await evaluate(id => document.querySelector('[data-container-id="' + id + '"] [data-dashboard-grip]').focus(), a.id)
         await command("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowRight", code: "ArrowRight" })
-        await ui.coordinate(a.id, await ui.xAt(1, 8), 0)
+        await ui.coordinate(a.id, await ui.xAt(1, 12), 0)
         await ui.drag(a.id, a.id, { resize: true, deltaY: 100 })
         await waitFor(() => evaluate(id =>
             Math.round(document.querySelector('[data-container-id="' + id + '"]').getBoundingClientRect().height) === 188, a.id),
@@ -611,11 +1078,12 @@ test("Dashboard editing swaps tiles, preserves breakpoints, and recovers interru
             send({ detail: { code: "layout_stale", breakpoint: "desktop" } }, 409)
         }
         await ui.click("Save")
-        await ui.text("Could not check the saved layout.")
+        await waitFor(() => evaluate(() => document.querySelector("[data-dashboard-recovery]")
+            ?.textContent.includes("Could not check the saved layout.")), "persistent layout recovery")
         await ui.coordinate(a.id, desktopX, 0)
         fixture.snapshotError = false
         await ui.click("Check saved layout")
-        await ui.text("The saved layout changed.")
+        await ui.toast("The saved layout changed.")
         await ui.coordinate(a.id, desktopX, 0)
         const reviewedVersion = snapshot.layout_versions.desktop
         fixture.layoutWrite = (_res, send) => {
@@ -626,7 +1094,7 @@ test("Dashboard editing swaps tiles, preserves breakpoints, and recovers interru
                 confirmed: [{ id: a.id, breakpoint: "desktop", phase: "temporary", rectangle }], uncertain: null } }, 503)
         }
         await ui.click("Save")
-        await ui.text("The save was interrupted.")
+        await ui.toast("The save was interrupted.")
         await ui.coordinate(a.id, desktopX, 0)
         const interruptedVersion = snapshot.layout_versions.desktop
         fixture.layoutWrite = (res, _send, batch) => {
@@ -637,6 +1105,8 @@ test("Dashboard editing swaps tiles, preserves breakpoints, and recovers interru
             res.write("{", () => res.destroy())
         }
         await ui.click("Save")
+        await ui.toast("Dashboard layout saved")
+        assert.equal(await evaluate(() => document.querySelector("[data-dashboard-recovery]")), null)
         await ui.click("Edit dashboard")
         await ui.coordinate(a.id, desktopX, 0)
         assert.equal(writes.length, 3)
@@ -659,7 +1129,7 @@ test("Dashboard saves settings separately and keeps immediate membership changes
     const table = dashboardItem(81, "Study table", "table", gridRect(0, 0, 3, 2),
         gridRect(0, 0, 3, 2), gridRect(0, 0, 2, 2))
     const single = dashboardItem(82, "Study shortcut", "single", gridRect(4, 0), gridRect(3, 0), gridRect(0, 3))
-    const { fixture, snapshot, writes } = editableDashboardFixture([table, single])
+    const { fixture, snapshot, writes, rotateVersions } = editableDashboardFixture([table, single])
     await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
         const { command, evaluate } = browser
         const ui = dashboardActions(browser)
@@ -681,7 +1151,14 @@ test("Dashboard saves settings separately and keeps immediate membership changes
             option.click()
             return true
         }), "existing tag")
+        fixture.settingsWrite = (_res, send) => send({ detail: "The settings could not be saved." }, 422)
         await ui.click("Save", dialogButtons)
+        await ui.toast("The settings could not be saved.")
+        assert.equal(await evaluate(() => document.querySelector('[role=dialog] input[maxlength="150"]').value),
+            "Updated table")
+        fixture.settingsWrite = null
+        await ui.click("Save", dialogButtons)
+        await ui.toast("Container settings saved")
         await ui.click("Settings for Updated table")
         await ui.select("Tag matching", "none")
         await ui.click("Save", dialogButtons)
@@ -704,6 +1181,13 @@ test("Dashboard saves settings separately and keeps immediate membership changes
         await ui.select("Item type", "event")
         assert.deepEqual(await evaluate(() => [...document.querySelectorAll('[role=dialog] select')]
             .at(-1).querySelectorAll('option').length), 2)
+        rotateVersions(["tablet"])
+        await evaluate(() => document.querySelector("[role=dialog] form").requestSubmit())
+        await ui.toast("The dashboard layout changed.")
+        assert.equal(await evaluate(() => document.querySelector('[role=dialog] input[maxlength="150"]').value),
+            "Events calendar")
+        assert.equal(writes.filter(write => write.method === "POST").length, 1)
+        const retryVersions = { ...snapshot.layout_versions }
         fixture.addWrite = (_res, send, next) => send({
             detail: `Could not confirm container creation. Reload before retrying (ID: ${next.id}).`,
         }, 503)
@@ -713,7 +1197,14 @@ test("Dashboard saves settings separately and keeps immediate membership changes
             form.requestSubmit()
             form.requestSubmit()
         })
-        await ui.text("Container added.")
+        await ui.toast("Container added")
+        await waitFor(() => evaluate(() => {
+            const active = [...document.querySelectorAll('[data-slot="toast"]:not([data-ending-style])')]
+                .find(node => node.querySelector('[data-slot="toast-title"]')?.textContent === "Container added")
+            const bounds = active?.getBoundingClientRect()
+            const dock = document.querySelector(".dashboard-dock").getBoundingClientRect()
+            return bounds && bounds.bottom < dock.top
+        }), "mobile toast clears the editing controls")
         await ui.click("Cancel")
         await ui.click("Settings for Events calendar")
         assert.equal(await evaluate(() => document.querySelector('[role=dialog] input[aria-label="Search tags"]') !== null), true)
@@ -724,15 +1215,21 @@ test("Dashboard saves settings separately and keeps immediate membership changes
         await ui.click("Remove Study shortcut")
         await ui.text("Its displayed items will be kept.")
         await ui.click("Remove container", dialogButtons)
-        await ui.text("Container removed.")
+        await ui.toast("Container removed")
         await ui.click("Cancel")
         assert.deepEqual(snapshot.items.map(item => item.title), ["Updated table", "Events calendar"])
         assert.deepEqual(writes.map(write => write.input), [
             { title: "Updated table", filter_tags: [id(33)], filter_match: "any", sort: "tags" },
+            { title: "Updated table", filter_tags: [id(33)], filter_match: "any", sort: "tags" },
             { filter_tags: [], filter_match: "none" },
             { item_id: id(1000) },
             { item_id: null },
-            { title: "Events calendar", type: "event", view: "calendar" },
+            { title: "Events calendar", type: "event", view: "calendar",
+                layout: { desktop: gridRect(0, 3, 4, 4), tablet: gridRect(0, 3, 3, 4), mobile: gridRect(0, 4, 2, 4) },
+                expected_versions: layoutVersions },
+            { title: "Events calendar", type: "event", view: "calendar",
+                layout: { desktop: gridRect(0, 3, 4, 4), tablet: gridRect(0, 3, 3, 4), mobile: gridRect(0, 4, 2, 4) },
+                expected_versions: retryVersions },
             null,
         ])
 
@@ -878,14 +1375,14 @@ test("Dashboard tables keep paging, scroll and selection across widths and seed 
     skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable", timeout: 75_000,
 }, async () => {
     const make = (number, title, type, y, tag) => ({
-        ...dashboardItem(number, title, "table", gridRect(0, y, 3, 2), gridRect(0, y, 3, 2),
-            gridRect(0, y, 2, 2), type),
+        ...dashboardItem(number, title, "table", gridRect(0, y, 4, 3), gridRect(0, y, 3, 3),
+            gridRect(0, y, 2, 3), type),
         filter_tags: [id(tag)], filter_match: "any",
     })
     const first = make(84, "First notes", "note", 0, 1)
-    const second = make(85, "Other notes", "note", 3, 2)
-    const files = make(86, "Files table", "file", 5, 1)
-    const forms = make(87, "Forms table", "form", 7, 1)
+    const second = make(85, "Other notes", "note", 4, 2)
+    const files = make(86, "Files table", "file", 7, 1)
+    const forms = make(87, "Forms table", "form", 10, 1)
     const { fixture } = editableDashboardFixture([first, second, files, forms])
     const reads = []
     const rows = Array.from({ length: 42 }, (_, index) => ({
@@ -938,13 +1435,13 @@ test("Dashboard tables keep paging, scroll and selection across widths and seed 
         await within("42 selected")
         await waitFor(async () => await visibleTagCount() === 1, "one visible tag badge")
         assert.ok(await evaluate(selector => document.querySelector(selector + " [data-table-rows]").scrollTop, selector) >= previous - 2)
-        await ui.viewport(1700)
+        await ui.viewport(1800)
         await ui.breakpoint("desktop")
         await waitFor(async () => await visibleTagCount() === 3, "three visible tag badges")
         await within("42 selected")
         await ui.click("Edit dashboard")
         await ui.drag(first.id, first.id, { resize: true, deltaY: 100 })
-        await waitFor(() => evaluate(selector => Math.round(document.querySelector(selector).getBoundingClientRect().height) === 288,
+        await waitFor(() => evaluate(selector => Math.round(document.querySelector(selector).getBoundingClientRect().height) === 388,
             selector), "table resized")
         await within("42 selected")
         await ui.click("Cancel", "[data-dashboard-scroll] button")
@@ -1307,8 +1804,8 @@ test("Dashboard single shortcuts adapt to tile dimensions and load only their ne
     })
     const note = make(151, "Pinned note", "note", gridRect(0, 0), gridRect(0, 0), gridRect(0, 0))
     const file = make(152, "Pinned file", "file", gridRect(1, 0, 1, 2), gridRect(1, 0, 1, 2), gridRect(1, 0, 1, 2))
-    const form = make(153, "Pinned form", "form", gridRect(2, 0, 2), gridRect(2, 0, 2), gridRect(0, 2, 2))
-    const event = make(154, "Pinned event", "event", gridRect(4, 0, 2, 2), gridRect(2, 2, 2, 2), gridRect(0, 3, 2, 2))
+    const form = make(153, "Pinned form", "form", gridRect(2, 0, 3), gridRect(2, 0, 2), gridRect(0, 2, 2))
+    const event = make(154, "Pinned event", "event", gridRect(5, 0, 3, 2), gridRect(2, 2, 2, 2), gridRect(0, 3, 2, 2))
     const { fixture, snapshot } = editableDashboardFixture([note, file, form, event])
     fixture.tags[0].color = "#fbf6ed"
     fixture.tags[1].color = "#141414"
@@ -1488,7 +1985,7 @@ test("Dashboard single selection, replacement and deletion preserve layout edits
     skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable", timeout: 75_000,
 }, async () => {
     const tile = dashboardItem(155, "Focus shortcut", "single",
-        gridRect(0, 0, 2), gridRect(0, 0, 2), gridRect(0, 0, 2))
+        gridRect(0, 0, 3), gridRect(0, 0, 2), gridRect(0, 0, 2))
     const { fixture, snapshot, writes } = editableDashboardFixture([tile])
     const old = { id: id(655), type: "note", title: "Original item", tags: [], content: "Original content" }
     const replacement = { id: id(656), type: "note", title: "Replacement item", tags: [],
@@ -1539,7 +2036,7 @@ test("Dashboard single selection, replacement and deletion preserve layout edits
         await ui.click("Edit dashboard")
         await evaluate(selector => document.querySelector(selector + " [data-dashboard-grip]").focus(), selector)
         await command("Input.dispatchKeyEvent", { type: "keyDown", code: "ArrowRight", key: "ArrowRight" })
-        const moved = await ui.xAt(1, 8)
+        const moved = await ui.xAt(1, 12)
         await ui.coordinate(tile.id, moved, 0)
         await ui.click("Open note Replacement item", selector + " button")
         await ui.text("Fresh replacement body")
@@ -1700,7 +2197,9 @@ test("Dashboard calendars page month data, preview independent filters and open 
         assert.ok(calendarReads.some(read => read.start === Date.parse("2026-02-28T23:00:00Z") &&
             read.end === Date.parse("2026-03-31T22:00:00Z") && read.cursor === 4))
         assert.equal(await evaluate(selector => document.querySelectorAll(selector + " tbody tr").length, tile(first)), 6)
-        assert.equal(await evaluate(selector => document.querySelector(selector + " thead th").getAttribute("aria-label"), tile(first)), "Monday")
+        const { nodes } = await command("Accessibility.getFullAXTree")
+        const headings = nodes.filter(node => node.role?.value === "columnheader").map(node => node.name?.value)
+        assert.deepEqual(headings.slice(0, 7), ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"])
         await waitFor(() => evaluate(selector => !!document.querySelector(selector + ' [data-calendar-presentation="expanded"]'),
             tile(first)), "expanded on a wide, tall tile")
         await waitFor(() => evaluate(selector => {

@@ -9,7 +9,7 @@ from pymongo.errors import AutoReconnect
 
 from core.container_layout import overlaps
 from core.container_layout_migration import SavedLayout, _plan_breakpoint, migrate_layouts
-from models.container import GRID_COLUMNS, ContainerDB
+from models.container import BREAKPOINTS, ContainerDB
 from test_containers import stored_container
 
 
@@ -108,4 +108,4 @@ class LayoutMigrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await migrate_layouts(self.collection, apply=True))["moves"], 1)
         final = ContainerDB.model_validate(await self.collection.find_one({"_id": overflow["_id"]}))
         self.assertEqual(final.layout.desktop.y, 0)
-        self.assertEqual(set(final.layout.model_dump()), set(GRID_COLUMNS))
+        self.assertEqual(set(final.layout.model_dump()), set(BREAKPOINTS))

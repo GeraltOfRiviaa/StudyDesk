@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react"
+import { useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import {
     containerFailure, createContainer, deleteContainer, fetchContainer, fetchContainers, patchContainer, saveContainerLayouts,
@@ -8,7 +8,10 @@ import { containersKey } from "@/hooks/useContainers"
 import {
     changeDraft, dashboardDraft, dismissLayoutConflict, draftConflicts, draftItems, layoutBatch, rebaseDashboardDraft,
 } from "@/lib/dashboardDraft"
-import { MAX_CONTAINERS_PER_USER, sameRectangle } from "@/lib/dashboardLayout"
+import {
+    DASHBOARD_COLUMNS, DEFAULT_GRID_WIDTH, MAX_CONTAINERS_PER_USER, dashboardBreakpoint,
+    initialDashboardLayout, previewDashboardLayout, sameRectangle,
+} from "@/lib/dashboardLayout"
 import { containerSettings, hasFilterDraft, settingsConflict, settingsMatch, settingsPatch, withoutUnavailableTags } from "@/lib/dashboardSettings"
 import { toast } from "@/lib/toast"
 
@@ -28,14 +31,27 @@ function savedContainer(result, id) {
     return result
 }
 
-export function useDashboardEditor(session, snapshot) {
+export function useDashboardEditor(session, snapshot, width) {
     const [draft, setDraft] = useState(null)
-    const [notice, setNotice] = useState("")
     const [pending, setPending] = useState(null)
     const [partial, setPartial] = useState(false)
     const [working, setWorking] = useState(false)
     const locked = useRef(false)
+    const activeNotifications = useRef(new Set())
     const lifetime = useRef(null)
+    const measuredWidths = useRef({})
+    const reviewedWidths = useRef({})
+    const activeBreakpoint = useRef(null)
+    const breakpoint = dashboardBreakpoint(width)
+    const editing = !!draft
+
+    // Inactive breakpoints use the width the user actually saw during this edit.
+    useLayoutEffect(() => {
+        if (!width) return
+        activeBreakpoint.current = breakpoint
+        measuredWidths.current[breakpoint] = width
+        if (editing) reviewedWidths.current[breakpoint] = width
+    }, [width, breakpoint, editing])
     const queryClient = useQueryClient()
     const queryKey = containersKey(session)
     const mutation = useMutation({
@@ -52,12 +68,25 @@ export function useDashboardEditor(session, snapshot) {
         return () => controller.abort()
     }, [])
 
+    const items = useMemo(() => draft ? draftItems(draft) : snapshot?.items, [draft, snapshot])
+    const preview = useMemo(() => width && items
+        ? previewDashboardLayout(items, breakpoint, width, draft?.changes[breakpoint])
+        : null, [breakpoint, draft, items, width])
     const batch = draft && layoutBatch(draft)
     const conflicts = draft ? draftConflicts(draft) : []
     const dirty = Boolean(batch?.items.length || conflicts.length || pending)
 
     function live(signal = lifetime.current) {
         return !session.signal.aborted && signal && !signal.aborted
+    }
+
+    function notify(title, type, description) {
+        const active = activeNotifications.current
+        const key = JSON.stringify([title, type, description])
+        if (active.has(key)) return
+        // Repeated blocked input or retries can produce the same message before it closes.
+        active.add(key)
+        toast.add({ title, type, description, onClose: () => active.delete(key) })
     }
 
     async function run(task) {
@@ -69,10 +98,7 @@ export function useDashboardEditor(session, snapshot) {
         try {
             return await task(signal)
         } catch {
-            if (!signal.aborted) {
-                toast.add({ title: "Could not complete the Dashboard operation", type: "error" })
-                return { message: "Could not complete the Dashboard operation." }
-            }
+            if (!signal.aborted) notify("Could not complete the Dashboard operation.", "error")
         } finally {
             locked.current = false
             if (!signal.aborted) setWorking(false)
@@ -92,11 +118,62 @@ export function useDashboardEditor(session, snapshot) {
     }
 
     function finishLayout() {
+        reviewedWidths.current = {}
         setDraft(null)
         setPending(null)
         setPartial(false)
-        setNotice("")
-        toast.add({ title: "Dashboard layout saved", type: "success" })
+        notify("Dashboard layout saved", "success")
+    }
+
+    function previewAt(point, pointWidth) {
+        return point === breakpoint && pointWidth === width && preview ? preview
+            : previewDashboardLayout(items, point, pointWidth, draft?.changes[point])
+    }
+
+    function reviewedDraft() {
+        let submitted = draft
+        for (const point of Object.keys(DASHBOARD_COLUMNS)) {
+            const pointWidth = reviewedWidths.current[point]
+            if (!pointWidth) {
+                if (Object.keys(draft.changes[point] ?? {}).length) return { revisit: point }
+                continue
+            }
+            const result = previewAt(point, pointWidth)
+            if (result.unplaced.length) return { unplaced: point }
+            submitted = changeDraft(submitted, point, result.repairs)
+        }
+        return { submitted }
+    }
+
+    function rebaseReviewed(previous, latest, submitted, interruption, removedId) {
+        const rebased = rebaseDashboardDraft(submitted, latest, interruption, removedId)
+        for (const point of Object.keys(DASHBOARD_COLUMNS)) {
+            // Generated repairs are recomputed from the readback. The submitted
+            // batch is still used during rebase to recognize both sides of a swap.
+            for (const id of Object.keys(submitted.changes[point] ?? {})) {
+                if (previous.changes[point]?.[id] || previous.conflicts[point]?.[id]) continue
+                delete rebased.changes[point][id]
+                delete rebased.conflicts[point][id]
+            }
+        }
+        return rebased
+    }
+
+    function requireReviewForInactiveChanges(latest, uncertainPoints = {}) {
+        for (const point of Object.keys(reviewedWidths.current)) {
+            if (point !== activeBreakpoint.current &&
+                (uncertainPoints[point] || latest.layout_versions[point] !== draft.base.layout_versions[point])) {
+                delete reviewedWidths.current[point]
+            }
+        }
+    }
+
+    function rebaseMembership(latest, removedId) {
+        let submitted = draft
+        for (const [point, pointWidth] of Object.entries(reviewedWidths.current)) {
+            submitted = changeDraft(submitted, point, previewAt(point, pointWidth).repairs)
+        }
+        setDraft(rebaseReviewed(draft, latest, submitted, undefined, removedId))
     }
 
     async function reviewLayout(recovery, signal) {
@@ -108,29 +185,40 @@ export function useDashboardEditor(session, snapshot) {
                 finishLayout()
                 return
             }
-            setDraft(rebaseDashboardDraft(draft, latest, recovery.interruption))
+            requireReviewForInactiveChanges(latest, recovery.mayHaveWritten ? recovery.batch.expected_versions : {})
+            setDraft(rebaseReviewed(draft, latest, recovery.submitted, recovery.interruption))
             setPending(null)
-            setNotice(recovery.mayHaveWritten
-                ? "The save was interrupted. Review the current layout and save any remaining changes."
-                : "The saved layout changed. Review your draft and save again.")
+            if (recovery.mayHaveWritten) {
+                notify("The save was interrupted.", "warning", "Review the current layout and save any remaining changes.")
+            } else {
+                notify("The saved layout changed.", "warning", "Review your draft and save again.")
+            }
         } catch {
-            if (!signal.aborted) setNotice("Could not check the saved layout. Your draft is still available.")
+            if (!signal.aborted) {
+                setPending({ ...recovery, message: "Could not check the saved layout. Your draft is still available." })
+            }
         }
     }
 
     function save() {
         if (!draft || pending || conflicts.length || locked.current) return
-        if (!batch.items.length) {
+        const { submitted, revisit, unplaced } = reviewedDraft()
+        if (!submitted) {
+            notify(revisit ? `Review the ${revisit} layout before saving its edits.`
+                : `Place or remove the remaining containers in the ${unplaced} layout before saving.`, "warning")
+            return
+        }
+        const submittedBatch = layoutBatch(submitted)
+        if (!submittedBatch.items.length) {
             setDraft(null)
             setPartial(false)
-            setNotice("")
             return
         }
         return run(async signal => {
             try {
-                const saved = await mutation.mutateAsync(writeSignal => saveContainerLayouts(batch, writeSignal))
+                const saved = await mutation.mutateAsync(writeSignal => saveContainerLayouts(submittedBatch, writeSignal))
                 signal.throwIfAborted()
-                if (!savedBatch(saved, batch)) throw new Error("Unexpected saved layout")
+                if (!savedBatch(saved, submittedBatch)) throw new Error("Unexpected saved layout")
                 await publish(saved, signal)
                 finishLayout()
             } catch (error) {
@@ -138,10 +226,10 @@ export function useDashboardEditor(session, snapshot) {
                 const failure = await containerFailure(error)
                 signal.throwIfAborted()
                 if (failure.uncertain || failure.status === 404 || failure.detail?.code === "layout_stale") {
-                    await reviewLayout({ kind: "layout", batch, interruption: interrupted(failure.detail),
+                    await reviewLayout({ kind: "layout", batch: submittedBatch, submitted, interruption: interrupted(failure.detail),
                         mayHaveWritten: failure.uncertain }, signal)
                 } else {
-                    setNotice(failure.message ?? "Could not save this layout.")
+                    notify(failure.message ?? "Could not save this layout.", "error")
                 }
             }
         })
@@ -153,23 +241,21 @@ export function useDashboardEditor(session, snapshot) {
             const found = latest.items.some(item => item.id === operation.id)
             const verified = operation.kind === "add" ? found : !found
             const removedId = operation.kind === "remove" && verified ? operation.id : undefined
-            setDraft(previous => previous && rebaseDashboardDraft(previous, latest, undefined, removedId))
+            rebaseMembership(latest, removedId)
             if (verified) {
                 setPending(null)
-                setNotice(operation.kind === "add" ? "Container added." : "Container removed. Its displayed items were kept.")
-                toast.add({ title: operation.kind === "add" ? "Container added" : "Container removed", type: "success" })
+                if (operation.kind === "add") notify("Container added", "success")
+                else notify("Container removed", "success", "Its displayed items were kept.")
             } else {
-                setPending({ ...operation, reviewed: true })
-                setNotice(operation.kind === "add"
+                setPending({ ...operation, reviewed: true, message: operation.kind === "add"
                     ? "The Add could not be verified. Review the current containers before starting a new Add."
-                    : "The container is still present. Check again or review the Dashboard before retrying.")
+                    : "The container is still present. Check again or review the Dashboard before retrying." })
             }
         } catch {
             if (signal.aborted) return
-            setPending(operation)
-            setNotice(operation.acknowledged
-                ? "Your change was saved. Reload the Dashboard to continue editing."
-                : "Could not verify the change. Check the saved Dashboard before continuing.")
+            setPending({ ...operation, message: operation.acknowledged
+                ? "Your change was saved. Check the saved Dashboard to continue editing."
+                : "Could not verify the change. Check the saved Dashboard before continuing." })
         }
     }
 
@@ -179,8 +265,18 @@ export function useDashboardEditor(session, snapshot) {
             const operation = { kind, id: kind === "remove" ? input : undefined }
             try {
                 if (kind === "add") {
+                    const visibleDrafts = Object.fromEntries(Object.keys(DASHBOARD_COLUMNS).map(point => [
+                        point, previewAt(point, measuredWidths.current[point] ?? DEFAULT_GRID_WIDTH[point]).items,
+                    ]))
+                    const { layout, blocked } = initialDashboardLayout(input.view, draft.base.items,
+                        visibleDrafts, measuredWidths.current)
+                    if (blocked) {
+                        notify(`No space for this container in the ${blocked} layout.`, "error")
+                        return
+                    }
+                    const payload = { ...input, layout, expected_versions: draft.base.layout_versions }
                     const created = savedContainer(await mutation.mutateAsync(writeSignal =>
-                        createContainer(input, writeSignal)))
+                        createContainer(payload, writeSignal)))
                     operation.id = created.id
                 } else {
                     const deleted = await mutation.mutateAsync(writeSignal => deleteContainer(input, writeSignal))
@@ -193,9 +289,13 @@ export function useDashboardEditor(session, snapshot) {
                 if (!failure.uncertain && !(kind === "remove" && failure.status === 404)) {
                     if (failure.status === 409) {
                         const latest = await readSnapshot(signal).catch(() => null)
-                        if (latest) setDraft(previous => previous && rebaseDashboardDraft(previous, latest))
+                        if (latest) {
+                            rebaseMembership(latest)
+                            requireReviewForInactiveChanges(latest)
+                        }
                     }
-                    return { message: failure.message ?? "Could not change the Dashboard containers." }
+                    if (!signal.aborted) notify(failure.message ?? "Could not change the Dashboard containers.", "error")
+                    return
                 }
                 if (kind === "add") {
                     // This error identifies the insert from this request. A generic pending ID
@@ -266,13 +366,17 @@ export function useDashboardEditor(session, snapshot) {
                 }
                 if (failure.status === 404) {
                     const latest = await readSnapshot(signal).catch(() => null)
-                    if (latest) setDraft(previous => previous && rebaseDashboardDraft(previous, latest))
-                    if (!signal.aborted) setNotice("This container was removed.")
+                    if (latest && draft) rebaseMembership(latest)
+                    if (!signal.aborted) notify("This container was removed.", "warning")
                     return { close: true }
                 }
-                if (!dispatched && !checkOnly) return { message: failure.message ?? "Could not load the saved settings." }
+                if (!dispatched && !checkOnly) {
+                    notify(failure.message ?? "Could not load the saved settings.", "error")
+                    return
+                }
                 if (!failure.uncertain && failure.status !== 409) {
-                    return { message: failure.message ?? "Could not save these settings." }
+                    notify(failure.message ?? "Could not save these settings.", "error")
+                    return
                 }
                 saved = await read().catch(() => null)
                 signal.throwIfAborted()
@@ -283,23 +387,30 @@ export function useDashboardEditor(session, snapshot) {
                 }
             }
             await updateMetadata(saved, signal)
-            toast.add({ title: "Container settings saved", type: "success" })
+            notify("Container settings saved", "success")
             return { close: true }
         })
     }
 
     return {
-        editing: !!draft, items: draft ? draftItems(draft) : snapshot?.items, working, dirty, partial, conflicts, pending, notice,
-        start: () => { if (snapshot && !locked.current) { setDraft(dashboardDraft(snapshot)); setNotice("") } },
+        editing, items, preview, breakpoint, working, dirty, partial, conflicts, pending,
+        start: () => {
+            if (snapshot && !locked.current) {
+                reviewedWidths.current = width ? { [breakpoint]: width } : {}
+                setDraft(dashboardDraft(snapshot))
+            }
+        },
         cancel: () => {
             if (locked.current) return
             if (pending) void queryClient.invalidateQueries({ queryKey, exact: true })
-            setDraft(null); setPending(null); setPartial(false); setNotice("")
+            reviewedWidths.current = {}
+            setDraft(null); setPending(null); setPartial(false)
         },
         move: (point, rectangles) => { if (!locked.current && !pending) setDraft(previous => previous && changeDraft(previous, point, rectangles)) },
         dismiss: (point, id) => setDraft(previous => previous && dismissLayoutConflict(previous, point, id)),
         review: () => pending && run(signal => pending.kind === "layout" ? reviewLayout(pending, signal) : reviewMembership(pending, signal)),
-        acknowledgeReview: () => { if (pending?.reviewed && !locked.current) { setPending(null); setNotice("") } },
+        acknowledgeReview: () => { if (pending?.reviewed && !locked.current) setPending(null) },
+        rejectPlacement: () => notify("That position or size is unavailable.", "warning"),
         save, add: data => membership("add", data), remove: id => membership("remove", id), settings,
     }
 }

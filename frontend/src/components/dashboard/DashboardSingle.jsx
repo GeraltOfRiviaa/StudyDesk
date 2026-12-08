@@ -34,13 +34,14 @@ function SingleSummary({ type, detail, summary, occurrenceExpired, id }) {
     return <span id={id} className="block min-w-0 truncate text-xs">{content}</span>
 }
 
-export function DashboardSingle({ item, actions, editing, disabled, onSettings }) {
-    const [expanded, setExpanded] = useState(false)
+export function DashboardSingle({ item, compact, actions, editing, disabled, onSettings }) {
+    const [fitsSummary, setFitsSummary] = useState(false)
+    const expanded = !compact && fitsSummary
     const measure = useCallback(node => {
         if (!node) return
         // Grid units vary in physical width between breakpoints and when the page is resized.
         const observer = new ResizeObserver(([entry]) => {
-            setExpanded(entry.contentRect.width >= 208 && entry.contentRect.height >= 80)
+            setFitsSummary(entry.contentRect.width >= 208 && entry.contentRect.height >= 80)
         })
         observer.observe(node)
         return () => observer.disconnect()
@@ -75,7 +76,7 @@ export function DashboardSingle({ item, actions, editing, disabled, onSettings }
                             <span title={data.title} className={`block w-full truncate font-semibold ${editing ? "pr-24" : "pr-8"}`}>
                                 {data.title}
                             </span>
-                            <span className={summaryError ? "pr-7" : undefined}>
+                            <span className={summaryError ? (editing ? "pr-14" : "pr-7") : undefined}>
                                 <SingleSummary type={type} detail={data} summary={summary}
                                     occurrenceExpired={occurrenceExpired} id={descriptionId} />
                             </span>
@@ -113,7 +114,7 @@ export function DashboardSingle({ item, actions, editing, disabled, onSettings }
                 </div>
             )}
             {summaryError && (
-                <Button type="button" size="icon-xs" variant="secondary" className="absolute right-1 bottom-1"
+                <Button type="button" size="icon-xs" variant="secondary" data-single-summary-retry className="absolute right-1 bottom-1"
                     aria-label="Retry item summary" disabled={summary.isFetching}
                     onClick={() => summary.refetch({ cancelRefetch: false })}>
                     <RotateCw aria-hidden="true" />

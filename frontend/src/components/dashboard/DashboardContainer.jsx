@@ -43,7 +43,7 @@ function CalendarView({ item, actions, slot }) {
 
 const views = { table: TableView, catalog: CatalogView, single: DashboardSingle, calendar: CalendarView }
 
-export function DashboardContainer({ item, editing, disabled, grip, onSettings, onRemove, slot, initialTagIds }) {
+export function DashboardContainer({ item, breakpoint, editing, disabled, grip, onSettings, onRemove, slot, initialTagIds }) {
     const View = views[item.view]
     const { openItem } = useItemModal()
     const actions = (
@@ -73,5 +73,6 @@ export function DashboardContainer({ item, editing, disabled, grip, onSettings, 
             )}
         </div>
     )
-    return <View item={item} actions={actions} slot={slot} editing={editing} disabled={disabled} onSettings={onSettings} />
+    const { w, h } = item.layout[breakpoint]
+    return <View item={item} compact={w === 1 && h === 1} actions={actions} slot={slot} editing={editing} disabled={disabled} onSettings={onSettings} />
 }

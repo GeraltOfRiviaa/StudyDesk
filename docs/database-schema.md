@@ -261,14 +261,9 @@ Each entry under `containers.layout` (`desktop`, `tablet`, `mobile`) is an indep
 | `w` | int | Width |
 | `h` | int | Height |
 
-| Minimum width × height | Desktop · 8 columns | Tablet · 4 columns | Mobile · 2 columns |
-|---|---:|---:|---:|
-| Table | 3 × 2 | 3 × 2 | 2 × 2 |
-| Catalog | 2 × 2 | 2 × 2 | 2 × 2 |
-| Single | 1 × 1 | 1 × 1 | 1 × 1 |
-| Calendar | 4 × 4 | 4 × 4 | 2 × 4 |
+The API requires strict integers, nonnegative coordinates, positive dimensions, a maximum height of 900 units, and right and bottom edges at or below 27,000. Layout writes check collisions within each breakpoint for the current owner. Creation requires all three rectangles and their current version tokens. A layout patch replaces the submitted rectangles and preserves omitted breakpoints.
 
-A rectangle must fit horizontally within its breakpoint. Single view is capped at 2 × 2. Other views have a 100-unit height limit, and every rectangle must satisfy `y + h <= 3000`. A layout patch replaces each supplied rectangle and preserves omitted breakpoints. Deployments with layouts saved under the former limits can use the [offline Dashboard layout migration](dashboard-v1-progress.md#offline-layout-migration).
+Dashboard renders 12 desktop, 6 tablet, and 2 mobile columns. The frontend applies view-specific pixel sizing, a 100-unit tile height limit, and a 3,000-row editing limit. Saved rectangles that exceed presentation limits remain readable and require explicit Save to persist a proposed repair. CP10.1 requires no schema migration.
 
 ## Relationships
 

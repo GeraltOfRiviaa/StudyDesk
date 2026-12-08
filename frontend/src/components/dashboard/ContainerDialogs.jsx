@@ -52,13 +52,11 @@ export function CreateContainerDialog({ working, trigger, onClose, onAdd }) {
     const [title, setTitle] = useState("")
     const [type, setType] = useState("note")
     const [view, setView] = useState("table")
-    const [message, setMessage] = useState("")
     async function submit(event) {
         event.preventDefault()
         if (working || !title.trim()) return
         const result = await onAdd({ title: title.trim(), type, view })
         if (result?.close) onClose()
-        else if (result?.message) setMessage(result.message)
     }
 
     return (
@@ -77,7 +75,6 @@ export function CreateContainerDialog({ working, trigger, onClose, onAdd }) {
                     <SelectField label="View" value={view} onChange={setView}
                         options={containerViews(type).map(value => ({ value, label: VIEW_LABELS[value] }))} />
                 </fieldset>
-                {message && <p role="alert" className="text-destructive">{message}</p>}
                 <DialogFooter>
                     <Button type="button" variant="outline" onClick={onClose} disabled={working}>Cancel</Button>
                     <Button type="submit" disabled={working || !title.trim()}>{working ? "Adding…" : "Add container"}</Button>
@@ -88,17 +85,14 @@ export function CreateContainerDialog({ working, trigger, onClose, onAdd }) {
 }
 
 export function RemoveContainerDialog({ item, working, trigger, onClose, onRemove }) {
-    const [message, setMessage] = useState("")
     async function remove() {
         const result = await onRemove(item.id)
         if (result?.close) onClose()
-        else if (result?.message) setMessage(result.message)
     }
 
     return (
         <ContainerDialog title="Remove container?" description={`Remove “${item.title}” from the Dashboard? Its displayed items will be kept.`}
             working={working} trigger={trigger} onClose={onClose}>
-            {message && <p role="alert" className="text-destructive">{message}</p>}
             <DialogFooter>
                 <Button type="button" variant="outline" onClick={onClose} disabled={working}>Cancel</Button>
                 <Button type="button" variant="destructive" onClick={remove} disabled={working}>
