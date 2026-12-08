@@ -242,7 +242,9 @@ The note and Library tag pickers search all pages. Filters apply as selections c
 
 A protected API response with HTTP 401 triggers a shared session check. Confirmed expiration clears private state and redirects to Login. A temporary check failure offers Retry when the account is unknown and preserves the current view for a verified account. The server authorizes requests independently. Session teardown is local to the tab that observes it. A write already sent may finish on the server after its modal closes or the browser cancels it.
 
-Run `node --test tests/*.test.js` from `frontend`. Set `STUDYDESK_TEST_CHROME` to an installed Chromium executable to include the browser regression. It uses a temporary profile and a local mock API.
+Run `node --test tests/*.test.js` from `frontend`. Set `STUDYDESK_TEST_CHROME` to an installed Chromium executable to run the browser regressions. They use temporary profiles and a local mock API. Run `npm run lint` and `npm run build` for the frontend release checks.
+
+For Dashboard release verification, open the production build in Chromium against FastAPI with disposable MongoDB and an isolated uploads root. Verify the four views, independent layouts, interrupted saves, and persistence with disposable accounts. [Dashboard V1 verification](docs/dashboard-v1-progress.md#cp11--final-verification-and-documentation)
 
 For live Forms verification, run the current API against a fresh MongoDB instance and temporary upload storage. Build the frontend with `VITE_API_URL` pointing to that API and add the exact frontend origin to `FRONTEND_ORIGINS`. Use disposable accounts to exercise the lifecycle through the browser and API. For a history pagination check, complete at least 101 attempts on one form to cross the frontend's 100-item fetch size. The frontend test suite and live checks cover different failure modes, so run both for a release check.
 
@@ -277,7 +279,7 @@ b2C8Rr6hs
 
 ## Project status
 
-The app supports password authentication, the Library, Notes, Files, Forms, Events, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. In the Library, Files support upload, preview, and download. Forms support question editing, timed and untimed tests, detailed results, attempt history, statistics, and result resets. Events support recurrence, exclusions, and in-app reminders. The Dashboard displays saved containers in a responsive grid. Dashboard editing, item content in the four container views, and Google sign-in are planned. See the [Dashboard checkpoint log](docs/dashboard-v1-progress.md), [Events API](docs/Database%20Queries.md#events), [audit reconciliation](docs/technical-audit-reconciliation.md), and [progress journal](docs/progress.md).
+The app supports password authentication, the Library, Notes, Files, Forms, Events, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. Files support upload, preview, and download. Forms support question editing, timed and untimed tests, detailed results, attempt history, statistics, and result resets. Events support recurrence, exclusions, and in-app reminders. Dashboard V1 supports saved, editable Table, Catalog, Calendar, and Single containers. Google sign-in is deferred. [Dashboard checkpoint log](docs/dashboard-v1-progress.md) · [API documentation](docs/Database%20Queries.md) · [Audit reconciliation](docs/technical-audit-reconciliation.md)
 
 
 
@@ -314,18 +316,18 @@ A **modular dashboard web app** where students add resizable containers for note
 ##  Note
 Notes are markdown documents editable directly in the app
 ## Archive
-Files are available in the Library, where you can upload JPEG, PNG, and PDF files and link them to notes. Dashboard file containers are planned.
+Files are available in the Library and in Dashboard Table, Catalog, and Single containers. Upload JPEG, PNG, and PDF files and link them to supported items.
 ## Calendar
 Basic calendar where you can create events as in Google Calendar with the ability to repeat events and adding reminders ahead of time.
 ## Form
 Forms with multiple types of questions to quiz yourself on your knowledge.
 
-# Containers (planned)
-A Dashboard container stores its item type, view, settings, and independent desktop, tablet, and mobile layouts. Items live in independent collections. The [Dashboard V1 checkpoint log](docs/dashboard-v1-progress.md) tracks the models, API, and interface.
+## Dashboard containers
 
----
-# Views (planned)
-Notes, files, and forms support table, catalog, and single views. Events support calendar and single views. **Container type and view are fixed at creation.**
+- **Add container** opens the type cards. Selecting a type opens its compatible views. Selecting Table, Catalog, or Calendar opens the title and optional tags step. Selecting Single immediately creates an empty shortcut with a default title. Type and view are fixed at creation.
+- Notes, Files, and Forms support Table, Catalog, and Single. Events support Calendar and Single. Table and Catalog have independent, cursor-paginated listings. Calendar shows filtered monthly occurrences. The Single outline gear lets you select, replace, or clear a same-type item. Table, Catalog, and Calendar provide filter previews with their own Save and Cancel.
+- **Edit dashboard** enables moving, resizing, and swapping, plus inline renaming for Table, Catalog, and Calendar. The dock Save persists titles and layout changes, and Cancel discards outstanding drafts. Add and confirmed Remove take effect immediately. Removing a container keeps the displayed items.
+- The grid stores independent desktop, tablet, and mobile rectangles and displays 12, 6, or 2 columns based on its measured width. Review and Save to persist proposed repairs for legacy layouts. The API separately enforces structural geometry, version, and collision checks. [Geometry and limits](docs/database-schema.md#layout) · [Container API](docs/Database%20Queries.md#containers) · [Checkpoint log](docs/dashboard-v1-progress.md)
 
 ---
 

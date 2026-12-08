@@ -32,7 +32,7 @@ CP1 defines the container document, create and patch inputs, and public response
 
 ### Configuration and errors
 
-- The [database schema](database-schema.md#containers) records the filter defaults, 100-tag limit, and 8/4/2-column layout. CP4 lowers the original height and row limits to 100 and 3,000 grid units. Single view retains its 2 × 2 cap.
+- The [database schema](database-schema.md#containers) records the filter defaults and 100-tag limit. CP10.1 supersedes the earlier Dashboard geometry.
 - A null `filter_match` applies no tag restriction. The value `none` matches only untagged items. CP1 added `sort=tags` to the table and catalog models. CP3 implements the ordering and cursor behavior described below.
 - Invalid inputs raise Pydantic validation errors. The model's merge runs in memory and leaves the original document unchanged. CP2 is responsible for coordinating writes and validating conditions that require a database.
 
@@ -140,14 +140,15 @@ The authenticated home route shows the user's saved Dashboard containers. It sup
 1. The existing authenticated layout mounts `Home()`. The hook uses the user ID and session version as its query key and combines the query and session abort signals. Existing session teardown cancels and clears the query cache.
 2. The API returns the user's containers and three layout versions. The validator checks recognized views, IDs, versions, dimensions, and overlap for every breakpoint before the grid renders. Retry runs the same query. A failed background refresh leaves the last validated snapshot visible unless the request returned `401`.
 3. The grid observes its own width with `useContainerWidth()`. It selects the saved desktop layout at 1,024 px and above, tablet from 640 px to below 1,024 px, and mobile below 640 px. A width change switches the rectangles in memory. It issues no layout request and preserves deliberate gaps.
-4. React Grid Layout positions the cards using 8, 4, or 2 columns, 88 px rows, and 12 px gaps. Compaction, dragging, resizing, and dropping are disabled. The grid grows to its lowest card, and CSS container queries adapt the card content to each tile's rendered width. Colors use existing light and dark theme tokens.
+4. React Grid Layout positions the cards using the active breakpoint's columns, 88 px rows, and 12 px gaps. At CP4 the grid was read-only. The grid grows to its lowest card, and CSS container queries adapt the card content to each tile's rendered width. Colors use existing light and dark theme tokens.
 
 ### Configuration and errors
 
-- The API and frontend accept up to 30 containers. General container height is capped at 100 grid units, and each breakpoint's total height is capped at 3,000 rows. The view minimums and single-view maximum of 2 × 2 still apply.
-- API layout validation rejects rectangles taller than 100 units or ending after row 3,000. The frontend surfaces an invalid snapshot as a retryable error and avoids passing invalid geometry to React Grid Layout.
+- The API and frontend accept up to 30 containers. CP10.1 supersedes the earlier column counts and separates the API geometry checks from visual sizing. The frontend surfaces an invalid snapshot as a retryable error and avoids passing invalid geometry to React Grid Layout.
 
 ### Offline layout migration
+
+These are the CP4 migration instructions for that release. CP10.1 supersedes its geometry limits. Dashboard V1 reads structurally valid legacy layouts and offers repair in the editor.
 
 Use the migration for databases containing layouts from the previous 900-unit and 27,000-row limits. From the backend environment with the intended `MONGO_URL`, run `python -m core.container_layout_migration` for a read-only preflight and counts.
 
@@ -176,7 +177,7 @@ docker compose -f docker-compose.dev.yml run --rm --no-deps api python -m core.c
 
 ### Overview
 
-The authenticated Dashboard supports layout editing at all three breakpoints, including direct swaps. Add and confirmed Remove take effect immediately. Dashboard Save and Cancel apply to position and size changes. Every container has a settings dialog with its own Save and Cancel. Single-view settings can choose or clear a same-type Library item. The four views still show placeholder content.
+CP5 introduced layout editing at all three breakpoints, direct swaps, immediate Add and Remove, and Single item selection. CP6–CP9 supplied item content. CP10.5 supersedes the original creation and settings workflows.
 
 ### Files and entry points
 
@@ -200,7 +201,7 @@ The authenticated Dashboard supports layout editing at all three breakpoints, in
 
 ### Configuration and recovery
 
-- CP5 uses the CP4 limits of 8/4/2 columns, 100 grid units per container, 3,000 rows per breakpoint, and 30 containers. View-specific minimums and the single-view maximum of 2 × 2 apply to pointer and keyboard changes.
+- CP10.1 defines the grid and view limits for current pointer and keyboard changes.
 - On a stale or uncertain layout save, the editor reads a fresh snapshot and keeps the desired destinations. It recognizes confirmed temporary steps and retains compatible edits. A conflicting tile stays at its saved position until the user accepts it or chooses a valid destination. If readback fails, **Check saved layout** retries the read with the draft intact.
 - Cancel discards the outstanding draft. After an interrupted save, confirmed server changes can remain visible when Cancel exits. Layout writes use server version checks. Settings check for conflicting values before the patch and use the existing server contract.
 - After an uncertain Add, the editor checks the saved Dashboard and uses the reported ID when available. Starting another Add requires a separate action after review. The API has no durable idempotency key. A synchronous guard prevents repeated editor submissions, and an account change aborts the previous session's requests.
@@ -215,14 +216,14 @@ The authenticated Dashboard supports layout editing at all three breakpoints, in
 
 ### Overview
 
-Table containers list one item type through the Library endpoint. Search, filters, sorting, and Settings share a local draft per container. The table supports internal paging, selection, the four Library bulk actions, and item creation with editable preselected filter tags. Catalog, single, and calendar content remain scheduled for CP7–CP9.
+Table containers list one item type through the Library endpoint. Search, filters, and sorting share a local draft per container. The table supports internal paging, selection, the four Library bulk actions, and item creation with editable preselected filter tags.
 
 ### Files and entry points
 
 | File | Important functions and callers |
 |---|---|
 | [DashboardGrid.jsx](../frontend/src/components/dashboard/DashboardGrid.jsx#L140), [DashboardTable.jsx](../frontend/src/components/dashboard/DashboardTable.jsx#L31), [dashboardGrid.css](../frontend/src/components/dashboard/dashboardGrid.css) | `DashboardGrid()` registers a display slot per table. `DashboardTable()` keeps its own query and selection and renders its controls and rows into a stable portal host. Styles adapt the columns and badges to the tile width. |
-| [useDashboardListingDrafts.js](../frontend/src/hooks/useDashboardListingDrafts.js#L6), [useDashboardEditor.js](../frontend/src/hooks/useDashboardEditor.js#L220), [ContainerDialogs.jsx](../frontend/src/components/dashboard/ContainerDialogs.jsx#L201) | Toolbar controls and Settings update the same draft. The editor checks and saves it through the CP5 settings endpoint and readback flow. CP7 generalized the table draft hook for catalogs. |
+| [useDashboardListingDrafts.js](../frontend/src/hooks/useDashboardListingDrafts.js#L6), [useDashboardEditor.js](../frontend/src/hooks/useDashboardEditor.js#L415) | The in-container controls update the draft. The editor checks and saves it through the settings endpoint and readback flow. CP7 generalized the table draft hook for catalogs. |
 | [tagLookup.js](../frontend/src/api/tagLookup.js#L21), [dashboardSettings.js](../frontend/src/lib/dashboardSettings.js#L33), [TagsUpdateModal.jsx](../frontend/src/components/tags/TagsUpdateModal.jsx#L48) | Tag lookups verify ownership and availability in batches of 100. `withoutUnavailableTags()` removes confirmed unavailable IDs from filter state. Individual tag deletion refreshes saved container metadata. |
 | [useLibrary.js](../frontend/src/hooks/useLibrary.js#L18), [useLibrarySelection.js](../frontend/src/hooks/useLibrarySelection.js#L9), [LibraryResults.jsx](../frontend/src/components/library/LibraryResults.jsx#L48), [LibraryRow.jsx](../frontend/src/components/library/LibraryRow.jsx#L12) | The global Library and table containers share cursor loading, typed-ID selection, and row rendering. The compact variant shows title and tags. |
 | [ItemModalProvider.jsx](../frontend/src/providers/ItemModalProvider.jsx#L27), [ItemsModalRenderer.jsx](../frontend/src/components/items/ItemsModalRenderer.jsx#L58) | `openItem()` copies the effective tag IDs for a create opening. The renderer passes them to the Note, File, and Form create editors as editable defaults. |
@@ -230,7 +231,7 @@ Table containers list one item type through the Library endpoint. Search, filter
 ### Execution flow
 
 1. The Dashboard mounts each table by container ID. The table converts its saved settings or active draft into a single-collection Library request. The query key includes the owner, session, container, filters, and cursor revision. Each table keeps its own selection and pagination.
-2. The search field updates the draft immediately. Listing requests wait 300 ms for typing to settle. Toolbar Save and Settings Save read the current draft directly. A successful Save keeps the current result view when the effective query is unchanged. Cancel restores the saved settings.
+2. The search field updates the draft immediately. Listing requests wait 300 ms for typing to settle. Save filters reads the current draft directly. A successful Save keeps the current result view when the effective query is unchanged. Cancel restores the saved settings.
 3. The settings editor checks tag IDs before a tag-changing patch. Successful lookups identify unavailable IDs, which are removed from saved draft baselines and edited values. When the last filter tag disappears, matching resets to null. A deletion that races with the patch triggers another check and leaves unrelated edits available for review.
 4. The table body keeps its React state when the grid switches breakpoints. The portal host reattaches to the new tile and restores the internal scroll offset. Title and Tags headings and the footer stay above and below the scrolling area.
 5. Item and bulk mutations invalidate the owner's shared Library query prefix, which includes active Dashboard tables. Confirmed deletions are removed from the initiating selection while other table views refresh.
@@ -266,7 +267,7 @@ Catalog containers show cards for notes, files, or forms according to their save
 
 1. The Dashboard mounts `DashboardCatalog()` for a saved catalog. `useDashboardListing()` reads its current draft, maps the item type to a collection, and calls `useLibrary()`. The query key includes the owner, session, container, filters, and cursor revision.
 2. The Library request includes `include_description=true` on every catalog page. The response supplies cards and the next cursor. Tag names and colors come from the existing batch lookup. An item detail request happens when the user opens a card.
-3. Toolbar or Settings edits preview in the same catalog. Search waits 300 ms before requesting results. Save reads the latest draft directly, verifies edited tag IDs, and sends the existing settings patch. Cancel restores the saved settings.
+3. Toolbar edits preview in the same catalog. Search waits 300 ms before requesting results. Save filters reads the latest draft directly, verifies edited tag IDs, and sends the existing settings patch. Cancel restores the saved settings.
 4. As the user scrolls, the host records the first visible card by item type and ID, plus its offset from the top of the scroll area. When the tile width changes, the host restores that card and offset. It falls back to the saved pixel position when the card is unavailable. The same query retains its loaded pages.
 5. Add item opens the existing creation modal with the effective filter tags as editable defaults. The item write refreshes the account's Library queries, which include active table and catalog containers.
 
@@ -600,3 +601,45 @@ Single shortcuts use a surface tint and an inset edge on item hover. The compact
 
 - In both themes at phone, tablet, and desktop widths, compare the compact initial and icon and the expanded details with the reference. Include a long title and summary and both light and dark tag colors.
 - Move the pointer from the item onto the outline gear to check the tint and gear spacing. Tab to both controls and inspect their focus indicators. Subjective visual approval is pending.
+
+## CP11 — Final verification and documentation
+
+### Overview
+
+Dashboard V1 supports saved Table, Catalog, Calendar, and Single containers. The [README](../README.md#dashboard-containers) records the current wizard, controls, and responsive layouts. The [database schema](database-schema.md#layout), [validation rules](Database%20Schema%20Validation.md#containers), and [API documentation](Database%20Queries.md#containers) describe the separate layout bounds, endpoint contracts, and recovery behavior. CP1–CP10.6 supplied the application changes. CP11 corrected two regression fixtures and synchronized the documentation.
+
+### Regression results
+
+| Check | Result |
+|---|---|
+| Backend full discovery | Python 3.12.16 on Linux with disposable MongoDB 8.0.38 at port 27179. The full run passed 249 of 250 tests, with one fixture error and zero skips. All 11 file-access cases passed after the fixture correction, accounting for all 250 tests. |
+| Frontend full regression | Node 24.19.0 and Chromium 158.0.8127.108. The full run passed 138 of 140 tests, with two Calendar automation failures and zero skips. Both Calendar cases passed on the targeted rerun, accounting for all 140 tests, including 31 Chromium cases. |
+| Build and static checks | Full ESLint, the production build against the live API URL, and the Git whitespace check passed. The existing Vite warning for an entry bundle over 500 kB remains. |
+
+- The backend run exercised the previously Linux-gated file tests and the MongoDB integrations for container authentication, ownership, capacity, structural rectangles, layout versions, swaps and collision checks, reference cleanup, account deletion, demo reset, Library sorting and cursors, and recurring occurrences.
+- The Linux streaming test now provides the containers collection used during file deletion and asserts the owner-scoped reference cleanup. Other file-access assertions are preserved. [File-access regression](../backend/tests/test_file_access.py#L351)
+- The Calendar test driver waits for pointer hit targets and selected values. It sends a complete Enter key event from the year search and waits for the picker to close before using the next control. [Calendar test driver](../frontend/tests/reliabilityBrowser.test.js#L2616)
+
+### Live browser results
+
+The production frontend opened in Chromium against a loopback FastAPI instance, a disposable MongoDB database, and a temporary upload root. Two disposable accounts exercised isolation. The backend served its generated OpenAPI and the current container routes.
+
+| Scenario | Verified outcome |
+|---|---|
+| Wizard and content | The wizard created all four views. Single creation used its default title immediately. Calendar creation saved the chosen tag. Single settings selected and opened same-type Note and File items. |
+| Independent views | Table and Catalog each loaded a second page from the real Library API. Paging one left the other at its own position. Table filters previewed, saved, and canceled independently. Calendar followed a cursor across more than 250 tagged recurring occurrences and excluded the unrelated tag. |
+| Layout and drafts | The browser matched the saved 12/6/2-column positions at desktop, tablet, and phone widths. A mouse swap, resize, and inline rename survived Save. Cancel discarded a move and title edit. A different breakpoint's stored rectangles stayed intact. |
+| Invalid and legacy geometry | An API-valid legacy rectangle was repaired in the preview and persisted only on Save. An intentionally overlapping fixture produced a retryable Dashboard error. Retry restored the grid after the fixture was repaired. |
+| Interrupted writes | A concurrent update caused a real `409` and the browser recovered the compatible local draft. A one-shot fault after a temporary MongoDB move caused a real `503`. The partial snapshot was collision-free and retry finished the swap. Chromium also dropped an acknowledgment after a separate real layout write and the editor confirmed the persisted change by readback. |
+| Persistence and refresh | Removing a file shortcut kept the file. Reload and logout/login preserved the owner's saved settings and layouts and isolated the other account. Live Library sorting, filtering, and paging, Note editing, File upload and byte-for-byte preview and download, Form submission and result refresh, and Event editing and recurrence exclusion passed. |
+
+### Environment and remaining limitations
+
+- Docker and Chromium required host access from this workspace. The disposable MongoDB mount needed write permissions for the image's process. The isolated Linux and live checks ran after those setup issues were resolved.
+- Layout batches and title patches remain separate writes. Confirmed work can survive a canceled recovery, and a failed acknowledgment requires readback. Pending backend recovery and the per-owner write lock belong to one API process.
+- Catalog visual redesign and Google sign-in remain deferred. The Vite bundle-size warning is accepted for V1.
+
+### Manual visual review
+
+- In both themes at phone, tablet, and desktop widths, inspect the wizard, the editing dock near the bottom of a long Dashboard, and inline titles and filter controls on narrow tiles.
+- Check Catalog card and empty-state spacing, Calendar navigation and day overflow, and compact and expanded Single tiles with light and dark tag colors. Verify the Single hover tint and outline gear visually. Subjective visual approval is pending.

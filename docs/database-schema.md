@@ -261,9 +261,9 @@ Each entry under `containers.layout` (`desktop`, `tablet`, `mobile`) is an indep
 | `w` | int | Width |
 | `h` | int | Height |
 
-The API requires strict integers, nonnegative coordinates, positive dimensions, a maximum height of 900 units, and right and bottom edges at or below 27,000. Layout writes check collisions within each breakpoint for the current owner. Creation requires all three rectangles and their current version tokens. A layout patch replaces the submitted rectangles and preserves omitted breakpoints.
+The API requires strict integers, nonnegative coordinates, positive dimensions, a maximum height of 900 units, and right and bottom edges at or below 27,000. Layout writes check collisions within each breakpoint for the current owner. Creation requires all three rectangles and their current version tokens. A layout patch replaces the submitted rectangles and preserves omitted breakpoints. The API allows up to 30 containers per owner.
 
-Dashboard renders 12 desktop, 6 tablet, and 2 mobile columns. The frontend applies view-specific pixel sizing, a 100-unit tile height limit, and a 3,000-row editing limit. Saved rectangles that exceed presentation limits remain readable and require explicit Save to persist a proposed repair. CP10.1 requires no schema migration.
+Dashboard renders 12 desktop, 6 tablet, and 2 mobile columns. It switches to tablet at a measured grid width of 640 px and desktop at 1,024 px. View-specific pixel sizing, the 100-unit tile height limit, and the 3,000-row editing limit are frontend rules. Saved rectangles that exceed presentation limits remain readable. Proposed repairs require an explicit Save, and tiles without a valid placement appear in the recovery list. [Dashboard geometry](dashboard-v1-progress.md#cp101--responsive-grid-geometry-validation-and-layout-recovery)
 
 ## Relationships
 

@@ -75,9 +75,9 @@ Dashboard V1 validates container documents in Pydantic. The [container schema](d
 | Tag settings | Null applies no tag restriction. `none` matches only untagged items. `any`, `all`, and `exact` require one or more distinct tag IDs. |
 | Item reference | Single view accepts a nullable ObjectId. Other views keep this field null. |
 | Responsive layout | Desktop, tablet, and mobile each store strict integer `x`, `y`, `w`, and `h` values. Coordinates are nonnegative, dimensions are positive, height is at most 900, and both rectangle edges are at most 27,000. The frontend applies viewport and view sizing. |
-| Updates | Validation runs again on the merged document, preserving untouched layout rectangles. |
+| Updates | Settings patches validate the merged document. Layout batches validate submitted rectangles and preserve omitted breakpoints. |
 
-Reference existence, ownership, the per-user limit, collision checks, and layout-version checks use the owner's stored data under the account write lock. Deleting the last filter tag clears the match to null.
+Reference existence, ownership, the 30-container limit, collision checks, and layout-version checks use the owner's stored data under the account write lock. Deleting the last filter tag clears the match to null. The 12/6/2-column layout, physical view sizing, 100-unit tile height limit, and 3,000-row editing limit are frontend rules.
 
 ---
 

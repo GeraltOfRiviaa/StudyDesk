@@ -2623,7 +2623,8 @@ function calendarControls({ command, evaluate }) {
             if (!element) return false
             element.scrollIntoView({ block: "nearest", inline: "nearest" })
             const { x, y, width, height } = element.getBoundingClientRect()
-            return { x: x + width / 2, y: y + height / 2 }
+            const point = { x: x + width / 2, y: y + height / 2 }
+            return element.contains(document.elementFromPoint(point.x, point.y)) && point
         }, selector, label), label ?? selector)
         await command("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount: 1 })
         await command("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount: 1 })
@@ -2632,7 +2633,7 @@ function calendarControls({ command, evaluate }) {
     async function key(key) {
         const codes = { Enter: 13, Escape: 27, ArrowLeft: 37, ArrowDown: 40 }
         const event = { key, code: key, windowsVirtualKeyCode: codes[key], nativeVirtualKeyCode: codes[key] }
-        await command("Input.dispatchKeyEvent", { type: "keyDown", ...event })
+        await command("Input.dispatchKeyEvent", { type: "keyDown", ...event, ...(key === "Enter" ? { text: "\r" } : {}) })
         await command("Input.dispatchKeyEvent", { type: "keyUp", ...event })
     }
 
@@ -2652,13 +2653,26 @@ function calendarControls({ command, evaluate }) {
     return {
         click, key, openMonth, openYear, searchYear, monthName,
         async selectMonth(tile, month, format = "long") {
+            const trigger = tile + ' button[aria-label="Month"]'
+            const label = await monthName(month, format)
             await openMonth(tile)
-            await click('[role="listbox"] [role="option"]', await monthName(month, format))
+            await click('[role="listbox"] [role="option"]', label)
+            await waitFor(() => evaluate((selector, label) => {
+                const button = document.querySelector(selector)
+                return button?.getAttribute("aria-description") === label && button.getAttribute("aria-expanded") !== "true"
+            }, trigger, label), "selected month " + label)
         },
         async selectYear(tile, year) {
             await openYear(tile)
             await searchYear(year)
-            await click('[data-slot="command-item"]', String(year))
+            // The input stays focused while the positioned popup updates the result.
+            await waitFor(() => evaluate(label => [...document.querySelectorAll('[data-slot="command-item"]')]
+                .some(option => option.textContent.trim() === label), String(year)), "year option")
+            await key("Enter")
+            await waitFor(() => evaluate((selector, label) =>
+                document.querySelector(selector)?.getAttribute("aria-description") === label &&
+                !document.querySelector('[data-open] input[aria-label="Search year"]'),
+            tile + ' button[aria-label="Year"]', String(year)), "selected year " + year)
         },
     }
 }
