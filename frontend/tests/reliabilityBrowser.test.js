@@ -4680,6 +4680,244 @@ test("Forms Library and metadata modals reconcile writes in Chrome", {
     })
 })
 
+test("Note and File update modals view saved items and confirm discarded changes in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
+    timeout: 65_000,
+}, async () => {
+    const fixture = makeFixture()
+    fixture.authStatus = 200
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=", "base64")
+    const image = {
+        id: id(1100), type: "file", title: "Image fixture", filename: "long".repeat(26) + ".png",
+        mime_type: "image/png", size: png.length, tags: [fixture.tags[0].id], created_at: stamp, updated_at: stamp,
+    }
+    const pdf = { ...image, id: id(1101), title: "PDF fixture", filename: "fixture.pdf", mime_type: "application/pdf", size: 12, tags: [] }
+    const note = { id: id(1102), type: "note", title: "Linked reference", content: "**Saved note**", tags: [], created_at: stamp, updated_at: stamp }
+    const pathFor = item => "/" + (item.type === "file" ? "files" : "notes") + "/" + item.id
+    const linksFor = item => "/links/" + item.type + "/" + item.id
+    const badge = (item, linkId) => ({ item_type: item.type, item_id: item.id, title: item.title, link_id: linkId })
+    const linkId = id(1200)
+    const patches = []
+    let imageLinkReads = 0
+    let imagePreviews = 0
+    let pdfDownloads = 0
+    let linkDeletes = 0
+    let linked = true
+    let deleted = false
+    let releaseFirstLinks
+    fixture.libraryResponse = send => send({ items: [image, note, ...(deleted ? [] : [pdf])], has_more: false })
+
+    function middleware(req, res, next) {
+        const route = new URL(req.url, "http://fixture").pathname.replace(/^\/fixture-api/, "")
+        function send(payload, status = 200) {
+            if (res.destroyed) return
+            res.writeHead(status, { "Content-Type": "application/json" })
+            res.end(JSON.stringify(payload))
+        }
+        if (route === pathFor(image) + "/preview") {
+            imagePreviews++
+            res.writeHead(200, { "Content-Type": image.mime_type })
+            return res.end(png)
+        }
+        if (route === pathFor(pdf) + "/preview") {
+            res.writeHead(206, { "Content-Type": pdf.mime_type, "Content-Range": "bytes 0-0/12" })
+            return res.end("%")
+        }
+        if (route === pathFor(pdf) + "/download") {
+            pdfDownloads++
+            res.writeHead(200, { "Content-Type": pdf.mime_type })
+            return res.end("%PDF-fixture")
+        }
+        if (route === linksFor(image)) {
+            imageLinkReads++
+            if (imageLinkReads === 1) {
+                releaseFirstLinks = () => send({ detail: "Temporary link read error" }, 503)
+                return
+            }
+            return send(linked ? [badge(note, linkId)] : [])
+        }
+        if (route === linksFor(note)) return send(linked ? [badge(image, linkId)] : [])
+        if (route === "/links/" + linkId && req.method === "DELETE") {
+            linkDeletes++
+            if (linkDeletes === 2) linked = false
+            return send({ detail: "Uncertain link deletion" }, 503)
+        }
+        const item = [image, pdf, note].find(item => route === pathFor(item))
+        if (item) {
+            if (req.method === "DELETE" && item === pdf) {
+                deleted = true
+                res.writeHead(204)
+                return res.end()
+            }
+            if (req.method !== "PATCH") return send(item)
+            let body = ""
+            req.on("data", chunk => { body += chunk })
+            req.on("end", () => {
+                const patch = JSON.parse(body)
+                patches.push(patch)
+                send(Object.assign(item, patch))
+            })
+            return
+        }
+        return fixture.middleware(req, res, next)
+    }
+
+    await withReliabilityBrowser(middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const ui = dashboardActions(browser)
+        const dialog = ui.dialog
+        const buttons = dialog + " button"
+        const titleInput = dialog + ' input[name="title"]'
+        const modeSwitch = dialog + " [role=switch]"
+        const toggle = () => waitFor(() => evaluate(selector => {
+            const control = document.querySelector(selector)
+            if (!control || control.matches(":disabled, [data-disabled], [aria-disabled=true]")) return false
+            control.click()
+            return true
+        }, modeSwitch), "switch item mode")
+        const opened = title => waitFor(() => evaluate((dialog, title) =>
+            document.querySelector(dialog + ' [data-slot="dialog-title"]')?.textContent === title, dialog, title), title)
+        const view = checked => waitFor(() => evaluate((selector, checked) =>
+            document.querySelector(selector)?.getAttribute("aria-checked") === String(checked), modeSwitch, checked), "item mode " + checked)
+        const closed = () => waitFor(() => evaluate(dialog => !document.querySelector(dialog), dialog), "closed item modal")
+        const titleValue = value => waitFor(() => evaluate((selector, value) =>
+            document.querySelector(selector)?.value === value, titleInput, value), value)
+        const fill = (selector, value) => waitFor(() => evaluate((selector, value) => {
+            const field = document.querySelector(selector)
+            if (!field) return false
+            const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+            Object.getOwnPropertyDescriptor(proto, "value").set.call(field, value)
+            field.dispatchEvent(new Event("input", { bubbles: true }))
+            return true
+        }, selector, value), selector)
+        const assertReadOnly = () => evaluate(dialog => {
+            const modal = document.querySelector(dialog)
+            return !!modal && !modal.querySelector('input[name="title"], textarea, [role=combobox], button[type=submit]') &&
+                ![...modal.querySelectorAll("button")].some(button => button.textContent.trim() === "Delete")
+        }, dialog)
+
+        await ui.viewport(320, 570)
+        await command("Page.navigate", { url: libraryUrl })
+        await ui.click(image.title, "button")
+        await opened(image.title)
+        await view(true)
+        assert.ok(await assertReadOnly())
+        await ui.text("Loading links…")
+        await waitFor(() => releaseFirstLinks, "held initial links")
+        releaseFirstLinks()
+        await ui.click("Retry links", buttons)
+        await waitFor(() => evaluate((dialog, note) =>
+            [...document.querySelectorAll(dialog + " [data-slot=dialog-header] button")]
+                .some(button => button.textContent.trim() === note), dialog, note.title), "header link populated before editing")
+        await waitFor(() => evaluate(dialog => document.querySelector(dialog + " img")?.naturalWidth > 0, dialog), "loaded image thumbnail")
+        for (const value of ["Original filename", image.filename, "Uploaded", "PNG", image.size + " B", fixture.tags[0].name]) {
+            await ui.text(value)
+        }
+        assert.equal(await evaluate(dialog => document.querySelector(dialog + " time")?.dateTime, dialog), stamp)
+        assert.ok(await evaluate(dialog => {
+            const modal = document.querySelector(dialog)
+            const bounds = modal.getBoundingClientRect()
+            return bounds.left >= 0 && bounds.right <= innerWidth &&
+                [...modal.querySelectorAll("dl, [aria-label='File preview'], [data-slot=dialog-footer]")]
+                    .every(element => element.scrollWidth <= element.clientWidth + 1)
+        }, dialog))
+
+        await ui.click("Open preview", buttons)
+        await waitFor(() => evaluate(() => !!document.querySelector('[aria-label="Image preview"]')), "fullscreen image preview")
+        await ui.click("Close preview", buttons)
+        await evaluate(selector => document.querySelector(selector).focus(), modeSwitch)
+        await ui.key(" ", 32)
+        await view(false)
+        await titleValue(image.title)
+        await evaluate(() => {
+            window.confirmations = []
+            window.confirm = message => {
+                window.confirmations.push(message)
+                return Boolean(window.allowDiscard)
+            }
+        })
+        await toggle()
+        await view(true)
+        assert.deepEqual(await evaluate(() => window.confirmations), [])
+        await toggle()
+        await fill(titleInput, "Unsaved image title")
+        await toggle()
+        await titleValue("Unsaved image title")
+        await view(false)
+        assert.deepEqual(await evaluate(() => window.confirmations), ["Discard unsaved changes to this file?"])
+        await evaluate(() => { window.allowDiscard = true })
+        await toggle()
+        await view(true)
+        assert.ok(await assertReadOnly())
+        assert.equal(imagePreviews, 1)
+
+        await toggle()
+        await titleValue(image.title)
+        await fill(titleInput, "Saved image title")
+        await ui.click("Remove " + note.title, buttons)
+        await ui.click("Save changes", buttons)
+        await ui.text("File details saved, but some links may not have been saved")
+        await view(false)
+        await toggle()
+        await view(true)
+        await opened(image.title)
+        assert.equal(linkDeletes, 1)
+        assert.deepEqual(patches, [{ title: "Saved image title" }])
+        assert.equal(imagePreviews, 1)
+
+        // After discarding the failed unlink, the saved link is clickable again.
+        await ui.click(note.title, buttons)
+        await opened(note.title)
+        await view(true)
+        assert.ok(await assertReadOnly())
+        assert.equal(await evaluate(dialog => document.querySelector(dialog + " strong")?.textContent, dialog), "Saved note")
+        await toggle()
+        await titleValue(note.title)
+        await fill(titleInput, "Saved note title")
+        await ui.click("Remove " + image.title, buttons)
+        await ui.click("Save changes", buttons)
+        await ui.text("Note text saved, but links could not be fully saved")
+        await toggle()
+        await view(true)
+        await opened(note.title)
+        await toggle()
+        await titleValue(note.title)
+        assert.equal(await evaluate((dialog, title) => !!document.querySelector(dialog + ' [aria-label="Remove ' + title + '"]'), dialog, image.title), false)
+        await fill(dialog + ' textarea[name="content"]', "**Updated note**")
+        await ui.click("Save changes", buttons)
+        await closed()
+        await ui.click(note.title, "button")
+        await opened(note.title)
+        await view(true)
+        assert.equal(await evaluate(dialog => document.querySelector(dialog + " strong")?.textContent, dialog), "Updated note")
+        await ui.click("Cancel", buttons)
+        await closed()
+
+        await ui.click(pdf.title, "button")
+        await opened(pdf.title)
+        await view(true)
+        await waitFor(() => evaluate((dialog, expected) => {
+            const link = document.querySelector(dialog + ' a[target="_blank"]')
+            return link?.getAttribute("href") === expected && link.textContent.trim() === "Open preview"
+        }, dialog, "/fixture-api" + pathFor(pdf) + "/preview"), "PDF preview action")
+        await evaluate(() => {
+            document.addEventListener("click", event => {
+                if (!event.target.download) return
+                event.preventDefault()
+                window.downloadedFilename = event.target.download
+            }, true)
+        })
+        await ui.click("Download", buttons)
+        await waitFor(() => evaluate(() => window.downloadedFilename === "fixture.pdf"), "original PDF download filename")
+        assert.equal(pdfDownloads, 1)
+        await toggle()
+        await view(false)
+        await ui.click("Delete", buttons)
+        await closed()
+        assert.equal(deleted, true)
+    })
+})
+
 test("Events can be filtered, linked, and bulk deleted from the Library in Chrome", {
     skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
     timeout: 65_000,
