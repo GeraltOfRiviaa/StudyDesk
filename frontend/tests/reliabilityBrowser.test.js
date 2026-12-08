@@ -258,6 +258,181 @@ async function withReliabilityBrowser(middleware, run) {
     }
 }
 
+test("Library sorting syncs headers and menus and restarts the item cursor in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable", timeout: 75_000,
+}, async () => {
+    const fixture = makeFixture()
+    fixture.authStatus = 200
+    const reads = []
+    const tagReads = []
+    const tags = [id(1), id(2)]
+    const collections = ["notes", "forms"]
+    const query = new URLSearchParams({
+        q: "Twin", match: "all", sort: "tags", order: "desc",
+    })
+    collections.forEach(collection => query.append("collections", collection))
+    tags.forEach(tag => query.append("tags", tag))
+    fixture.libraryResponse = (send, { searchParams }) => {
+        const sort = searchParams.get("sort")
+        const order = searchParams.get("order")
+        const cursor = searchParams.get("cursor")
+        const next = `${sort}-${order}-page-2`
+        reads.push(searchParams)
+        if (cursor && cursor !== next) return send({ detail: "Invalid cursor" }, 422)
+        return send({
+            items: Array.from({ length: cursor ? 2 : 30 }, (_, index) => ({
+                id: id(700 + index + (cursor ? 30 : 0)),
+                type: index % 2 ? "note" : "form",
+                title: `Twin ${sort} ${order} page ${cursor ? 2 : 1} row ${index}`,
+                tags, created_at: stamp, updated_at: stamp,
+            })),
+            has_more: !cursor,
+            next_cursor: cursor ? null : next,
+        })
+    }
+    fixture.shortcutResponse = (_send, route, { searchParams }) => {
+        if (route === "/tags/library") tagReads.push(searchParams)
+    }
+
+    await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const ui = dashboardActions(browser)
+        const header = label => `button[aria-label="Sort by ${label.toLowerCase()}"]`
+        const sortLabels = { tags: "Tags", title: "Title", created_at: "Created at", updated_at: "Updated at" }
+        const key = async (name, code) => {
+            const event = { key: name, code: name, windowsVirtualKeyCode: code }
+            await command("Input.dispatchKeyEvent", { ...event, type: "keyDown", ...(name === "Enter" ? { text: "\r" } : {}) })
+            await command("Input.dispatchKeyEvent", { ...event, type: "keyUp" })
+        }
+        const checkSort = async (sort, order, from) => {
+            await ui.text(`Twin ${sort} ${order} page 1 row 0`)
+            assert.deepEqual(reads.slice(from).map(params => [
+                params.get("sort"), params.get("order"), params.get("cursor"),
+            ]), [[sort, order, null]])
+            const { search, headings, scrollTop } = await evaluate(() => ({
+                search: location.search,
+                headings: [...document.querySelectorAll("[role=columnheader][aria-sort]")]
+                    .map(heading => [heading.textContent, heading.getAttribute("aria-sort")]),
+                scrollTop: document.querySelector("[role=rowgroup]").scrollTop,
+            }))
+            const actual = new URLSearchParams(search)
+            for (const name of ["q", "collections", "tags", "match"]) {
+                assert.deepEqual(actual.getAll(name), query.getAll(name))
+                assert.deepEqual(reads.at(-1).getAll(name), query.getAll(name))
+            }
+            assert.equal(actual.get("sort"), sort)
+            assert.equal(actual.get("order"), order)
+            assert.deepEqual(headings, [[sortLabels[sort], order === "asc" ? "ascending" : "descending"]])
+            assert.equal(scrollTop, 0)
+            await ui.text("0 selected · 30 loaded")
+        }
+        const scrollToNextPage = () => evaluate(() => {
+            const scroll = document.querySelector("[role=rowgroup]")
+            scroll.scrollTop = scroll.scrollHeight
+        })
+        const checkDateHeaderVisibility = async (width, expected) => {
+            await ui.viewport(width)
+            assert.deepEqual(await evaluate((...selectors) =>
+                selectors.map(selector => document.querySelector(selector).getClientRects().length > 0),
+            header("Created at"), header("Updated at")), expected)
+        }
+        const menu = async (label, checked, select, absent) => {
+            const submenu = '[data-slot="dropdown-menu-sub-trigger"]'
+            const radios = '[data-slot="dropdown-menu-sub-content"][data-open] [role=menuitemradio]'
+            await ui.click("Filters", "button")
+            await waitFor(() => evaluate((selector, label) => {
+                const trigger = [...document.querySelectorAll(selector)].find(node => node.textContent.trim() === label)
+                if (!trigger) return false
+                trigger.focus()
+                return true
+            }, submenu, label), label)
+            await key("ArrowRight", 39)
+            await waitFor(() => evaluate((selector, expected) =>
+                [...document.querySelectorAll(selector)].some(node => node.textContent.trim() === expected &&
+                    node.getAttribute("aria-checked") === "true"), radios, checked), checked + " is checked")
+            if (absent) {
+                assert.equal(await evaluate((selector, label) =>
+                    [...document.querySelectorAll(selector)].some(node => node.textContent.trim() === label), radios, absent), false)
+            }
+            if (select) await ui.click(select, radios)
+            for (let attempt = 0; attempt < 2; attempt++) {
+                if (await evaluate(() => document.querySelector('button[aria-label="Filters"]').getAttribute("aria-expanded") !== "true")) break
+                await key("Escape", 27)
+            }
+            await waitFor(() => evaluate(() =>
+                document.querySelector('button[aria-label="Filters"]').getAttribute("aria-expanded") !== "true"), "menu closed")
+        }
+
+        await ui.viewport(1100)
+        await command("Page.navigate", { url: libraryUrl + "?" + query })
+        await checkSort("tags", "desc", 0)
+        await checkDateHeaderVisibility(400, [false, false])
+        await checkDateHeaderVisibility(800, [true, false])
+        await checkDateHeaderVisibility(1100, [true, true])
+        await menu("Sort by", "Tags")
+        await menu("Sort order", "Descending")
+
+        await ui.click("Select all loaded items", "[role=checkbox]")
+        await ui.text("30 selected · 30 loaded")
+        await scrollToNextPage()
+        await ui.text("Twin tags desc page 2 row 0")
+        await ui.text("32 selected · 32 loaded")
+        assert.equal(reads.at(-1).get("cursor"), "tags-desc-page-2")
+
+        let from = reads.length
+        await evaluate(selector => document.querySelector(selector).focus(), header("tags"))
+        await key("Enter", 13)
+        await checkSort("tags", "asc", from)
+        await scrollToNextPage()
+        await ui.text("Twin tags asc page 2 row 0")
+        await ui.text("0 selected · 32 loaded")
+        assert.equal(reads.at(-1).get("cursor"), "tags-asc-page-2")
+
+        from = reads.length
+        await ui.click("Sort by title", "button")
+        await checkSort("title", "asc", from)
+        from = reads.length
+        await ui.click("Sort by title", "button")
+        await checkSort("title", "desc", from)
+        from = reads.length
+        await menu("Sort order", "Descending", "Ascending")
+        await checkSort("title", "asc", from)
+        from = reads.length
+        await ui.click("Sort by created at", "button")
+        await checkSort("created_at", "asc", from)
+        await ui.click("Select all loaded items", "[role=checkbox]")
+        await scrollToNextPage()
+        await ui.text("Twin created_at asc page 2 row 0")
+        await ui.text("32 selected · 32 loaded")
+        assert.equal(reads.at(-1).get("cursor"), "created_at-asc-page-2")
+        from = reads.length
+        await ui.click("Sort by created at", "button")
+        await checkSort("created_at", "desc", from)
+        await menu("Sort by", "Created at")
+        from = reads.length
+        await ui.click("Sort by updated at", "button")
+        await checkSort("updated_at", "asc", from)
+        from = reads.length
+        await ui.click("Sort by updated at", "button")
+        await checkSort("updated_at", "desc", from)
+        from = reads.length
+        await menu("Sort order", "Descending", "Ascending")
+        await checkSort("updated_at", "asc", from)
+        from = reads.length
+        await menu("Sort by", "Updated at", "Tags")
+        await checkSort("tags", "asc", from)
+
+        await ui.click("Show tags", "[role=switch]")
+        await ui.text("All tags loaded")
+        assert.equal(tagReads.at(-1).get("sort"), "updated_at")
+        assert.equal(await evaluate(() => new URLSearchParams(location.search).get("sort")), "tags")
+        await menu("Sort by", "Updated at", undefined, "Tags")
+        from = reads.length
+        await ui.click("Show tags", "[role=switch]")
+        await checkSort("tags", "asc", from)
+    })
+})
+
 test("Dashboard uses saved layouts and isolates pending snapshots across sessions in Chrome", {
     skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
     timeout: 60_000,
@@ -430,6 +605,7 @@ function editableDashboardFixture(items) {
     const snapshot = { items: structuredClone(items), layout_versions: { ...layoutVersions } }
     const writes = []
     let revision = 16
+    let nextId = 95
     const rotateVersions = points => {
         for (const point of points) snapshot.layout_versions[point] = (++revision).toString(16).padStart(64, "0")
     }
@@ -440,6 +616,7 @@ function editableDashboardFixture(items) {
             if (route === "/containers/" && fixture.snapshotError) return send({ detail: "Readback unavailable." }, 503)
             if (route === "/containers/") return send(fixture.owner === "alice" ? snapshot
                 : { items: fixture.otherItems ?? [], layout_versions: layoutVersions })
+            if (fixture.settingsReadError) return send({ detail: "Settings readback unavailable." }, 503)
             return item ? send(item) : send({ detail: "Container not found." }, 404)
         }
         let body = ""
@@ -457,7 +634,9 @@ function editableDashboardFixture(items) {
                     return send({ detail: { code: "layout_stale", message: "The dashboard layout changed." } }, 409)
                 }
                 const { desktop, tablet, mobile } = input.layout
-                const next = dashboardItem(95, input.title, input.view, desktop, tablet, mobile, input.type)
+                const next = dashboardItem(nextId++, input.title, input.view, desktop, tablet, mobile, input.type)
+                next.filter_tags = input.filter_tags ?? []
+                next.filter_match = input.filter_match ?? (next.filter_tags.length ? "any" : null)
                 snapshot.items.push(next)
                 rotateVersions(Object.keys(layoutVersions))
                 if (fixture.addWrite) return fixture.addWrite(res, send, next)
@@ -490,22 +669,52 @@ function dashboardActions({ command, evaluate }) {
         button.click()
         return true
     }, selector, label), label)
-    const input = (label, value) => waitFor(() => evaluate((dialog, label, value) => {
-        const input = [...document.querySelectorAll(dialog + " input")].find(input =>
+    const input = (label, value, scope = dialog) => waitFor(() => evaluate((scope, label, value) => {
+        const input = [...document.querySelectorAll(scope + " input")].find(input =>
             input.getAttribute("aria-label") === label || input.closest("label")?.textContent.trim() === label)
         if (!input || input.disabled) return false
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value)
         input.dispatchEvent(new Event("input", { bubbles: true }))
         return true
-    }, dialog, label, value), label)
-    const select = (label, value) => waitFor(() => evaluate((dialog, label, value) => {
-        const select = [...document.querySelectorAll(dialog + " select")].find(select =>
-            select.closest("label")?.firstChild?.textContent.trim() === label)
-        if (!select || select.disabled) return false
-        select.value = value
-        select.dispatchEvent(new Event("change", { bubbles: true }))
-        return true
-    }, dialog, label, value), label)
+    }, scope, label, value), label)
+    const key = async (key, code) => {
+        const event = { key, code: key, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code }
+        await command("Input.dispatchKeyEvent", { type: "keyDown", ...event })
+        await command("Input.dispatchKeyEvent", { type: "keyUp", ...event })
+    }
+    const filterButton = tile => tile + ' button[aria-label="Filters"]'
+    const filterTags = async tile => {
+        await click("Filters", filterButton(tile))
+        await waitFor(() => evaluate(() => {
+            const entry = [...document.querySelectorAll('[data-slot="dropdown-menu-content"][data-open] [role=menuitem]')]
+                .find(node => /^Tags \(\d+\)$/.test(node.textContent.trim()))
+            if (!entry || entry.hasAttribute("data-disabled")) return false
+            entry.click()
+            return true
+        }), "open tag filter")
+    }
+    const filterOption = async (tile, group, value, select = true) => {
+        const radios = '[data-slot="dropdown-menu-sub-content"][data-open] [role=menuitemradio]'
+        await click("Filters", filterButton(tile))
+        await waitFor(() => evaluate(group => {
+            const trigger = [...document.querySelectorAll('[data-slot="dropdown-menu-sub-trigger"]')]
+                .find(node => node.textContent.trim() === group)
+            if (!trigger) return false
+            trigger.focus()
+            return true
+        }, group), group)
+        await key("ArrowRight", 39)
+        if (select) await click(value, radios)
+        else await waitFor(() => evaluate((radios, value) => [...document.querySelectorAll(radios)]
+            .some(node => node.textContent.trim() === value && node.getAttribute("aria-checked") === "true"),
+        radios, value), value + " is checked")
+        for (let attempt = 0; attempt < 2; attempt++) {
+            if (await evaluate(selector => document.querySelector(selector)?.getAttribute("aria-expanded") !== "true", filterButton(tile))) break
+            await key("Escape", 27)
+        }
+        await waitFor(() => evaluate(selector => document.querySelector(selector)?.getAttribute("aria-expanded") !== "true",
+            filterButton(tile)), "close filters")
+    }
     const text = value => waitFor(() => evaluate(value => document.body.textContent.includes(value), value), value)
     const toast = title => waitFor(() => evaluate(title => {
         const active = [...document.querySelectorAll('[data-slot="toast"]:not([data-ending-style]) [data-slot="toast-title"]')]
@@ -514,8 +723,8 @@ function dashboardActions({ command, evaluate }) {
         const dialog = document.querySelector('[data-slot="dialog-content"]')
         return matches.length === 1 && !dock?.textContent.includes(title) && !dialog?.textContent.includes(title)
     }, title), "single Dashboard toast: " + title)
-    const viewport = width => command("Emulation.setDeviceMetricsOverride", {
-        width, height: 800, deviceScaleFactor: 1, mobile: false,
+    const viewport = (width, height = 800) => command("Emulation.setDeviceMetricsOverride", {
+        width, height, deviceScaleFactor: 1, mobile: false,
     })
     const breakpoint = name => waitFor(() => evaluate(name =>
         document.querySelector("[data-dashboard-grid]")?.dataset.breakpoint === name, name), name)
@@ -557,7 +766,7 @@ function dashboardActions({ command, evaluate }) {
         const width = document.querySelector("[data-dashboard-grid]").getBoundingClientRect().width
         return Math.round(x * (width + 12) / columns)
     }, x, columns)
-    return { dialog, click, input, select, text, toast, viewport, breakpoint, coordinate, drag, xAt }
+    return { dialog, click, input, key, filterTags, filterOption, text, toast, viewport, breakpoint, coordinate, drag, xAt }
 }
 
 test("Dashboard floating controls keep the last tile reachable and the native gutter stable in Chrome", {
@@ -875,12 +1084,22 @@ test("Dashboard previews only out-of-tolerance geometry and saves reviewed repai
             await ui.viewport(viewport)
             await ui.breakpoint("mobile")
             await warning(true)
-            await waitFor(() => evaluate((single, calendar) => {
+            const measure = () => evaluate((single, calendar) => {
                 const root = document.querySelector(calendar)
                 const day = root?.querySelector("[data-calendar-day]")
-                return day?.getBoundingClientRect().width >= 28 && root.offsetWidth >= Math.min(280, root.closest("[data-dashboard-grid]").offsetWidth) &&
-                    !!document.querySelector(single + ' [data-single-view="compact"]')
-            }, selector(shortcut), selector(calendar)), "mobile compact shortcut and calendar")
+                return {
+                    dayWidth: day?.getBoundingClientRect().width,
+                    tileWidth: root?.offsetWidth,
+                    gridWidth: root?.closest("[data-dashboard-grid]").offsetWidth,
+                    compact: !!document.querySelector(single + ' [data-single-view="compact"]'),
+                }
+            }, selector(shortcut), selector(calendar))
+            await waitFor(async () => {
+                const { dayWidth, tileWidth, gridWidth, compact } = await measure()
+                return dayWidth >= 28 && tileWidth >= Math.min(280, gridWidth) && compact
+            }, `mobile compact shortcut and calendar at ${viewport}px`).catch(async error => {
+                assert.fail(`${error.message}: ${JSON.stringify(await measure())}`)
+            })
         }
         assert.equal(writes.length, 1)
     })
@@ -1122,137 +1341,258 @@ test("Dashboard editing swaps tiles, preserves breakpoints, and recovers interru
     })
 })
 
-test("Dashboard saves settings separately and keeps immediate membership changes across Cancel in Chrome", {
-    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
-    timeout: 75_000,
+test("Dashboard creation wizard validates choices and keeps immediate adds across Cancel in Chrome", {
+    skip: !executable, timeout: 75_000,
 }, async () => {
     const table = dashboardItem(81, "Study table", "table", gridRect(0, 0, 3, 2),
         gridRect(0, 0, 3, 2), gridRect(0, 0, 2, 2))
-    const single = dashboardItem(82, "Study shortcut", "single", gridRect(4, 0), gridRect(3, 0), gridRect(0, 3))
-    const { fixture, snapshot, writes, rotateVersions } = editableDashboardFixture([table, single])
+    const { fixture, snapshot, writes, rotateVersions } = editableDashboardFixture([table])
     await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
         const { command, evaluate } = browser
         const ui = dashboardActions(browser)
-        const dialogButtons = ui.dialog + " button"
-        await ui.viewport(390)
+        const buttons = ui.dialog + " button"
+        const choose = label => ui.click(label, buttons)
+        const cards = group => evaluate(group => [...document.querySelectorAll('[aria-label="' + group + '"] button')]
+            .map(button => [button.textContent.trim(), button.getAttribute("aria-pressed")]), group)
+        const closed = () => waitFor(() => evaluate(() => !document.querySelector('[role=dialog]')), "wizard closed")
+        await ui.viewport(320, 480)
         await command("Page.navigate", { url: new URL("/", libraryUrl).href })
-        await ui.click("Settings for Study table")
-        await ui.input("Container title", "Discard this title")
-        await ui.click("Cancel", dialogButtons)
-        assert.equal(writes.length, 0)
-        await ui.click("Settings for Study table")
-        await ui.input("Container title", "Updated table")
-        await ui.select("Sort by", "tags")
-        await ui.input("Search tags", "Late tag")
-        await waitFor(() => evaluate(() => {
-            const option = [...document.querySelectorAll('[role=dialog] [role=option]')]
-                .find(option => option.textContent === "Late tag")
-            if (!option) return false
-            option.click()
-            return true
-        }), "existing tag")
-        fixture.settingsWrite = (_res, send) => send({ detail: "The settings could not be saved." }, 422)
-        await ui.click("Save", dialogButtons)
-        await ui.toast("The settings could not be saved.")
-        assert.equal(await evaluate(() => document.querySelector('[role=dialog] input[maxlength="150"]').value),
-            "Updated table")
-        fixture.settingsWrite = null
-        await ui.click("Save", dialogButtons)
-        await ui.toast("Container settings saved")
-        await ui.click("Settings for Updated table")
-        await ui.select("Tag matching", "none")
-        await ui.click("Save", dialogButtons)
-        await ui.click("Settings for Study shortcut")
-        await ui.input("Search items", "alice")
-        await waitFor(() => evaluate(() => {
-            const option = [...document.querySelectorAll('[role=dialog] [role=option]')]
-                .find(option => option.textContent === "alice note")
-            if (!option) return false
-            option.click()
-            return true
-        }), "same-type item")
-        await ui.click("Save", dialogButtons)
-        await ui.click("Settings for Study shortcut")
-        await ui.click("Clear item", dialogButtons)
-        await ui.click("Save", dialogButtons)
         await ui.click("Edit dashboard")
         await ui.click("Add container")
-        await ui.input("Container title", "Events calendar")
-        await ui.select("Item type", "event")
-        assert.deepEqual(await evaluate(() => [...document.querySelectorAll('[role=dialog] select')]
-            .at(-1).querySelectorAll('option').length), 2)
+        await ui.text("Choose a widget type")
+        assert.deepEqual(await cards("Item type"), [["Event", "false"], ["Note", "false"], ["File", "false"], ["Form", "false"]])
+        assert.equal(await evaluate(() => document.querySelector('[role=dialog] button[type=submit]').disabled), true)
+        await choose("Note")
+        await choose("Next")
+        assert.deepEqual(await cards("View type"), [["Table", "false"], ["Catalog", "false"], ["Single", "false"]])
+        await choose("Catalog")
+        await choose("Back")
+        assert.ok((await cards("Item type")).some(([type, pressed]) => type === "Note" && pressed === "true"))
+        await choose("Event")
+        await choose("Next")
+        assert.deepEqual(await cards("View type"), [["Calendar", "false"], ["Single", "false"]])
+        await choose("Calendar")
+        await choose("Next")
+        await ui.input("Container title", "  Events calendar  ")
+        await ui.input("Search tags", "Late tag")
+        await ui.click("Late tag", ui.dialog + " [role=option]")
+        await choose("Back")
+        assert.ok((await cards("View type")).some(([view, pressed]) => view === "Calendar" && pressed === "true"))
+        await choose("Next")
+        await waitFor(() => evaluate(() => !!document.querySelector('[role=dialog] button[aria-label="Remove Late tag"]')),
+            "selected tag survives Back")
+        for (const [width, height] of [[320, 480], [760, 600], [1250, 800], [320, 480]]) {
+            await ui.viewport(width, height)
+            await waitFor(() => evaluate((width, height) => {
+                const dialog = document.querySelector("[role=dialog]")
+                const footer = dialog.querySelector('[data-slot="dialog-footer"]')
+                const box = dialog.getBoundingClientRect()
+                const controls = footer.getBoundingClientRect()
+                const body = footer.previousElementSibling
+                return box.left >= 0 && box.right <= width && controls.bottom <= height &&
+                    body.scrollWidth <= body.clientWidth && controls.top >= body.getBoundingClientRect().bottom - 1
+            }, width, height), "wizard fits viewport " + width)
+        }
         rotateVersions(["tablet"])
-        await evaluate(() => document.querySelector("[role=dialog] form").requestSubmit())
+        await choose("Finish")
         await ui.toast("The dashboard layout changed.")
-        assert.equal(await evaluate(() => document.querySelector('[role=dialog] input[maxlength="150"]').value),
-            "Events calendar")
-        assert.equal(writes.filter(write => write.method === "POST").length, 1)
+        assert.equal(await evaluate(() => document.querySelector('[role=dialog] input[maxlength="150"]').value), "  Events calendar  ")
+        assert.equal(writes.length, 1)
         const retryVersions = { ...snapshot.layout_versions }
         fixture.addWrite = (_res, send, next) => send({
-            detail: `Could not confirm container creation. Reload before retrying (ID: ${next.id}).`,
+            detail: 'Could not confirm container creation. Reload before retrying (ID: ' + next.id + ').',
         }, 503)
-        // The shared synchronous guard must hold even before disabled state renders.
+        // The editor's synchronous guard covers two submits in the same event loop turn.
         await evaluate(() => {
             const form = document.querySelector("[role=dialog] form")
             form.requestSubmit()
             form.requestSubmit()
         })
         await ui.toast("Container added")
+        await closed()
         await waitFor(() => evaluate(() => {
-            const active = [...document.querySelectorAll('[data-slot="toast"]:not([data-ending-style])')]
-                .find(node => node.querySelector('[data-slot="toast-title"]')?.textContent === "Container added")
-            const bounds = active?.getBoundingClientRect()
-            const dock = document.querySelector(".dashboard-dock").getBoundingClientRect()
-            return bounds && bounds.bottom < dock.top
-        }), "mobile toast clears the editing controls")
-        await ui.click("Cancel")
-        await ui.click("Settings for Events calendar")
-        assert.equal(await evaluate(() => document.querySelector('[role=dialog] input[aria-label="Search tags"]') !== null), true)
-        assert.equal(await evaluate(() => document.querySelector('[role=dialog] input[maxlength="150"]').closest("label")
-            .textContent.trim()), "Container title")
-        await ui.click("Cancel", dialogButtons)
+            const controls = [...document.querySelectorAll('[aria-label="Dashboard editing controls"] button')]
+            return controls.length === 3 && controls.every(button => {
+                const { x, y, width, height } = button.getBoundingClientRect()
+                return document.elementFromPoint(x + width / 2, y + height / 2)?.closest("button") === button
+            })
+        }), "dock controls reachable after finishing creation")
+        assert.equal(writes.length, 2)
+        assert.deepEqual(writes[1].input.expected_versions, retryVersions)
+        assert.deepEqual(Object.keys(writes[1].input.layout).sort(), ["desktop", "mobile", "tablet"])
+        assert.deepEqual(snapshot.items[1].filter_tags, [id(33)])
+        assert.equal(snapshot.items[1].filter_match, "any")
+        assert.equal(snapshot.items[1].title, "Events calendar")
+
+        await ui.click("Add container")
+        await choose("Exit")
+        await closed()
+        assert.equal(writes.length, 2)
+        await waitFor(() => evaluate(() => document.activeElement?.textContent.trim() === "Add container"), "focus returns to Add")
+        await ui.click("Add container")
+        await choose("File")
+        await choose("Next")
+        await choose("Single")
+        await choose("Next")
+        assert.equal(await evaluate(() => !!document.querySelector('[role=dialog] [aria-label="Search tags"]')), false)
+        await ui.input("Container title", "   ")
+        assert.equal(await evaluate(() => document.querySelector('[role=dialog] button[type=submit]').disabled), true)
+        await ui.input("Container title", "File shortcut")
+        fixture.addWrite = null
+        await choose("Finish")
+        await closed()
+        await ui.click("Cancel", "[aria-label='Dashboard editing controls'] button")
+        await ui.text("File shortcut")
+        assert.deepEqual(snapshot.items.map(({ title, type, view }) => [title, type, view]), [
+            ["Study table", "note", "table"], ["Events calendar", "event", "calendar"], ["File shortcut", "file", "single"],
+        ])
+        assert.equal(snapshot.items[2].item_id, null)
+        assert.deepEqual(snapshot.items[2].filter_tags, [])
+        assert.equal(await evaluate(() => !!document.querySelector('[aria-label="Settings for Events calendar"], [aria-label="Settings for Study table"]')), false)
+        assert.equal(await evaluate(() => document.querySelector('[aria-label="Settings for File shortcut"]')
+            ?.classList.contains("border-border")), true)
+
+        fixture.otherItems = Array.from({ length: 30 }, (_, index) =>
+            dashboardItem(100 + index, "Bob " + index, "single", gridRect(0, index), gridRect(0, index), gridRect(0, index)))
+        fixture.owner = "bob"
+        assert.equal(await evaluate(() => window.reliabilitySession.refreshUser()), "verified")
+        await ui.click("Edit dashboard")
+        await ui.text("30-container limit")
+        assert.equal(await evaluate(() => [...document.querySelectorAll("[data-dashboard-scroll] button")]
+            .find(button => button.textContent.trim() === "Add container").disabled), true)
+    })
+})
+
+test("Dashboard confirmed removal stays saved across Cancel in Chrome", {
+    skip: !executable, timeout: 75_000,
+}, async () => {
+    const tile = dashboardItem(82, "Study shortcut", "single", gridRect(0, 0), gridRect(0, 0), gridRect(0, 0))
+    const { fixture, snapshot, writes } = editableDashboardFixture([tile])
+    await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
+        const ui = dashboardActions(browser)
+        await browser.command("Page.navigate", { url: new URL("/", libraryUrl).href })
         await ui.click("Edit dashboard")
         await ui.click("Remove Study shortcut")
         await ui.text("Its displayed items will be kept.")
-        await ui.click("Remove container", dialogButtons)
+        await ui.click("Remove container", ui.dialog + " button")
         await ui.toast("Container removed")
-        await ui.click("Cancel")
-        assert.deepEqual(snapshot.items.map(item => item.title), ["Updated table", "Events calendar"])
-        assert.deepEqual(writes.map(write => write.input), [
-            { title: "Updated table", filter_tags: [id(33)], filter_match: "any", sort: "tags" },
-            { title: "Updated table", filter_tags: [id(33)], filter_match: "any", sort: "tags" },
-            { filter_tags: [], filter_match: "none" },
-            { item_id: id(1000) },
-            { item_id: null },
-            { title: "Events calendar", type: "event", view: "calendar",
-                layout: { desktop: gridRect(0, 3, 4, 4), tablet: gridRect(0, 3, 3, 4), mobile: gridRect(0, 4, 2, 4) },
-                expected_versions: layoutVersions },
-            { title: "Events calendar", type: "event", view: "calendar",
-                layout: { desktop: gridRect(0, 3, 4, 4), tablet: gridRect(0, 3, 3, 4), mobile: gridRect(0, 4, 2, 4) },
-                expected_versions: retryVersions },
-            null,
-        ])
+        await ui.click("Cancel", "[aria-label='Dashboard editing controls'] button")
+        await ui.text("Add your first container")
+        assert.deepEqual(snapshot.items, [])
+        assert.deepEqual(writes, [{ method: "DELETE", route: "/containers/" + tile.id, input: null }])
+    })
+})
+
+test("Dashboard inline renames save from the dock and recover independently of filters in Chrome", {
+    skip: !executable, timeout: 75_000,
+}, async () => {
+    const table = dashboardItem(81, "Study table", "table", gridRect(0, 0, 4, 3),
+        gridRect(0, 0, 4, 3), gridRect(0, 0, 2, 3))
+    const catalog = dashboardItem(82, "Study catalog", "catalog", gridRect(0, 3, 4, 3),
+        gridRect(0, 3, 4, 3), gridRect(0, 3, 2, 3))
+    const calendar = dashboardItem(83, "Study calendar", "calendar", gridRect(0, 6, 4, 4),
+        gridRect(0, 6, 4, 4), gridRect(0, 6, 2, 4), "event")
+    const single = dashboardItem(84, "Study shortcut", "single", gridRect(0, 10), gridRect(0, 10), gridRect(0, 10))
+    const { fixture, snapshot, writes } = editableDashboardFixture([table, catalog, calendar, single])
+    await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const ui = dashboardActions(browser)
+        const dock = "[aria-label='Dashboard editing controls'] button"
+        const tile = item => '[data-container-id="' + item.id + '"]'
+        const rename = (item, value, title = item.title) => ui.input("Container title for " + title, value, tile(item))
+        const titleValue = (item, value) => waitFor(() => evaluate((selector, value) =>
+            document.querySelector(selector + ' input[aria-label^="Container title for"]')?.value === value, tile(item), value), value)
+        await ui.viewport(320)
+        await command("Page.navigate", { url: new URL("/", libraryUrl).href })
+        await ui.click("Edit dashboard")
+        await rename(table, "   ")
+        await ui.text("Enter a title for each container before saving.")
+        assert.equal(await evaluate(selector => [...document.querySelectorAll(selector)].find(button => button.textContent === "Save").disabled,
+            dock), true)
+        await rename(table, "Discarded title")
+        await ui.input("Search Study table", "Persistent filter preview", tile(table))
+        assert.equal(writes.length, 0)
+        await ui.click("Cancel", dock)
+        await ui.click("Save filters", tile(table) + " button")
+        await waitFor(() => snapshot.items[0].filter_query === "Persistent filter preview", "filter saved independently")
+        assert.deepEqual(writes[0].input, { filter_query: "Persistent filter preview" })
+
+        await ui.click("Edit dashboard")
+        await rename(table, "  Updated table  ")
+        await rename(single, "Updated shortcut")
+        await ui.viewport(760)
+        await ui.breakpoint("tablet")
+        await titleValue(table, "  Updated table  ")
+        await ui.viewport(1250)
+        await ui.breakpoint("desktop")
+        await titleValue(single, "Updated shortcut")
+        await ui.viewport(320)
+        await ui.breakpoint("mobile")
+        await titleValue(single, "Updated shortcut")
+        assert.equal(await evaluate(selector => {
+            const input = document.querySelector(selector + " input")
+            const grip = document.querySelector(selector + " [data-dashboard-grip]")
+            const field = input.getBoundingClientRect()
+            const handle = grip.getBoundingClientRect()
+            return field.width > 40 && field.right <= handle.left
+        }, tile(single)), true)
+        await evaluate(selector => document.querySelector(selector + " [data-dashboard-grip]").focus(), tile(single))
+        await ui.key("ArrowRight", 39)
+        const moved = await ui.xAt(1, 2)
+        await ui.coordinate(single.id, moved, 1000)
+        await ui.input("Search Study table", "Still only a draft", tile(table))
+        fixture.settingsWrite = (_res, send, item, input) => {
+            Object.assign(item, input)
+            if (item.id !== single.id) return send(item)
+            fixture.settingsReadError = true
+            return send({ detail: "The settings acknowledgment was lost." }, 503)
+        }
+        await ui.click("Save", dock)
+        await ui.text("Could not verify the title change.")
+        assert.deepEqual(writes.slice(1).map(write => write.input), [{ title: "Updated table" }, { title: "Updated shortcut" }])
+        assert.equal(snapshot.items[3].layout.mobile.x, 0)
+        fixture.settingsReadError = false
+        fixture.settingsWrite = null
+        await ui.click("Check saved title")
+        await ui.toast("Container title saved")
+        assert.equal(writes.length, 3)
+        await rename(catalog, "Updated catalog")
+        await ui.click("Save", dock)
+        await ui.toast("Dashboard changes saved")
+        assert.deepEqual(writes[3].input, { title: "Updated catalog" })
+        assert.equal(writes[4].route, "/containers/layout")
+        assert.equal(snapshot.items[3].layout.mobile.x, 1)
+        assert.equal(snapshot.items[0].filter_query, "Persistent filter preview")
+        await ui.click("Cancel", tile(table) + " button")
+
+        await ui.click("Edit dashboard")
+        await rename(calendar, "Updated calendar")
+        snapshot.items[2].title = "Title saved in another session"
+        await ui.click("Save", dock)
+        await ui.toast("The saved settings changed. Review your draft before saving again.")
+        assert.equal(writes.length, 5)
+        await titleValue(calendar, "Updated calendar")
+        await ui.click("Save", dock)
+        await ui.toast("Container titles saved")
+        assert.deepEqual(writes[5].input, { title: "Updated calendar" })
+        assert.deepEqual(snapshot.items.map(item => item.title), ["Updated table", "Updated catalog", "Updated calendar", "Updated shortcut"])
 
         let privateWrite
         fixture.settingsWrite = (res, send, item, input) => {
             privateWrite = { closed: false, release: () => send({ ...item, ...input }) }
             res.once("close", () => { privateWrite.closed = true })
         }
-        fixture.otherItems = Array.from({ length: 30 }, (_, index) =>
-            dashboardItem(100 + index, "Bob " + index, "single", gridRect(0, index), gridRect(0, index), gridRect(0, index)))
-        await ui.click("Settings for Updated table")
-        await ui.input("Container title", "Private draft")
-        await ui.click("Save", dialogButtons)
-        await waitFor(() => privateWrite, "one pending settings write")
+        await ui.click("Edit dashboard")
+        await rename(table, "Private draft", "Updated table")
+        await ui.click("Save", dock)
+        await waitFor(() => privateWrite, "one pending title write")
         fixture.owner = "bob"
+        fixture.otherItems = [dashboardItem(96, "Other account shortcut", "single", gridRect(0, 0), gridRect(0, 0), gridRect(0, 0))]
         assert.equal(await evaluate(() => window.reliabilitySession.refreshUser()), "verified")
         await waitFor(() => privateWrite.closed, "session-scoped write cancelled")
         privateWrite.release()
-        await ui.click("Edit dashboard")
-        await ui.text("30-container limit")
-        assert.equal(await evaluate(() => [...document.querySelectorAll("[data-dashboard-scroll] button")]
-            .find(button => button.textContent.trim() === "Add container").disabled), true)
-        assert.equal(await evaluate(() => document.querySelector('[data-slot="dialog-content"]') === null), true)
+        await ui.text("Other account shortcut")
+        assert.equal(await evaluate(() => !!document.querySelector('input[value="Private draft"]')), false)
         assert.equal(writes.filter(write => write.input?.title === "Private draft").length, 1)
     })
 })
@@ -1314,17 +1654,19 @@ test("Dashboard table previews filters, saves current text and verifies deleted 
         await row("Latest text")
         await ui.click("Sort by tags", tableSelector + " button")
         await waitFor(() => reads.some(read => read.sort === "tags" && read.order === "asc"), "server tag sort")
-        await ui.click("Settings for Research table")
+        assert.equal(await evaluate(selector => !!document.querySelector(selector + ' [aria-label^="Settings for"]'), tableSelector), false)
+        await ui.filterTags(tableSelector)
         await ui.input("Search tags", "Late tag")
         await tagChoice("Late tag")
-        for (const match of ["all", "exact"]) {
-            await ui.select("Tag matching", match)
+        await ui.click("Close", ui.dialog + " button")
+        for (const [match, label] of [["all", "All selected tags"], ["exact", "Exactly selected tags"]]) {
+            await ui.filterOption(tableSelector, "Filter mode", label)
             await waitFor(() => reads.some(read => read.match === match), match + " query")
         }
-        await ui.input("Filter by item title", "Keep this search")
+        await textInput("Keep this search")
         await row("Keep this search")
         fixture.tagLookupResponse = send => send({ detail: "Lookup unavailable" }, 503)
-        await ui.click("Save", ui.dialog + " button")
+        await ui.click("Save filters", tableSelector + " button")
         await ui.text("Could not verify the filter tags.")
         assert.equal(writes.length, 1)
 
@@ -1332,15 +1674,16 @@ test("Dashboard table previews filters, saves current text and verifies deleted 
         fixture.tags = fixture.tags.filter(tag => ![id(1), id(33)].includes(tag.id))
         Object.assign(snapshot.items[0], { filter_tags: [], filter_match: null })
         fixture.tagLookupResponse = undefined
-        await ui.click("Save", ui.dialog + " button")
+        await ui.click("Save filters", tableSelector + " button")
         await row("Keep this search")
         await waitFor(() => writes.length === 2, "tag-safe patch")
         assert.deepEqual(writes[1].input, { filter_query: "Keep this search", sort: "tags", order: "asc" })
-        await ui.click("Settings for Research table")
-        assert.equal(await evaluate(() => document.querySelector('[role=dialog] select')?.value), "")
+        await ui.filterOption(tableSelector, "Filter mode", "No tag restriction", false)
+        await ui.filterTags(tableSelector)
         await ui.input("Search tags", "Topic 0")
         await tagChoice("Topic 0")
-        await ui.input("Filter by item title", "Retained after race")
+        await ui.click("Close", ui.dialog + " button")
+        await textInput("Retained after race")
         fixture.settingsWrite = (_res, send, item, input) => {
             if (input.filter_tags?.includes(id(3))) {
                 fixture.tags = fixture.tags.filter(tag => tag.id !== id(3))
@@ -1348,26 +1691,11 @@ test("Dashboard table previews filters, saves current text and verifies deleted 
             }
             return send(Object.assign(item, input))
         }
-        await ui.click("Save", ui.dialog + " button")
+        await ui.click("Save filters", tableSelector + " button")
         await ui.text("Filter tags changed while saving.")
-        await ui.click("Save", ui.dialog + " button")
+        await ui.click("Save filters", tableSelector + " button")
         await waitFor(() => snapshot.items[0].filter_query === "Retained after race", "safe retry after deletion race")
         assert.deepEqual(writes.at(-1).input, { filter_query: "Retained after race" })
-        await ui.click("Settings for Research table")
-        await waitFor(() => evaluate(async () => {
-            const dialog = document.querySelector("[role=dialog]")
-            const field = [...(dialog?.querySelectorAll("input") ?? [])].find(input =>
-                input.closest("label")?.textContent.trim() === "Filter by item title")
-            if (!field || field.disabled) return false
-            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, "Immediate settings save")
-            field.dispatchEvent(new Event("input", { bubbles: true }))
-            await new Promise(resolve => requestAnimationFrame(resolve))
-            const save = [...dialog.querySelectorAll("button")].find(button => button.textContent === "Save")
-            if (!save || save.disabled) return false
-            save.click()
-            return true
-        }), "immediate Settings save")
-        await waitFor(() => snapshot.items[0].filter_query === "Immediate settings save", "raw Settings input saved")
     })
 })
 
@@ -1675,12 +2003,13 @@ test("Dashboard catalogs reuse safe filter drafts and refresh catalogs, tables a
         await waitFor(() => snapshot.items[0].filter_query === "Latest text", "raw catalog search saved")
         assert.equal(queriedBeforePatch, false)
         await listed(first, "Latest text")
-        await ui.click("Settings for Research cards")
-        await ui.select("Sort by", "tags")
-        await ui.select("Sort order", "asc")
+        assert.equal(await evaluate(selector => !!document.querySelector(selector + ' [aria-label^="Settings for"]'), selector(first)), false)
+        await ui.filterOption(selector(first), "Sort by", "Tags")
+        await ui.filterOption(selector(first), "Sort order", "Ascending")
         await waitFor(() => reads.some(read => read.sort === "tags" && read.order === "asc" &&
             read.include_description === "true"), "catalog tag sort")
 
+        await ui.filterTags(selector(first))
         await ui.input("Search tags", "Late tag")
         await waitFor(() => evaluate(() => {
             const option = [...document.querySelectorAll('[role=dialog] [role=option]')]
@@ -1689,12 +2018,13 @@ test("Dashboard catalogs reuse safe filter drafts and refresh catalogs, tables a
             option.click()
             return true
         }), "select draft tag")
-        await ui.select("Tag matching", "exact")
+        await ui.click("Close", ui.dialog + " button")
+        await ui.filterOption(selector(first), "Filter mode", "Exactly selected tags")
         await waitFor(() => reads.some(read => read.match === "exact" && read.include_description === "true"), "catalog exact match")
         fixture.tags = fixture.tags.filter(tag => ![id(1), id(33)].includes(tag.id))
         Object.assign(snapshot.items[0], { filter_tags: [], filter_match: null })
-        await ui.input("Filter by item title", "")
-        await ui.click("Save", ui.dialog + " button")
+        await search("")
+        await ui.click("Save filters", selector(first) + " button")
         await waitFor(() => writes.length === 2, "tag-safe catalog settings patch")
         assert.deepEqual(writes.at(-1).input, { filter_query: "", sort: "tags", order: "asc" })
         await listed(first, "Baseline listing")
@@ -1981,7 +2311,7 @@ test("Dashboard single shortcuts adapt to tile dimensions and load only their ne
     })
 })
 
-test("Dashboard single selection, replacement and deletion preserve layout edits in Chrome", {
+test("Dashboard single picker searches, pages, replaces and clears items in Chrome", {
     skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable", timeout: 75_000,
 }, async () => {
     const tile = dashboardItem(155, "Focus shortcut", "single",
@@ -1990,10 +2320,19 @@ test("Dashboard single selection, replacement and deletion preserve layout edits
     const old = { id: id(655), type: "note", title: "Original item", tags: [], content: "Original content" }
     const replacement = { id: id(656), type: "note", title: "Replacement item", tags: [],
         content: "Replacement note body", description: "Existing note description" }
-    let releaseOriginal, deleted = false
+    let releaseOriginal, deleted = false, failSearch = true
+    const pickerReads = []
     fixture.libraryResponse = (send, url) => {
         const q = (url.searchParams.get("q") ?? "").toLowerCase()
-        const items = (deleted ? [old] : [old, replacement]).filter(item => item.title.toLowerCase().includes(q))
+        const ids = url.searchParams.getAll("ids")
+        pickerReads.push({ collections: url.searchParams.getAll("collections"), q, ids })
+        if (q === "temporarily unavailable" && failSearch) return send({ detail: "Library search failed." }, 503)
+        if (q === "page example" && !url.searchParams.has("cursor")) {
+            return send({ items: [], has_more: true, next_cursor: "second-page" })
+        }
+        const items = q === "page example" ? [replacement, { ...old, type: "event" }]
+            : (deleted ? [old] : [old, replacement]).filter(item => item.title.toLowerCase().includes(q) &&
+                (!ids.length || ids.includes(item.id)))
         return send({ items, has_more: false, next_cursor: null })
     }
     fixture.shortcutResponse = (send, route, _url, method) => {
@@ -2012,23 +2351,76 @@ test("Dashboard single selection, replacement and deletion preserve layout edits
         const { command, evaluate } = browser
         const ui = dashboardActions(browser)
         const selector = `[data-container-id="${tile.id}"]`
+        const buttons = ui.dialog + " button"
+        const settings = () => ui.click("Settings for Focus shortcut")
         const pick = async item => {
             await ui.input("Search items", item.title)
             await ui.click(item.title, ui.dialog + " [role=option]")
         }
+        const selected = title => waitFor(() => evaluate(title =>
+            [...document.querySelectorAll('[role=dialog] [data-slot="badge"][data-variant="outline"]')]
+                .some(badge => badge.title === title), title), title + " selected badge")
         await ui.viewport(1280)
         await command("Page.navigate", { url: new URL("/", libraryUrl).href })
         await ui.click("Select an item for Focus shortcut", selector + " button")
-        await pick(old)
-        await ui.click("Save", ui.dialog + " button")
+        await ui.input("Search items", "Original")
+        await waitFor(() => evaluate(() => !!document.querySelector('[role=dialog] [role=option][aria-label="Original item"]')),
+            "keyboard option")
+        await evaluate(() => document.querySelector('[role=dialog] input[aria-label="Search items"]').focus())
+        await ui.key("ArrowDown", 40)
+        await ui.key("Enter", 13)
+        await selected(old.title)
+        assert.equal(writes.length, 0)
+        await ui.click("Save", buttons)
         await waitFor(() => releaseOriginal, "selected note requested")
-        await ui.click("Settings for Focus shortcut")
+        await ui.viewport(320, 480)
+        await settings()
+        await selected(old.title)
         await pick(replacement)
-        await ui.click("Cancel", ui.dialog + " button")
+        await selected(replacement.title)
+        await ui.click("Cancel", buttons)
         assert.equal(snapshot.items[0].item_id, old.id)
-        await ui.click("Settings for Focus shortcut")
+
+        await settings()
+        await ui.input("Search items", "temporarily unavailable")
+        await ui.text("Could not load items.")
+        failSearch = false
+        await ui.click("Retry item search", buttons)
+        await ui.text("No matching items.")
+        await selected(old.title)
+        await ui.input("Search items", "page example")
+        await ui.click("Load more items", buttons)
+        const point = await waitFor(() => evaluate(() => {
+            const option = document.querySelector('[role=dialog] [role=option][aria-label="Replacement item"]')
+            if (!option) return false
+            const rect = option.getBoundingClientRect()
+            return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+        }), "touch item on the next page")
+        assert.equal(await evaluate(() => document.querySelectorAll('[role=dialog] [role=option]').length), 1)
+        await command("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 })
+        await command("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] })
+        await command("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+        await selected(replacement.title)
+        await command("Emulation.setTouchEmulationEnabled", { enabled: false })
+        assert.ok(pickerReads.every(read => read.collections.length === 1 && read.collections[0] === "notes"))
+        fixture.settingsWrite = (_res, send) => send({ detail: "Item not found." }, 404)
+        await ui.click("Save", buttons)
+        await ui.text("The selected item is unavailable.")
+        assert.equal(snapshot.items[0].item_id, old.id)
+        await selected(replacement.title)
+        fixture.settingsWrite = null
+        await ui.click("Save", buttons)
+        await waitFor(() => snapshot.items[0].item_id === replacement.id, "replacement saved")
+
+        await settings()
+        await selected(replacement.title)
+        await ui.click("Clear item", buttons)
+        await ui.click("Save", buttons)
+        await waitFor(() => snapshot.items[0].item_id === null, "selection cleared")
+        await ui.viewport(1280)
+        await settings()
         await pick(replacement)
-        await ui.click("Save", ui.dialog + " button")
+        await ui.click("Save", buttons)
         await ui.text("Existing note description")
         releaseOriginal()
         // Change the server data while the shortcut still has an older cached detail.
@@ -2056,11 +2448,61 @@ test("Dashboard single selection, replacement and deletion preserve layout edits
         await ui.click("Save")
         await ui.coordinate(tile.id, moved, 0)
         assert.deepEqual(writes.map(write => [write.method, write.input.item_id]), [
-            ["PATCH", old.id], ["PATCH", replacement.id], ["PATCH", undefined],
+            ["PATCH", old.id], ["PATCH", replacement.id], ["PATCH", replacement.id], ["PATCH", null],
+            ["PATCH", replacement.id], ["PATCH", undefined],
         ])
         assert.equal(snapshot.items[0].item_id, null)
     })
 })
+
+function calendarControls({ command, evaluate }) {
+    async function click(selector, label) {
+        const point = await waitFor(() => evaluate((selector, label) => {
+            const element = [...document.querySelectorAll(selector)].find(node =>
+                node.getBoundingClientRect().width > 0 &&
+                (!label || node.textContent.trim() === label || node.getAttribute("aria-label") === label))
+            if (!element) return false
+            element.scrollIntoView({ block: "nearest", inline: "nearest" })
+            const { x, y, width, height } = element.getBoundingClientRect()
+            return { x: x + width / 2, y: y + height / 2 }
+        }, selector, label), label ?? selector)
+        await command("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount: 1 })
+        await command("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount: 1 })
+    }
+
+    async function key(key) {
+        const codes = { Enter: 13, Escape: 27, ArrowLeft: 37, ArrowDown: 40 }
+        const event = { key, code: key, windowsVirtualKeyCode: codes[key], nativeVirtualKeyCode: codes[key] }
+        await command("Input.dispatchKeyEvent", { type: "keyDown", ...event })
+        await command("Input.dispatchKeyEvent", { type: "keyUp", ...event })
+    }
+
+    const openMonth = tile => click(tile + ' button[aria-label="Month"]')
+    const openYear = tile => click(tile + ' button[aria-label="Year"]')
+    const monthName = (month, format) => evaluate((month, format) =>
+        new Intl.DateTimeFormat(undefined, { month: format, timeZone: "UTC" })
+            .format(new Date(Date.UTC(2000, month - 1, 1))), month, format)
+    const searchYear = year => waitFor(() => evaluate(year => {
+        const input = document.querySelector('input[aria-label="Search year"]')
+        if (!input || input !== document.activeElement) return false
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, String(year))
+        input.dispatchEvent(new Event("input", { bubbles: true }))
+        return true
+    }, year), "search year")
+
+    return {
+        click, key, openMonth, openYear, searchYear, monthName,
+        async selectMonth(tile, month, format = "long") {
+            await openMonth(tile)
+            await click('[role="listbox"] [role="option"]', await monthName(month, format))
+        },
+        async selectYear(tile, year) {
+            await openYear(tile)
+            await searchYear(year)
+            await click('[data-slot="command-item"]', String(year))
+        },
+    }
+}
 
 test("Dashboard calendars page month data, preview independent filters and open event modals in Chrome", {
     skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable", timeout: 90_000,
@@ -2141,35 +2583,41 @@ test("Dashboard calendars page month data, preview independent filters and open 
     await withReliabilityBrowser(middleware, async (browser, libraryUrl) => {
         const { command, evaluate } = browser
         const ui = dashboardActions(browser)
+        const controls = calendarControls(browser)
         const tile = item => `[data-container-id="${item.id}"]`
         const buttons = item => tile(item) + " button"
         const day = (item, date) => tile(item) + ` [data-calendar-day="${date}"]`
         const dayCount = (item, date, total) => waitFor(() => evaluate((selector, total) =>
             document.querySelector(selector)?.getAttribute("aria-label")?.endsWith("," + " " + total +
                 (total === 1 ? " event" : " events")), day(item, date), total), `${total} occurrences on ${date}`)
+        const checkPreviews = (item, date, visible, hidden) => waitFor(() => evaluate((selector, dayNumber, visible, hidden) => {
+            const cell = document.querySelector(selector)
+            const overflow = hidden ? "+" + hidden : ""
+            return cell?.querySelectorAll("[data-event-dot]").length === visible &&
+                (cell.querySelector("[data-calendar-overflow]")?.textContent ?? "") === overflow &&
+                cell.textContent.trim() === dayNumber + overflow && !cell.querySelector("[title]")
+        }, day(item, date), String(Number(date.slice(-2))), visible, hidden),
+        `${visible} dots and ${hidden} hidden events on ${date}`)
         const showDay = (item, date) => waitFor(() => evaluate(selector => {
             const button = document.querySelector(selector)
             if (!button) return false
             button.click()
             return true
         }, day(item, date)), "open day " + date)
-        const selectMonth = (item, number) => waitFor(() => evaluate((selector, number) => {
-            const select = document.querySelector(selector + ' select[aria-label="Month"]')
-            if (!select) return false
-            select.value = String(number)
-            select.dispatchEvent(new Event("change", { bubbles: true }))
-            return true
-        }, tile(item), number), "select month")
-        const selectYear = (item, year) => waitFor(() => evaluate(async (selector, year) => {
-            const input = document.querySelector(selector + ' input[aria-label="Year"]')
-            if (!input) return false
-            input.focus()
-            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, String(year))
-            input.dispatchEvent(new Event("input", { bubbles: true }))
-            await new Promise(resolve => requestAnimationFrame(resolve))
-            input.blur()
-            return true
-        }, tile(item), year), "select year")
+        const selectMonth = async (item, month) => {
+            const selector = tile(item) + ' button[aria-label="Month"]'
+            // Leave room for the portaled month options even when the tile starts below the dock.
+            await evaluate(selector => { document.querySelector(selector).scrollIntoView({ block: "center" }) }, selector)
+            await controls.selectMonth(tile(item), month)
+            const label = await controls.monthName(month, "long")
+            await waitFor(() => evaluate((selector, label) => document.querySelector(selector)?.getAttribute("aria-description") === label,
+                selector, label), item.title + " month " + label)
+        }
+        const selectYear = async (item, year) => {
+            await controls.selectYear(tile(item), year)
+            await waitFor(() => evaluate(selector => !document.querySelector(selector),
+                '[data-open] input[aria-label="Search year"]'), "year picker closed")
+        }
         const field = (name, value) => waitFor(() => evaluate((name, value) => {
             const input = document.querySelector('[role=dialog] input[name="' + name + '"]')
             if (!input || input.disabled) return false
@@ -2177,15 +2625,6 @@ test("Dashboard calendars page month data, preview independent filters and open 
             input.dispatchEvent(new Event("input", { bubbles: true }))
             return true
         }, name, value), name)
-        const openTags = async () => {
-            await ui.click("Filters", buttons(first))
-            await waitFor(() => evaluate(() => {
-                const entry = [...document.querySelectorAll("[role=menuitem]")].find(el => /^Tags \(\d+\)$/.test(el.textContent))
-                if (!entry) return false
-                entry.click()
-                return true
-            }), "calendar tags menu")
-        }
         await command("Emulation.setTimezoneOverride", { timezoneId: "Europe/Prague" })
         await ui.viewport(1260)
         await command("Page.navigate", { url: new URL("/", libraryUrl).href })
@@ -2200,8 +2639,11 @@ test("Dashboard calendars page month data, preview independent filters and open 
         const { nodes } = await command("Accessibility.getFullAXTree")
         const headings = nodes.filter(node => node.role?.value === "columnheader").map(node => node.name?.value)
         assert.deepEqual(headings.slice(0, 7), ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"])
-        await waitFor(() => evaluate(selector => !!document.querySelector(selector + ' [data-calendar-presentation="expanded"]'),
-            tile(first)), "expanded on a wide, tall tile")
+        await checkPreviews(first, "2026-03-29", 3, 2)
+        await ui.viewport(1100)
+        await checkPreviews(first, "2026-03-29", 2, 3)
+        await ui.viewport(1260)
+        await checkPreviews(first, "2026-03-29", 3, 2)
         await waitFor(() => evaluate(selector => {
             const dot = document.querySelector(selector + " [data-event-dot]")
             return dot && getComputedStyle(dot).backgroundColor === "rgb(18, 52, 86)"
@@ -2226,16 +2668,19 @@ test("Dashboard calendars page month data, preview independent filters and open 
         await selectYear(second, 2026)
         await selectMonth(second, 3)
         await dayCount(second, "2026-03-29", 2)
-        await ui.click("Settings for Course calendar")
+        assert.equal(await evaluate(selector => !!document.querySelector(selector + ' [aria-label^="Settings for"]'), tile(first)), false)
+        await ui.filterTags(tile(first))
         await ui.input("Search tags", "Course")
         await ui.click("Course", ui.dialog + " [role=option]")
-        await ui.select("Tag matching", "exact")
+        await ui.click("Close", ui.dialog + " button")
+        await ui.filterOption(tile(first), "Filter mode", "Exactly selected tags")
         await dayCount(first, "2026-03-29", 2)
+        await checkPreviews(first, "2026-03-29", 2, 0)
         assert.ok(calendarReads.some(read => read.match === "exact" && read.tags[0] === id(1)))
-        await ui.click("Cancel", ui.dialog + " button")
+        await ui.click("Cancel", buttons(first))
         await dayCount(first, "2026-03-29", 5)
         await dayCount(second, "2026-03-29", 2)
-        await openTags()
+        await ui.filterTags(tile(first))
         await ui.input("Search tags", "Course")
         await ui.click("Course", ui.dialog + " [role=option]")
         await ui.click("Close", ui.dialog + " button")
@@ -2245,8 +2690,7 @@ test("Dashboard calendars page month data, preview independent filters and open 
         await ui.breakpoint("mobile")
         await dayCount(first, "2026-03-29", 3)
         await dayCount(second, "2026-03-29", 2)
-        await waitFor(() => evaluate(selector => !!document.querySelector(selector + ' [data-calendar-presentation="compact"]'),
-            tile(first)), "compact on the minimum mobile layout")
+        await checkPreviews(first, "2026-03-29", 1, 2)
         await ui.click("Save filters", buttons(first))
         await waitFor(() => snapshot.items[0].filter_tags[0] === id(1), "persisted calendar filters")
         assert.deepEqual(writes.at(-1).input, { filter_tags: [id(1)], filter_match: "any" })
@@ -2289,7 +2733,7 @@ test("Dashboard calendars page month data, preview independent filters and open 
         assert.deepEqual(creation.tags, [id(1)])
         await dayCount(first, chosen, 1)
 
-        await openTags()
+        await ui.filterTags(tile(first))
         await ui.input("Search tags", "Late tag")
         await ui.click("Late tag", ui.dialog + " [role=option]")
         await ui.click("Close", ui.dialog + " button")
@@ -2315,6 +2759,220 @@ test("Dashboard calendars page month data, preview independent filters and open 
         await ui.click("Toggle theme", "header button")
         await ui.click("Light", '[role="menuitem"]')
         await waitFor(async () => await color() !== dark, "calendar light theme")
+    })
+})
+
+test("Dashboard calendar selectors keep the month layout stable across four, five and six weeks in Chrome", {
+    skip: !executable, timeout: 75_000,
+}, async () => {
+    const tile = dashboardItem(159, "Calendar layout", "calendar",
+        gridRect(0, 0, 8, 7), gridRect(0, 0, 4, 4), gridRect(0, 0, 2, 4), "event")
+    Object.assign(tile, { filter_tags: [id(1)], filter_match: "any" })
+    const { fixture } = editableDashboardFixture([tile])
+    let holdMonth = null
+    let completeMonth
+    fixture.shortcutResponse = (send, route, url) => {
+        if (route !== "/events/occurrences" || !url.searchParams.has("tags")) return false
+        if (holdMonth && url.searchParams.get("range_start")?.startsWith(holdMonth)) {
+            holdMonth = null
+            completeMonth = () => send([], 200, { "X-Has-More": "false" })
+        } else send([], 200, { "X-Has-More": "false" })
+        return true
+    }
+
+    await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const ui = dashboardActions(browser)
+        const controls = calendarControls(browser)
+        const root = `[data-container-id="${tile.id}"]`
+        const buttons = root + " button"
+        const monthTrigger = buttons + '[aria-label="Month"]'
+        const shown = date => waitFor(() => evaluate((root, date) =>
+            document.querySelector(root + " [data-calendar-day]")?.dataset.calendarDay === date, root, date), date)
+        const geometry = () => evaluate(root => {
+            const tile = document.querySelector(root)
+            const body = tile.querySelector("[data-calendar-scroll]")
+            const grid = body.querySelector('[role="grid"]')
+            const day = grid.querySelector("[data-calendar-day]")
+            const dimensions = element => {
+                const { top, width, height } = element.getBoundingClientRect()
+                return [top, width, height]
+            }
+            return {
+                grid: dimensions(grid), cell: dimensions(day),
+                rowHeights: [...grid.tBodies[0].rows].map(row => row.getBoundingClientRect().height),
+                footer: dimensions(tile.querySelector("footer")),
+                navigation: dimensions(tile.querySelector('[aria-label="Navigate Calendar layout"]')),
+                overflow: [body.scrollWidth - body.clientWidth, body.scrollHeight - body.clientHeight],
+            }
+        }, root)
+        const checkColumns = async labels => {
+            const layout = await evaluate(root => {
+                const body = document.querySelector(root + " [data-calendar-scroll]")
+                const grid = body.querySelector('[role="grid"]')
+                const headingCells = [...grid.tHead.rows[0].cells]
+                const bounds = node => {
+                    const { left, width } = node.getBoundingClientRect()
+                    return [left, width]
+                }
+                const rows = [...grid.tBodies[0].rows]
+                const currentWeek = rows.find(row => row.hasAttribute("data-current-week"))
+                return {
+                    gridWidth: grid.getBoundingClientRect().width,
+                    bodyWidth: body.clientWidth - parseFloat(getComputedStyle(body).paddingLeft) -
+                        parseFloat(getComputedStyle(body).paddingRight),
+                    headings: headingCells.map(bounds),
+                    labels: headingCells.map(cell => cell.innerText.trim()),
+                    rows: rows.map(row => [...row.cells].map(bounds)),
+                    highlighted: currentWeek && [...currentWeek.cells].every(cell =>
+                        getComputedStyle(cell).backgroundColor !== "rgba(0, 0, 0, 0)"),
+                    buttonsAligned: rows.every(row => [...row.cells].every((cell, index) => {
+                        const [headingStart, headingWidth] = bounds(headingCells[index].firstElementChild)
+                        const button = cell.querySelector("[data-calendar-day]")
+                        if (!button) return true
+                        const [dayStart, dayWidth] = bounds(button)
+                        return Math.abs(dayStart - headingStart) < 1 && Math.abs(dayWidth - headingWidth) < 1
+                    })),
+                }
+            }, root)
+            assert.ok(Math.abs(layout.gridWidth - layout.bodyWidth) < 1, JSON.stringify(layout))
+            assert.deepEqual(layout.labels, labels)
+            assert.equal(layout.headings.length, 7)
+            assert.ok(layout.headings.every(([, width]) => Math.abs(width - layout.gridWidth / 7) < 1))
+            assert.equal(layout.rows.length, 6)
+            assert.deepEqual(layout.rows, Array.from({ length: 6 }, () => layout.headings))
+            assert.ok(layout.highlighted, "the current week has a background across all seven cells")
+            assert.ok(layout.buttonsAligned, "weekday headings and day buttons align")
+            const { nodes } = await command("Accessibility.getFullAXTree")
+            assert.deepEqual(nodes.filter(node => node.role?.value === "columnheader").map(node => node.name?.value),
+                ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"])
+        }
+
+        await command("Emulation.setTimezoneOverride", { timezoneId: "UTC" })
+        await ui.viewport(1260)
+        await command("Page.navigate", { url: new URL("/", libraryUrl).href })
+        const today = await waitFor(() => evaluate(root => {
+            const tile = document.querySelector(root)
+            const day = tile?.querySelector('[aria-current="date"]')
+            if (!day) return false
+            return { date: day.dataset.calendarDay,
+                currentRows: tile.querySelectorAll("tr[data-current-week]").length,
+                inCurrentRow: !!day.closest("tr[data-current-week]"),
+                primary: getComputedStyle(day).backgroundColor !== getComputedStyle(
+                    tile.querySelector('[data-calendar-day]:not([aria-current])')).backgroundColor }
+        }, root), "current week and today")
+        assert.deepEqual([today.currentRows, today.inCurrentRow, today.primary], [1, true, true])
+        await checkColumns(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"])
+        await ui.viewport(1100)
+        await ui.breakpoint("desktop")
+        await waitFor(async () => (await geometry()).grid[1] < 720, "medium calendar width within desktop Dashboard")
+        await checkColumns(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"])
+        await ui.viewport(320)
+        await ui.breakpoint("mobile")
+        await shown(today.date.slice(0, 7) + "-01")
+        await waitFor(async () => (await geometry()).grid[1] < 440, "narrow calendar width")
+        await checkColumns(["M", "T", "W", "T", "F", "S", "S"])
+        await ui.viewport(1260)
+        await ui.breakpoint("desktop")
+        await waitFor(async () => (await geometry()).grid[1] >= 720, "wide calendar width restored")
+
+        await controls.openYear(root)
+        assert.equal(await waitFor(() => evaluate(() => document.querySelectorAll('[data-slot="command-item"]').length),
+            "nearby years"), 21)
+        await controls.searchYear(10000)
+        await ui.text("Enter a year from 1 to 9999.")
+        await controls.key("Escape")
+        await waitFor(() => evaluate(root => document.activeElement?.matches(root + ' button[aria-label="Year"]'), root),
+            "year trigger focus after Escape")
+        assert.equal(await evaluate(root => document.querySelector(root + ' [aria-current="date"]')?.dataset.calendarDay, root),
+            today.date)
+
+        await controls.openYear(root)
+        await controls.searchYear(2027)
+        await waitFor(() => evaluate(() => document.querySelector('[data-slot="command-item"][data-selected="true"]')?.textContent === "2027"),
+            "exact year keyboard selection")
+        await controls.key("Enter")
+        await controls.selectMonth(root, 2)
+        await shown("2027-02-01")
+        await ui.text("No events this month")
+        const desktop = await geometry()
+        assert.equal(desktop.rowHeights.length, 6)
+        assert.ok(desktop.rowHeights.every(height => height === desktop.rowHeights[0]))
+        assert.deepEqual(desktop.overflow, [0, 0])
+
+        for (const [month, occupiedWeeks] of [[4, 5], [5, 6]]) {
+            holdMonth = `2027-0${month}`
+            await controls.selectMonth(root, month)
+            await shown(`2027-0${month}-01`)
+            await waitFor(() => completeMonth && evaluate(root => !!document.querySelector(root + ' [aria-label="Loading occurrences"]'), root),
+                "pending month with its calendar grid")
+            const pending = await geometry()
+            assert.deepEqual({ ...pending, cell: pending.cell.slice(1) }, { ...desktop, cell: desktop.cell.slice(1) })
+            assert.equal(await evaluate(root => [...document.querySelectorAll(root + " tbody tr")]
+                .filter(row => row.querySelector("[data-calendar-day]")).length, root), occupiedWeeks)
+            completeMonth()
+            completeMonth = null
+            await ui.text("No events this month")
+            assert.deepEqual(await geometry(), pending)
+        }
+
+        // The themed month selector supports keyboard movement and selection.
+        await evaluate(selector => document.querySelector(selector).focus(), monthTrigger)
+        await controls.key("ArrowDown")
+        await waitFor(() => evaluate(() => document.activeElement?.matches('[role="option"][data-selected]')),
+            "focus on the selected month")
+        await controls.key("ArrowDown")
+        const june = await controls.monthName(6, "long")
+        await waitFor(() => evaluate(label => document.activeElement?.matches('[role="option"][data-highlighted]') &&
+            document.activeElement.textContent === label, june), "keyboard focus moves to June")
+        await controls.key("Enter")
+        await shown("2027-06-01")
+        await controls.selectMonth(root, 12)
+        await ui.click("Next month", buttons)
+        await shown("2028-01-01")
+        await ui.click("Previous month", buttons)
+        await shown("2027-12-01")
+        await controls.selectYear(root, 9999)
+        await shown("9999-12-01")
+        assert.ok(await evaluate(selector => document.querySelector(selector)?.disabled, buttons + '[aria-label="Next month"]'))
+        await controls.selectMonth(root, 1)
+        await shown("9999-01-01")
+        await controls.selectYear(root, 1)
+        await shown("0001-01-01")
+        assert.ok(await evaluate(selector => document.querySelector(selector)?.disabled, buttons + '[aria-label="Previous month"]'))
+        await ui.click("Today", buttons)
+        await shown(today.date.slice(0, 7) + "-01")
+
+        await controls.selectYear(root, 2027)
+        await controls.selectMonth(root, 2)
+        await ui.viewport(760)
+        await ui.breakpoint("tablet")
+        assert.equal(await evaluate(selector => document.querySelector(selector).textContent, monthTrigger),
+            await controls.monthName(2, "long"))
+        await ui.viewport(320)
+        await ui.breakpoint("mobile")
+        assert.equal(await evaluate(selector => document.querySelector(selector).textContent, monthTrigger),
+            await controls.monthName(2, "short"))
+        const mobile = await geometry()
+        assert.equal(mobile.overflow[0], 0)
+        assert.ok(mobile.overflow[1] > 0)
+        await controls.selectMonth(root, 5, "short")
+        await shown("2027-05-01")
+        const mobileMay = await geometry()
+        assert.deepEqual(mobileMay.overflow, mobile.overflow)
+        assert.deepEqual(mobileMay.footer, mobile.footer)
+        assert.ok(await evaluate(root => {
+            const tile = document.querySelector(root)
+            const body = tile.querySelector("[data-calendar-scroll]")
+            body.scrollTop = body.scrollHeight
+            const last = tile.querySelector('[data-calendar-day="2027-05-31"]').getBoundingClientRect()
+            const bounds = body.getBoundingClientRect()
+            return body.scrollTop > 0 && last.top >= bounds.top && last.bottom <= bounds.bottom
+        }, root), "last day fits in scrolled body")
+        await evaluate(root => document.querySelector(root + ' [data-calendar-day="2027-05-31"]').focus(), root)
+        await controls.key("ArrowLeft")
+        await waitFor(() => evaluate(() => document.activeElement?.dataset.calendarDay === "2027-05-30"),
+            "keyboard focus moves to the previous day")
     })
 })
 
@@ -2345,9 +3003,15 @@ test("Dashboard calendar reports the 100-request limit and retries from the firs
         await ui.text("Could not load the full month. Try narrower filters or retry.")
         assert.equal(cursors.length, 100)
         assert.equal(await evaluate(() => document.querySelector("[data-calendar-day]")), null)
+        const measure = () => evaluate(() => {
+            const body = document.querySelector("[data-calendar-scroll]")
+            return [body.scrollHeight, body.clientHeight, body.scrollWidth, body.clientWidth]
+        })
+        const errorSize = await measure()
         recover = true
         await ui.click("Retry")
         await ui.text("No events this month")
+        assert.deepEqual(await measure(), errorSize)
         assert.equal(cursors.length, 101)
         assert.equal(cursors.at(-1), null)
     })

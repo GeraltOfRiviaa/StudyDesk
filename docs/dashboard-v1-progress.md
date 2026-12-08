@@ -458,3 +458,114 @@ Dashboard has a bottom-left editing dock and a full-height native scroll area. D
 
 - At mobile, tablet, and desktop widths in both themes, inspect the transparent pencil and editing controls at the top and bottom of a long Dashboard. Trigger a toast on a narrow screen and check that all dock buttons remain reachable.
 - Check that the valid, invalid, and swap previews read clearly over tile content and remain easy to distinguish while scrolling. Subjective visual approval is pending.
+
+## CP10.3 — Library column sorting
+
+### Overview
+
+The Library Items table uses the Dashboard sort buttons for Title, Tags, Created at, and Updated at. All four fields are also available in the Filters menu. The default remains Updated at, descending. Created at appears from the medium breakpoint and Updated at from the large breakpoint, matching their row cells. The main Library uses the existing item endpoint and page size of 30 for every sort.
+
+### Files and entry points
+
+| File | Important functions and callers |
+|---|---|
+| [SortHeading.jsx](../frontend/src/components/library/SortHeading.jsx#L4), [DashboardTable.jsx](../frontend/src/components/dashboard/DashboardTable.jsx#L42), [Library.jsx](../frontend/src/pages/Library.jsx#L170) | `SortHeading()` displays the shared direction indicator and calls the parent with the next sort field and order. The Dashboard applies those values to its draft and the Library applies them to its URL. |
+| [useLibraryFilters.js](../frontend/src/hooks/useLibraryFilters.js#L3), [FilterButton.jsx](../frontend/src/components/buttons/FilterButton.jsx#L96) | `setSort()` writes the header's field and order in one navigation. The menu reads the same URL state and updates the field and order independently. |
+| [LibraryResults.jsx](../frontend/src/components/library/LibraryResults.jsx#L48), [LibraryRow.jsx](../frontend/src/components/library/LibraryRow.jsx#L11) | The item table exposes a row group, rows, and cells so the sortable column headers have table context for assistive technology. |
+
+### Execution flow
+
+1. A header click selects ascending on a different field or reverses the active direction. `setSort(field, order)` copies the URL parameters, updates the two sort values, and preserves search and filters. The new URL state updates the header arrows and both menu radio groups.
+2. The sort change gives `useLibrarySequence()` a new view key and clears selection and select-all carryover. The results remount at the top. `useLibrary()` starts at a null cursor, and `fetchLibrary()` sends the new field and order to the existing endpoint. Later pages use the cursor returned for that sort. The existing retry and invalid-cursor recovery continue to apply. [useLibrary.js](../frontend/src/hooks/useLibrary.js#L6) [libraryApi.js](../frontend/src/api/libraryApi.js#L7)
+3. If the user switches to Tags browsing while the URL has `sort=tags`, the tag list uses Updated at with the current direction. The item sort stays in the URL so switching back restores it. [Library.jsx](../frontend/src/pages/Library.jsx#L65)
+
+### Verification
+
+- All five targeted Library pagination tests passed. They cover cursor restarts on sort and filter changes, cursor recovery, and retry behavior. [libraryPagination.test.js](../frontend/tests/libraryPagination.test.js#L42)
+- The CP10.3 Chromium test passed on rerun after correcting the simulated Enter key event. It covered a direct tag-sort URL, both header toggles, menu changes in both directions, filter preservation, scroll and selection reset, cursor paging in both tag sort directions, and Tags browsing. Five related Chromium cases also passed, covering Dashboard table sorting, paging and bulk actions, catalog filter drafts, and Library Event filtering, linking, and bulk deletion. Chromium used the local mock API in all six cases. [reliabilityBrowser.test.js](../frontend/tests/reliabilityBrowser.test.js#L261)
+- Frontend lint, the production build, and the Git whitespace check passed. The build reported Vite's existing bundle-size warning.
+- After adding the date headers, the updated Library sorting test and the Dashboard table sorting regression both passed in Chromium. The Library test covers both date directions, the active header and menu values, paging and selection reset on a date sort, and visibility at 400, 800, and 1,100 px. Lint and the production build passed with the same build warning. [Date sorting checks](../frontend/tests/reliabilityBrowser.test.js#L400)
+
+### Manual visual review
+
+- At narrow, medium, and desktop widths in both themes, inspect header and date-cell alignment, keyboard focus, and the inactive, ascending, and descending arrows. Check that the Filters menu's selected field and direction are both easy to identify. Subjective visual approval is pending.
+
+## CP10.4 — Calendar appearance and navigation
+
+### Overview
+
+Dashboard calendar tiles use a themed month selector and searchable year picker. Seven equal columns fill the calendar body, and six reserved rows grow with the available height. The calendar surrounds the current week with one continuous highlight and keeps today in the primary color. Day cells show colored dots, and the day dialog lists the event titles.
+
+### Files and entry points
+
+| File | Important functions and callers |
+|---|---|
+| [DashboardCalendar.jsx](../frontend/src/components/dashboard/DashboardCalendar.jsx#L221) | `DashboardCalendar()` owns the visible month, day selection, and preview limit. `CalendarNavigation()` calls `changeMonth()`, and `CalendarYearPicker()` supplies the selected year. `CalendarWeek()` marks the current row and `CalendarDayButton()` renders the previews. |
+| [DashboardGrid.jsx](../frontend/src/components/dashboard/DashboardGrid.jsx#L245) | `DashboardGrid()` supplies the active breakpoint to the mounted calendar for responsive month labels. |
+| [select.jsx](../frontend/src/components/ui/select.jsx#L9), [dashboardCalendar.css](../frontend/src/components/dashboard/dashboardCalendar.css#L1) | The shadcn Select wrappers style the existing Base UI primitives. Calendar CSS sizes the body and its week rows with the same geometry for loading, results, and errors. |
+| [reliabilityBrowser.test.js](../frontend/tests/reliabilityBrowser.test.js#L2260) | The calendar regressions use the rendered selectors and local mock API to verify navigation, measurements, and event interactions. |
+
+### Execution flow
+
+1. Month or year selection calls `changeMonth(value)` with the first day of the chosen month. The component clears the old day selection and passes the new month, current timezone, and filter draft to the existing occurrence query.
+2. DayPicker renders six weeks with outside dates hidden. `CalendarWeek()` marks the row intersecting the current local Monday–Sunday week. CSS paints the rounded highlight inside the existing day cells so the table keeps the same column boundaries for every week. `CalendarDayButton()` reads the fetched occurrences for its date, renders dots up to the preview limit, and lists remaining occurrences as `+X`. Each dot uses the event’s first tag color when available.
+3. Clicking a day or its overflow opens `CalendarDayDialog()` with the full list. Closing returns focus to the day when possible and otherwise to the month trigger. Choosing an occurrence opens the shared event editor after the day dialog closes. The footer opens the existing creation form.
+4. Loading and empty messages share a fixed-height line. A query error uses the same body footprint and offers Retry. The toolbar and footer stay outside the scroll area so controls remain reachable when the grid needs to scroll.
+
+### Configuration
+
+- Month labels are localized, with abbreviations at the mobile Dashboard breakpoint. The year picker offers 21 nearby years and accepts exact searches from 1 to 9999.
+- Calendar content widths below 440 px show up to one dot per day. From 440 px, the limit is two, and from 720 px, it is three. At the same widths `CalendarWeekday()` shows one letter, three letters, and full names. DayPicker supplies full accessible column names at every width.
+- Day buttons have a 40 px minimum height. The calendar uses 1 px horizontal cell padding when the scroll body content is at most 320 px wide. CP10.1 continues to govern tile sizing and placement.
+
+### Verification
+
+- All five calendar unit tests passed. All five targeted Chrome regressions passed against the local mock API, with zero skips. They covered themed selectors by pointer and keyboard, the year bounds, Previous, Next and Today, month label breakpoints, the mobile overflow count, event and filter interactions, and Retry.
+- The browser measured the same grid footprint and scrollbar state across four-, five-, and six-week months and delayed responses. It verified that the last date could be scrolled into view on mobile and that the 320 px Dashboard retained its minimum day button width after reducing horizontal cell padding. [Calendar layout regression](../frontend/tests/reliabilityBrowser.test.js#L2562)
+- Frontend lint, the production build, and the Git whitespace check passed. Vite reported its existing bundle-size warning.
+- The layout correction passed five targeted Chrome regressions across the focused runs. At 320, 1,100, and 1,260 px viewport widths, the layout test checked seven equal columns filling the scroll body, aligned headings and day buttons in all six rows, the current-week background, and full accessible weekday names in all three label modes. Lint, the production build, and the Git whitespace check passed after the correction. Vite reported the same bundle-size warning. [Column measurements](../frontend/tests/reliabilityBrowser.test.js#L2606)
+- Three targeted Chrome regressions passed for the dot-only previews. They checked the one-, two-, and three-dot limits, overflow counts, title-free cells, and the full event list in the day dialog. The navigation regression passed on rerun after waiting for the January selection before changing to year 1. Lint, the production build, and the Git whitespace check passed. Vite reported the same bundle-size warning. [Dot and overflow checks](../frontend/tests/reliabilityBrowser.test.js#L2395)
+
+### Manual visual review
+
+- In both themes, inspect a narrow, medium, and wide calendar. Check the weekday abbreviations, the alignment of cells beneath them, and the continuous week outline where the current week crosses a month boundary. Also inspect today’s color, the selector menus, dot spacing, and overflow text on busy dates.
+- For short and tall six-week tiles, check loading, empty, and retry states with the toolbar and footer visible. Subjective visual approval is pending.
+
+## CP10.5 — Container creation and settings
+
+### Overview
+
+The Dashboard adds containers through three steps based on the mobile design. Dashboard edit mode supports inline titles for all views. Table, Catalog, and Calendar use their own filter controls, and the Single settings gear opens a searchable item picker. [Creation reference](design/dashboard/adding-contianer-flow.png)
+
+### Files and entry points
+
+| File | Important functions and callers |
+|---|---|
+| [Dashboard.jsx](../frontend/src/pages/Dashboard.jsx#L33) | `Home()` opens the wizard from Add container and calls the editor from dock Save, Cancel, and Check saved title. |
+| [ContainerDialogs.jsx](../frontend/src/components/dashboard/ContainerDialogs.jsx#L50) | `CreateContainerDialog()` holds the wizard choices and submits the completed form. `ContainerSettingsDialog()` uses `SingleItemPicker()` to edit the selected ID. |
+| [DashboardContainer.jsx](../frontend/src/components/dashboard/DashboardContainer.jsx#L8), [DashboardGrid.jsx](../frontend/src/components/dashboard/DashboardGrid.jsx), [DashboardSingle.jsx](../frontend/src/components/dashboard/DashboardSingle.jsx#L37) | The grid passes the current title drafts to `ContainerTitleInput()`. Single tiles reserve space for the input beside their edit controls. |
+| [useDashboardEditor.js](../frontend/src/hooks/useDashboardEditor.js#L234) | `save()` validates the edit session. `saveTitles()` and `reviewTitle()` reuse `updateSettings()` for writes and readback. `membership()` still handles immediate Add. |
+
+### Execution flow
+
+1. **Add container** asks for an item type, a compatible view, and a title. The finish step offers existing tags for Table, Catalog, and Calendar. Finish passes the choices to the editor, which computes and validates the three initial layouts before sending the existing create request. The editor refreshes the Dashboard snapshot after the write.
+2. **Edit dashboard** displays an input for each container title. Typing updates the draft for that ID, so a change of breakpoint keeps the text. Dock **Save** sends title-only patches in sequence and then submits a layout batch when needed. Dock **Cancel** discards outstanding title and layout edits. Filter previews and their tile-level Save and Cancel stay independent of the dock.
+3. **Single settings** uses a debounced Library query scoped to the container type. A separate ID lookup can supply the selected badge when search results omit it. Choosing or clearing the badge edits the local draft. **Save** sends the selected ID or explicit null and refreshes the saved container metadata. **Cancel** discards the selection draft.
+
+### Configuration and recovery
+
+- Titles are trimmed and limited to 150 characters. The creation picker accepts up to 100 existing tags. The API defaults to matching any selected tag. A new Single shortcut starts empty. Type and view are set at creation.
+- An Add rejected by layout validation stays in the wizard for review or retry. Existing capacity, collision, and uncertain-write checks remain part of the editor's Add path.
+- Title and layout writes use separate requests. An interrupted Save keeps confirmed writes and leaves the remaining drafts available. **Check saved title** reads the latest value before another write. If a Single selection disappears before Save, the dialog reports the missing item and keeps the picker open when the container still exists.
+
+### Verification
+
+- Both targeted Dashboard unit tests passed. They cover compatible views and changed settings fields, tag match defaults, and draft handling after membership changes. [dashboardEditing.test.js](../frontend/tests/dashboardEditing.test.js)
+- All six focused Chromium regressions passed across the final targeted runs with the local mock API. They cover wizard validation, tagged and empty creation, stale versions, duplicate submission, capacity, and immediate persistence. They also cover inline titles across breakpoints, partial title-save recovery, Table, Catalog, and Calendar previews and filter saves, and Single search, pagination, keyboard and touch selection, replacement, clearing, and a missing-item response. [reliabilityBrowser.test.js](../frontend/tests/reliabilityBrowser.test.js#L1344)
+- Chromium checked dialog bounds and footer reachability at 320, 760, and 1,250 px, focus restoration to Add, and clearance between the inline Single title field and its drag handle at 320 px.
+- ESLint passed for the changed frontend code and browser tests. The production build and Git whitespace check passed. Vite reported its existing bundle-size warning.
+
+### Manual visual review
+
+- In both themes at phone, tablet, and desktop widths, inspect the wizard cards, selection feedback, and footer on all three steps. On a short phone viewport, open the keyboard on the finish step and check that Back and Finish remain reachable.
+- Check inline title inputs beside drag and removal controls on compact Single tiles and narrow listing tiles. In Single settings, inspect long item titles, the clear control, the scrollable suggestions, and reachability of Save and Cancel with the keyboard open. Subjective visual approval is pending.

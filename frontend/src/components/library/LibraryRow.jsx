@@ -20,10 +20,10 @@ export function LibraryRow({ item, tags, selected, onToggle, openLabel, compact 
     </>;
 
     return (
-        <div role={compact ? "row" : undefined} className={compact
+        <div role="row" className={compact
             ? "dashboard-table-columns grid min-h-8 items-center gap-1 border-b px-2"
             : "grid grid-cols-[minmax(0,1fr)_7rem] md:grid-cols-[minmax(0,1fr)_11rem_7rem] lg:grid-cols-[minmax(0,1fr)_14rem_8rem_8rem] items-center gap-2 px-2 min-h-9 border-b"}>
-            <div role={compact ? "cell" : undefined} className="flex min-w-0 items-center gap-2">
+            <div role="cell" className="flex min-w-0 items-center gap-2">
                 <Checkbox
                     aria-label={`Select ${itemType?.label ?? "item"} ${title}`}
                     checked={selected.has(`${type}:${id}`)}
@@ -46,14 +46,14 @@ export function LibraryRow({ item, tags, selected, onToggle, openLabel, compact 
                 )}
             </div>
 
-            <div role={compact ? "cell" : undefined} className="min-w-0">
+            <div role="cell" className="min-w-0">
                 <ListingTagBadges tags={itemTags} variant={compact ? "table" : "library"} />
             </div>
 
             {!compact && (
                 <>
-                    <span className="hidden truncate text-sm text-muted-foreground md:block">{formatDate(item.created_at)}</span>
-                    <span className="hidden truncate text-sm text-muted-foreground lg:block">{formatDate(item.updated_at)}</span>
+                    <span role="cell" className="hidden truncate text-sm text-muted-foreground md:block">{formatDate(item.created_at)}</span>
+                    <span role="cell" className="hidden truncate text-sm text-muted-foreground lg:block">{formatDate(item.updated_at)}</span>
                 </>
             )}
         </div>

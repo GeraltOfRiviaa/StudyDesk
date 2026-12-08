@@ -6,6 +6,7 @@ import { FilterButton } from "@/components/buttons/FilterButton"
 import { AddItemButton } from "@/components/buttons/AddItemsButton"
 import { Checkbox } from "@/components/ui/checkbox"
 import { LibraryResults } from "@/components/library/LibraryResults"
+import { SortHeading } from "@/components/library/SortHeading"
 
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
@@ -45,7 +46,7 @@ function Library() {
     const queryClient = useQueryClient()
 
     // Read filters from URL
-    const { filters, setFilter, resetFilters } = useLibraryFilters()
+    const { filters, setFilter, setSort, resetFilters } = useLibraryFilters()
     const viewKey = JSON.stringify([user?.id, itemsMode, filters])
 
     // Update the URL immediately, but debounce the API search
@@ -60,6 +61,7 @@ function Library() {
         tags: filters.match === "none" ? [] : filters.tags,
     }
 
+    // The tags list has its own sort fields. Keep the item sort in the URL for switching back.
     const tagSort = ["title", "created_at", "updated_at"].includes(filters.sort)
         ? filters.sort
         : "updated_at"
@@ -159,47 +161,50 @@ function Library() {
             {/* Library table */}
             <div className="flex-1 min-h-0 flex flex-col border rounded-md overflow-hidden">
 
-                {/* Header */}
-                {itemsMode ? (
-                    <div className="grid grid-cols-[minmax(0,1fr)_7rem] md:grid-cols-[minmax(0,1fr)_11rem_7rem] lg:grid-cols-[minmax(0,1fr)_14rem_8rem_8rem] items-center gap-2 px-2 h-10 shrink-0 bg-card border-b overflow-y-hidden [scrollbar-gutter:stable]">
-                        <div className="flex min-w-0 items-center gap-2">
-                            {selectAll}
-                            <p className="text-lg">Title</p>
+                <div role={itemsMode ? "table" : undefined} aria-label={itemsMode ? "Library items" : undefined}
+                    className="flex min-h-0 flex-1 flex-col">
+                    {itemsMode ? (
+                        <div role="row" className="grid grid-cols-[minmax(0,1fr)_7rem] md:grid-cols-[minmax(0,1fr)_11rem_7rem] lg:grid-cols-[minmax(0,1fr)_14rem_8rem_8rem] items-center gap-2 px-2 h-10 shrink-0 bg-card border-b overflow-y-hidden [scrollbar-gutter:stable]">
+                            <div className="flex min-w-0 items-center gap-2" role="presentation">
+                                {selectAll}
+                                <SortHeading field="title" label="Title" sort={filters.sort} order={filters.order} onSort={setSort} />
+                            </div>
+                            <SortHeading field="tags" label="Tags" sort={filters.sort} order={filters.order} onSort={setSort} />
+                            <SortHeading field="created_at" label="Created at" className="hidden md:block"
+                                sort={filters.sort} order={filters.order} onSort={setSort} />
+                            <SortHeading field="updated_at" label="Updated at" className="hidden lg:block"
+                                sort={filters.sort} order={filters.order} onSort={setSort} />
                         </div>
+                    ) : (
+                        <div className="grid grid-cols-[minmax(0,1fr)] sm:grid-cols-[minmax(0,1fr)_7rem] md:grid-cols-[minmax(0,1fr)_8rem_8rem] items-center gap-2 px-2 h-10 shrink-0 bg-card border-b overflow-y-hidden scrollbar-gutter-stable">
+                            <div className="flex min-w-0 items-center gap-2">
+                                {selectAll}
+                                <p className="text-lg">Name</p>
+                            </div>
 
-                        <p>Tags</p>
-                        <p className="hidden md:block">Created at</p>
-                        <p className="hidden lg:block">Updated at</p>
-                    </div>
-                ) : (
-                    <div className="grid grid-cols-[minmax(0,1fr)] sm:grid-cols-[minmax(0,1fr)_7rem] md:grid-cols-[minmax(0,1fr)_8rem_8rem] items-center gap-2 px-2 h-10 shrink-0 bg-card border-b overflow-y-hidden scrollbar-gutter-stable">
-                        <div className="flex min-w-0 items-center gap-2">
-                            {selectAll}
-                            <p className="text-lg">Name</p>
+                            <p className="hidden sm:block">Created at</p>
+                            <p className="hidden md:block">Updated at</p>
                         </div>
+                    )}
 
-                        <p className="hidden sm:block">Created at</p>
-                        <p className="hidden md:block">Updated at</p>
-                    </div>
-                )}
-
-                {/* A new view gets its own scroll position and observer cursor history. */}
-                <LibraryResults
-                    key={`${viewKey}:${sequence.id}`}
-                    itemsMode={itemsMode}
-                    query={activeQuery}
-                    rows={selection.rows}
-                    itemTags={itemTags}
-                    selected={selection.keys}
-                    onToggle={selection.toggle}
-                    initialLoading={initialLoading}
-                    initialError={initialError}
-                    initialRetrying={listFailed && activeQuery.fetchStatus !== "idle"}
-                    onInitialRetry={retryInitialLoad}
-                    onReload={reloadResults}
-                    restricted={hasRestrictiveFilters(filters, itemsMode)}
-                    onReset={handleResetFilters}
-                />
+                    {/* A new view gets its own scroll position and observer cursor history. */}
+                    <LibraryResults
+                        key={`${viewKey}:${sequence.id}`}
+                        itemsMode={itemsMode}
+                        query={activeQuery}
+                        rows={selection.rows}
+                        itemTags={itemTags}
+                        selected={selection.keys}
+                        onToggle={selection.toggle}
+                        initialLoading={initialLoading}
+                        initialError={initialError}
+                        initialRetrying={listFailed && activeQuery.fetchStatus !== "idle"}
+                        onInitialRetry={retryInitialLoad}
+                        onReload={reloadResults}
+                        restricted={hasRestrictiveFilters(filters, itemsMode)}
+                        onReset={handleResetFilters}
+                    />
+                </div>
 
                 {/* Footer */}
                 <div className="grid min-h-14 shrink-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1 border-t bg-card px-2 py-2 min-[400px]:grid-cols-[auto_minmax(0,1fr)_auto]">

@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { CalendarDays, LayoutGrid, MousePointer2, Table2, X } from "lucide-react"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Command, CommandInput, CommandGroup, CommandItem, CommandList } from "@/components/ui/command"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -7,10 +9,8 @@ import { TagSelector } from "@/components/tags/TagSelector"
 import { useDebounce } from "@/hooks/useDebounce"
 import { useLibrary, useLibrarySequence } from "@/hooks/useLibrary"
 import { ITEM_TYPES } from "@/lib/itemTypes"
-import { matchModes, sortOptions } from "@/lib/libraryFilterOptions"
 import {
-    changeFilterMatch, changeFilterTags, containerSettings, containerViews, MAX_CONTAINER_TEXT,
-    MAX_FILTER_TAGS, settingsPatch, VIEW_LABELS,
+    containerSettings, containerViews, hasFilterDraft, MAX_CONTAINER_TEXT, MAX_FILTER_TAGS, VIEW_LABELS,
 } from "@/lib/dashboardSettings"
 
 function ContainerDialog({ title, description, working, trigger, onClose, children }) {
@@ -27,60 +27,114 @@ function ContainerDialog({ title, description, working, trigger, onClose, childr
     )
 }
 
-function SelectField({ label, value, options, onChange }) {
-    return (
-        <label className="grid gap-1.5 font-medium">
-            {label}
-            <select className="h-9 min-w-0 rounded-md border bg-background px-2 font-normal focus-visible:outline-ring"
-                value={value} onChange={event => onChange(event.target.value)}>
-                {options.map(option => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
-            </select>
-        </label>
-    )
-}
+const creationSteps = ["Choose a widget type", "Choose a view type", "Finish up"]
+const typeChoices = ["event", "note", "file", "form"]
+const viewIcons = { table: Table2, catalog: LayoutGrid, single: MousePointer2, calendar: CalendarDays }
 
-function TitleField({ value, onChange }) {
+function ChoiceCards({ options, label, value, onChange }) {
     return (
-        <label className="grid gap-1.5 font-medium">
-            Container title
-            <Input required maxLength={MAX_CONTAINER_TEXT} value={value} onChange={event => onChange(event.target.value)} />
-        </label>
+        <div role="group" aria-label={label} className="mx-auto flex max-w-72 flex-wrap justify-center gap-3 sm:gap-4">
+            {options.map(({ value: option, label, Icon }) => (
+                <Button key={option} type="button" variant="outline" aria-pressed={option === value}
+                    className="aspect-square h-auto w-[calc(50%-0.5rem)] flex-col gap-2 rounded-xl bg-transparent text-base
+                        aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                    onClick={() => onChange(option)}>
+                    <Icon aria-hidden="true" />
+                    {label}
+                </Button>
+            ))}
+        </div>
     )
 }
 
 export function CreateContainerDialog({ working, trigger, onClose, onAdd }) {
+    const [step, setStep] = useState(0)
     const [title, setTitle] = useState("")
-    const [type, setType] = useState("note")
-    const [view, setView] = useState("table")
+    const [type, setType] = useState(null)
+    const [view, setView] = useState(null)
+    const [tags, setTags] = useState([])
+    const heading = useRef(null)
+    const body = useRef(null)
+    const canAdvance = step === 0 ? !!type : step === 1 ? !!view : !!title.trim()
+    const usesTags = hasFilterDraft(view)
+
+    useLayoutEffect(() => {
+        if (body.current) body.current.scrollTop = 0
+        heading.current?.focus({ preventScroll: true })
+    }, [step])
+
     async function submit(event) {
         event.preventDefault()
-        if (working || !title.trim()) return
-        const result = await onAdd({ title: title.trim(), type, view })
+        if (working || !canAdvance) return
+        if (step < 2) {
+            setStep(step + 1)
+            return
+        }
+        // The API supplies match=any when filter tags are part of the create payload.
+        const result = await onAdd({ title: title.trim(), type, view, ...(usesTags && tags.length ? { filter_tags: tags } : {}) })
         if (result?.close) onClose()
     }
 
     return (
-        <ContainerDialog title="Add container" description="The container is added immediately with a layout for each breakpoint."
-            working={working} trigger={trigger} onClose={onClose}>
-            <form onSubmit={submit} className="grid gap-4">
-                <fieldset disabled={working} className="grid gap-4">
-                    <TitleField value={title} onChange={setTitle} />
-                    <SelectField label="Item type" value={type}
-                        options={Object.values(ITEM_TYPES).map(item => ({ value: item.type, label: item.label }))}
-                        onChange={type => {
-                            setType(type)
-                            const views = containerViews(type)
-                            if (!views.includes(view)) setView(views[0])
-                        }} />
-                    <SelectField label="View" value={view} onChange={setView}
-                        options={containerViews(type).map(value => ({ value, label: VIEW_LABELS[value] }))} />
-                </fieldset>
-                <DialogFooter>
-                    <Button type="button" variant="outline" onClick={onClose} disabled={working}>Cancel</Button>
-                    <Button type="submit" disabled={working || !title.trim()}>{working ? "Adding…" : "Add container"}</Button>
-                </DialogFooter>
-            </form>
-        </ContainerDialog>
+        <Dialog open onOpenChange={open => { if (!open && !working) onClose() }}>
+            <DialogContent showCloseButton={false} finalFocus={trigger} initialFocus={heading}
+                className="block overflow-hidden rounded-xl border p-0">
+                <form onSubmit={submit} className="grid max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto]">
+                    <DialogHeader className="relative px-4 pt-12 pb-4 text-center sm:px-6 sm:pb-6">
+                        <Button type="button" variant="outline" size="icon-sm" aria-label="Close"
+                            className="absolute top-3 right-3" onClick={onClose} disabled={working}><X aria-hidden="true" /></Button>
+                        <DialogTitle ref={heading} tabIndex={-1} className="text-xl font-semibold outline-none">
+                            {creationSteps[step]}
+                        </DialogTitle>
+                        <DialogDescription className="sr-only">
+                            Step {step + 1} of 3. Finish adds the container immediately.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div ref={body} className="min-w-0 overflow-y-auto overscroll-contain px-4 pb-5 sm:px-6 sm:pb-6">
+                        <fieldset disabled={working} className="grid min-w-0 gap-4">
+                            {step === 0 && (
+                                <ChoiceCards label="Item type" value={type}
+                                    options={typeChoices.map(value => ({ value, ...ITEM_TYPES[value] }))}
+                                    onChange={next => {
+                                        setType(next)
+                                        if (!containerViews(next).includes(view)) setView(null)
+                                    }} />
+                            )}
+                            {step === 1 && (
+                                <ChoiceCards label="View type" value={view} onChange={setView}
+                                    options={containerViews(type).map(value => ({ value, label: VIEW_LABELS[value], Icon: viewIcons[value] }))} />
+                            )}
+                            {step === 2 && (
+                                <>
+                                    <label className="grid gap-2 font-medium">
+                                        Title
+                                        <span className="font-normal text-muted-foreground">Name this container so you can find it on your Dashboard.</span>
+                                        <Input aria-label="Container title" required maxLength={MAX_CONTAINER_TEXT} placeholder="Title…"
+                                            value={title} onChange={event => setTitle(event.target.value)} />
+                                    </label>
+                                    {usesTags && (
+                                        <fieldset className="grid min-w-0 gap-2">
+                                            <legend className="mb-2 font-medium">Tags</legend>
+                                            <p className="text-muted-foreground">Choose tags to filter the items shown. Leave empty to show all items.</p>
+                                            <TagSelector allowCreate={false} disabled={working} maxTags={MAX_FILTER_TAGS}
+                                                value={tags} onChange={setTags} />
+                                        </fieldset>
+                                    )}
+                                </>
+                            )}
+                        </fieldset>
+                    </div>
+                    <DialogFooter className="flex-row justify-center border-t bg-muted p-3 sm:justify-center">
+                        <Button type="submit" disabled={working || !canAdvance}>
+                            {working ? "Adding…" : step === 2 ? "Finish" : "Next"}
+                        </Button>
+                        <Button type="button" variant="ghost" onClick={step ? () => setStep(step - 1) : onClose} disabled={working}>
+                            {step ? "Back" : "Exit"}
+                        </Button>
+                    </DialogFooter>
+                </form>
+            </DialogContent>
+        </Dialog>
     )
 }
 
@@ -106,115 +160,109 @@ export function RemoveContainerDialog({ item, working, trigger, onClose, onRemov
 function SingleItemPicker({ type, value, onChange, disabled }) {
     const [search, setSearch] = useState("")
     const [picked, setPicked] = useState(null)
+    const [usingKeyboard, setUsingKeyboard] = useState(false)
+    const searchInput = useRef(null)
     const term = search.trim()
     const query = useDebounce(term, 300)
-    const collection = ITEM_TYPES[type].collection
-    const sequence = useLibrarySequence(`${type}:${query}`)
-    const matches = useLibrary({ collections: [collection], q: query }, !disabled && term === query, sequence.id)
-    const known = picked?.id === value ? picked : matches.items.find(item => item.id === value)
+    const { collection, Icon, label, pluralLabel } = ITEM_TYPES[type]
+    // Drop the previous page sequence as soon as the search text changes.
+    const sequence = useLibrarySequence(`${type}:${term}`)
+    const ready = term === query
+    const matches = useLibrary({ collections: [collection], q: query }, !disabled && ready, sequence.id)
+    const known = picked?.id === value ? picked : matches.items.find(item => item.id === value && item.type === type)
     const selected = useLibrary({ collections: [collection], ids: value ? [value] : [] }, !!value && !known && !disabled,
         "container-selected")
-    const chosen = known ?? selected.items.find(item => item.id === value)
+    const chosen = known ?? selected.items.find(item => item.id === value && item.type === type)
+    const chosenTitle = chosen?.title ?? (selected.hasData || selected.isError
+        ? "Saved item is unavailable" : "Loading selected item…")
+    const suggestions = ready ? matches.items.filter(item => item.type === type && item.id !== value) : []
+    const loading = !disabled && (!ready || matches.fetchStatus === "fetching")
+    const searchError = ready && (matches.isError || matches.hasInvalidCursor)
+
+    function choose(item) {
+        setPicked(item)
+        onChange(item.id)
+        setSearch("")
+        setUsingKeyboard(false)
+        searchInput.current?.focus({ preventScroll: true })
+    }
+
     return (
-        <fieldset className="grid gap-2" disabled={disabled}>
-            <legend className="mb-1.5 font-medium">Selected item</legend>
-            {value && (
-                <div className="flex items-center justify-between gap-2">
-                    <span className="truncate">{chosen?.title ?? (selected.hasData || selected.isError
-                        ? "Saved item is unavailable" : "Loading selected item…")}</span>
-                    <Button type="button" variant="outline" size="sm" onClick={() => onChange(null)}>Clear item</Button>
-                </div>
-            )}
-            <Command shouldFilter={false}>
-                <CommandInput aria-label="Search items" placeholder={`Search ${ITEM_TYPES[type].pluralLabel.toLowerCase()}`}
-                    value={search} onValueChange={setSearch} disabled={disabled} onKeyDown={event => {
-                        if (event.key === "Enter" && (term !== query || !matches.items.length)) event.preventDefault()
+        <fieldset className="grid min-w-0 gap-2" disabled={disabled}>
+            <legend className="mb-1.5 font-medium">Item</legend>
+            <Command shouldFilter={false} onPointerMove={() => setUsingKeyboard(false)} onBlur={() => setUsingKeyboard(false)}
+                onKeyDown={event => {
+                    if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) setUsingKeyboard(true)
+                }}>
+                <CommandInput ref={searchInput} aria-label="Search items" placeholder={`Search ${pluralLabel.toLowerCase()}…`}
+                    value={search} onValueChange={value => {
+                        setSearch(value)
+                        setUsingKeyboard(false)
+                    }} disabled={disabled} onKeyDown={event => {
+                        // Enter goes to the option list or stays in the picker.
+                        if (event.key === "Enter" && (disabled || !suggestions.length)) event.preventDefault()
                     }} />
-                <CommandList className="max-h-36 overflow-auto">
-                    {term === query && (
-                        <CommandGroup>
-                            {matches.items.map(item => (
-                                <CommandItem key={item.id} value={item.id} disabled={disabled} onSelect={() => {
-                                    setPicked(item)
-                                    onChange(item.id)
-                                }}>{item.title}</CommandItem>
+                <CommandList className="max-h-[min(11rem,32dvh)]">
+                    {suggestions.length > 0 && (
+                        <CommandGroup className="my-2 rounded-md border">
+                            {suggestions.map(item => (
+                                <CommandItem key={item.id} value={item.id} aria-label={item.title} disabled={disabled} onSelect={() => choose(item)}
+                                    className={`mb-1 min-w-0 cursor-pointer rounded-sm! bg-transparent! py-2 last:mb-0
+                                        ${usingKeyboard ? "data-[selected=true]:bg-accent!" : "hover:bg-accent!"}`}>
+                                    <Icon aria-hidden="true" />
+                                    <span className="min-w-0 flex-1 truncate" title={item.title}>{item.title}</span>
+                                    <Badge variant="secondary">{label}</Badge>
+                                </CommandItem>
                             ))}
                         </CommandGroup>
                     )}
+                    {loading && <p role="status" className="px-3 py-2 text-muted-foreground">Searching items…</p>}
+                    {!loading && !searchError && ready && matches.isSuccess && !suggestions.length && !matches.nextCursor && (
+                        <p className="px-3 py-2 text-muted-foreground">No matching items.</p>
+                    )}
                 </CommandList>
             </Command>
-            {(term !== query || matches.fetchStatus === "fetching") && <p role="status">Loading items…</p>}
-            {term === query && matches.isSuccess && !matches.items.length && <p>No matching items.</p>}
-            {term === query && (matches.isError || matches.hasInvalidCursor) && (
-                <Button type="button" variant="outline" size="sm" onClick={matches.hasInvalidCursor ? sequence.restart : matches.refetch}>
-                    Retry item search
-                </Button>
+            {searchError && (
+                <div className="flex flex-wrap items-center gap-2">
+                    <p role="alert">Could not load items.</p>
+                    <Button type="button" variant="outline" size="sm"
+                        onClick={matches.hasInvalidCursor ? sequence.restart : matches.isFetchNextPageError
+                            ? matches.fetchNextPage : matches.refetch}>Retry item search</Button>
+                </div>
             )}
-            {term === query && matches.nextCursor && (
-                <Button type="button" variant="outline" size="sm" disabled={matches.isFetchingNextPage} onClick={matches.fetchNextPage}>
-                    Load more items
-                </Button>
+            {ready && !searchError && matches.nextCursor && (
+                <Button type="button" variant="outline" size="sm" className="justify-self-start"
+                    disabled={matches.fetchStatus !== "idle"} onClick={matches.fetchNextPage}>Load more items</Button>
+            )}
+            {value && (
+                <div className="flex min-w-0 items-center gap-1">
+                    <Badge variant="outline" className="min-w-0 shrink! gap-2" title={chosenTitle}>
+                        <Icon className="shrink-0" aria-hidden="true" />
+                        <span className="truncate">{chosenTitle}</span>
+                        <span className="shrink-0 text-muted-foreground">{label}</span>
+                    </Badge>
+                    <Button type="button" variant="ghost" size="icon-sm" aria-label="Clear item" onClick={() => {
+                        onChange(null)
+                        setPicked(null)
+                        searchInput.current?.focus({ preventScroll: true })
+                    }}><X aria-hidden="true" /></Button>
+                </div>
             )}
         </fieldset>
     )
 }
 
-function ContainerFilters({ view, draft, setDraft, disabled }) {
-    const change = (key, value) => setDraft(previous => ({ ...previous, [key]: value }))
-    const usesSearch = view === "table" || view === "catalog"
-    return (
-        <>
-            <SelectField label="Tag matching" value={draft.filter_match ?? ""} options={[
-                { value: "", label: "No tag restriction" },
-                ...matchModes.map(option => ({ ...option, disabled: option.value !== "none" && !draft.filter_tags.length })),
-            ]} onChange={value => setDraft(previous => changeFilterMatch(previous, value || null))} />
-            {draft.filter_match !== "none" && (
-                <fieldset>
-                    <legend className="mb-1.5 font-medium">Filter tags</legend>
-                    <TagSelector allowCreate={false} disabled={disabled} value={draft.filter_tags}
-                        maxTags={MAX_FILTER_TAGS} onChange={values => setDraft(previous => changeFilterTags(previous, values))} />
-                </fieldset>
-            )}
-            {usesSearch && (
-                <>
-                    <label className="grid gap-1.5 font-medium">
-                        Filter by item title
-                        <Input maxLength={MAX_CONTAINER_TEXT} value={draft.filter_query}
-                            onChange={event => change("filter_query", event.target.value)} />
-                    </label>
-                    <SelectField label="Sort by" value={draft.sort} onChange={value => change("sort", value)}
-                        options={[...sortOptions, { value: "tags", label: "Tags" }]} />
-                    <SelectField label="Sort order" value={draft.order} onChange={value => change("order", value)}
-                        options={[{ value: "asc", label: "Ascending" }, { value: "desc", label: "Descending" }]} />
-                </>
-            )}
-        </>
-    )
-}
-
-export function ContainerSettingsDialog({ item, trigger, working, onClose, onSave, onDirty, listingDrafts }) {
-    const [localBase, setBase] = useState(() => containerSettings(item))
-    const [localDraft, setLocalDraft] = useState(localBase)
-    const [localMessage, setMessage] = useState("")
-    const [localUnresolved, setUnresolved] = useState(false)
-    const shared = listingDrafts?.get(item)
-    const { base, draft, message, unresolved } = shared ?? {
-        base: localBase, draft: localDraft, message: localMessage, unresolved: localUnresolved,
-    }
-    const setDraft = shared ? update => listingDrafts.change(item, update) : setLocalDraft
-    const desired = draft.title === base.title ? draft : { ...draft, title: draft.title.trim() }
-    const patch = settingsPatch(item.view, base, desired)
-    const dirty = Object.keys(patch).length > 0
+export function ContainerSettingsDialog({ item, trigger, working, onClose, onSave, onDirty }) {
+    const [base, setBase] = useState(() => containerSettings(item))
+    const [itemId, setItemId] = useState(base.item_id)
+    const [message, setMessage] = useState("")
+    const [unresolved, setUnresolved] = useState(false)
+    const dirty = itemId !== base.item_id
     useEffect(() => { onDirty(dirty || unresolved) }, [dirty, unresolved, onDirty])
 
     async function save(checkOnly = false) {
-        if (working || !desired.title || (!dirty && !unresolved)) return
-        if (shared) {
-            const result = await listingDrafts.save(item, checkOnly)
-            if (result?.close) onClose()
-            return
-        }
-        const result = await onSave(item, base, desired, checkOnly)
+        if (working || (!dirty && !unresolved)) return
+        const result = await onSave(item, base, { ...base, item_id: itemId }, checkOnly)
         if (!result) return
         if (result.close) {
             onClose()
@@ -222,16 +270,11 @@ export function ContainerSettingsDialog({ item, trigger, working, onClose, onSav
         }
         setUnresolved(!!result.unresolved)
         setMessage(result.message ?? "")
-        if (result.saved) {
-            const latest = containerSettings(result.saved)
-            setBase(latest)
-            setDraft({ ...latest, ...patch })
-        }
+        if (result.saved) setBase(containerSettings(result.saved))
     }
 
     function cancel() {
         if (!unresolved || window.confirm("The settings update could still take effect. Close settings?")) {
-            if (shared) listingDrafts.cancel(item.id)
             onClose()
         }
     }
@@ -240,19 +283,13 @@ export function ContainerSettingsDialog({ item, trigger, working, onClose, onSav
         <ContainerDialog title="Container settings" description={`${ITEM_TYPES[item.type].label} · ${VIEW_LABELS[item.view]}`}
             working={working} trigger={trigger} onClose={cancel}>
             <form className="grid gap-4" onSubmit={event => { event.preventDefault(); void save() }}>
-                <fieldset className="grid gap-4" disabled={working || unresolved}>
-                    <TitleField value={draft.title} onChange={title => setDraft(previous => ({ ...previous, title }))} />
-                    {item.view === "single"
-                        ? <SingleItemPicker type={item.type} value={draft.item_id} disabled={working || unresolved}
-                            onChange={item_id => setDraft(previous => ({ ...previous, item_id }))} />
-                        : <ContainerFilters view={item.view} draft={draft} setDraft={setDraft} disabled={working || unresolved} />}
-                </fieldset>
+                <SingleItemPicker type={item.type} value={itemId} disabled={working || unresolved} onChange={setItemId} />
                 {message && <p role="alert" className="text-destructive">{message}</p>}
                 <DialogFooter>
                     <Button type="button" variant="outline" onClick={cancel} disabled={working}>Cancel</Button>
                     {unresolved
                         ? <Button type="button" onClick={() => save(true)} disabled={working}>Check settings</Button>
-                        : <Button type="submit" disabled={working || !dirty || !desired.title}>{working ? "Saving…" : "Save"}</Button>}
+                        : <Button type="submit" disabled={working || !dirty}>{working ? "Saving…" : "Save"}</Button>}
                 </DialogFooter>
             </form>
         </ContainerDialog>

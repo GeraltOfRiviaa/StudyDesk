@@ -1,21 +1,7 @@
-import { useEffect } from "react"
 import { useSearchParams } from "react-router-dom"
-
-export function normalizeLibrarySort(params) {
-    if (params.get("sort") !== "tags") return params
-    const normalized = new URLSearchParams(params)
-    normalized.set("sort", "updated_at")
-    return normalized
-}
 
 export function useLibraryFilters() {
     const [searchParams, setSearchParams] = useSearchParams()
-    const params = normalizeLibrarySort(searchParams)
-
-    useEffect(() => {
-        const normalized = normalizeLibrarySort(searchParams)
-        if (normalized !== searchParams) setSearchParams(normalized, { replace: true })
-    }, [searchParams, setSearchParams])
 
     // read filters from the URL or use default values
     const filters = {
@@ -23,8 +9,18 @@ export function useLibraryFilters() {
         collections: searchParams.getAll("collections"),
         tags: searchParams.getAll("tags"),
         match: searchParams.get("match") ?? "any",
-        sort: params.get("sort") ?? "updated_at",
+        sort: searchParams.get("sort") ?? "updated_at",
         order: searchParams.get("order") ?? "desc",
+    }
+
+    // Apply the field and direction together so the list starts only the intended sort.
+    const setSort = (field, order) => {
+        setSearchParams(prev => {
+            const params = new URLSearchParams(prev)
+            params.set("sort", field)
+            params.set("order", order)
+            return params
+        }, { replace: true })
     }
 
     // update a filter while preserving the other filters
@@ -59,6 +55,7 @@ export function useLibraryFilters() {
     return {
         filters,
         setFilter,
+        setSort,
         resetFilters,
     }
 }

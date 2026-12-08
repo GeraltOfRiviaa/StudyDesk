@@ -65,7 +65,7 @@ export function LibraryResults({
     return (
         <div ref={scrollRef} onScroll={onScroll} data-table-rows={compact || undefined}
             data-catalog-scroll={catalog || undefined} data-listing-scroll={compact || catalog || undefined}
-            role={compact ? "rowgroup" : undefined}
+            role={itemsMode && !catalog ? "rowgroup" : undefined}
             className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
             {initialLoading ? (
                 catalog ? <CatalogLoading /> : <LoadingRows itemsMode={itemsMode} compact={compact}

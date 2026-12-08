@@ -7,15 +7,12 @@ import { createServer } from "vite"
 let server
 let libraryPageOptions
 let hasUnusableContinuation
-let normalizeLibrarySort
 
 before(async () => {
     server = await createServer({ server: { middlewareMode: true, watch: null, ws: false }, appType: "custom" })
     const library = await server.ssrLoadModule("/src/hooks/useLibrary.js")
-    const filters = await server.ssrLoadModule("/src/hooks/useLibraryFilters.js")
     libraryPageOptions = library.libraryPageOptions
     hasUnusableContinuation = library.hasUnusableContinuation
-    normalizeLibrarySort = filters.normalizeLibrarySort
 })
 after(async () => server?.close())
 
@@ -42,12 +39,21 @@ async function load(observer) {
     return observer.refetch({ cancelRefetch: false })
 }
 
-test("normalizes saved tag sorting without losing URL filters", () => {
-    const old = new URLSearchParams("q=biology&sort=tags&order=asc&tags=a&tags=b")
-    const updated = normalizeLibrarySort(old)
-    assert.equal(updated.toString(), "q=biology&sort=updated_at&order=asc&tags=a&tags=b")
-    assert.equal(old.get("sort"), "tags")
-    assert.equal(normalizeLibrarySort(updated), updated)
+test("starts a fresh cursor chain when the sort field or order changes", async t => {
+    const requests = []
+    const { observer, options } = setup(t, async ({ sort, order, cursor }) => {
+        requests.push({ sort, order, cursor })
+        return cursor ? page("second") : page("first", `${sort}-${order}-next`)
+    })
+    for (const [index, [sort, order]] of [["title", "asc"], ["tags", "asc"], ["tags", "desc"]].entries()) {
+        observer.setOptions(options({ sort, order }, index + 2))
+        await load(observer)
+        const result = await observer.fetchNextPage()
+        assert.deepEqual(result.data.pageParams, [null, `${sort}-${order}-next`])
+        assert.deepEqual(requests.slice(-2), [
+            { sort, order, cursor: null }, { sort, order, cursor: `${sort}-${order}-next` },
+        ])
+    }
 })
 
 test("starts with a null cursor on filter changes and revisits, and collects obsolete revisions", async t => {

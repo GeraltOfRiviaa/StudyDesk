@@ -12,7 +12,9 @@ import {
     DASHBOARD_COLUMNS, DEFAULT_GRID_WIDTH, MAX_CONTAINERS_PER_USER, dashboardBreakpoint,
     initialDashboardLayout, previewDashboardLayout, sameRectangle,
 } from "@/lib/dashboardLayout"
-import { containerSettings, hasFilterDraft, settingsConflict, settingsMatch, settingsPatch, withoutUnavailableTags } from "@/lib/dashboardSettings"
+import {
+    containerSettings, hasFilterDraft, MAX_CONTAINER_TEXT, settingsConflict, settingsMatch, settingsPatch, withoutUnavailableTags,
+} from "@/lib/dashboardSettings"
 import { toast } from "@/lib/toast"
 
 function savedBatch(snapshot, batch) {
@@ -33,6 +35,7 @@ function savedContainer(result, id) {
 
 export function useDashboardEditor(session, snapshot, width) {
     const [draft, setDraft] = useState(null)
+    const [titles, setTitles] = useState({})
     const [pending, setPending] = useState(null)
     const [partial, setPartial] = useState(false)
     const [working, setWorking] = useState(false)
@@ -74,7 +77,13 @@ export function useDashboardEditor(session, snapshot, width) {
         : null, [breakpoint, draft, items, width])
     const batch = draft && layoutBatch(draft)
     const conflicts = draft ? draftConflicts(draft) : []
-    const dirty = Boolean(batch?.items.length || conflicts.length || pending)
+    const titleChanges = (draft?.base.items ?? []).filter(item =>
+        titles[item.id] && titles[item.id].value !== titles[item.id].base)
+    const invalidTitle = titleChanges.some(item => {
+        const title = titles[item.id].value.trim()
+        return !title || title.length > MAX_CONTAINER_TEXT
+    })
+    const dirty = Boolean(batch?.items.length || conflicts.length || pending || titleChanges.length)
 
     function live(signal = lifetime.current) {
         return !session.signal.aborted && signal && !signal.aborted
@@ -117,12 +126,33 @@ export function useDashboardEditor(session, snapshot, width) {
         return latest
     }
 
-    function finishLayout() {
+    function closeEditor() {
         reviewedWidths.current = {}
         setDraft(null)
+        setTitles({})
         setPending(null)
         setPartial(false)
-        notify("Dashboard layout saved", "success")
+    }
+
+    function finishLayout(withTitles = false) {
+        closeEditor()
+        notify(withTitles ? "Dashboard changes saved" : "Dashboard layout saved", "success")
+    }
+
+    function changeTitle(item, value) {
+        if (!draft || locked.current || pending) return
+        setTitles(previous => ({
+            ...previous,
+            [item.id]: { base: previous[item.id]?.base ?? item.title, value },
+        }))
+    }
+
+    function forgetTitle(id) {
+        setTitles(previous => {
+            const next = { ...previous }
+            delete next[id]
+            return next
+        })
     }
 
     function previewAt(point, pointWidth) {
@@ -174,6 +204,7 @@ export function useDashboardEditor(session, snapshot, width) {
             submitted = changeDraft(submitted, point, previewAt(point, pointWidth).repairs)
         }
         setDraft(rebaseReviewed(draft, latest, submitted, undefined, removedId))
+        if (removedId) forgetTitle(removedId)
     }
 
     async function reviewLayout(recovery, signal) {
@@ -182,7 +213,7 @@ export function useDashboardEditor(session, snapshot, width) {
         try {
             const latest = await readSnapshot(signal)
             if (savedBatch(latest, recovery.batch)) {
-                finishLayout()
+                finishLayout(recovery.withTitles)
                 return
             }
             requireReviewForInactiveChanges(latest, recovery.mayHaveWritten ? recovery.batch.expected_versions : {})
@@ -201,7 +232,7 @@ export function useDashboardEditor(session, snapshot, width) {
     }
 
     function save() {
-        if (!draft || pending || conflicts.length || locked.current) return
+        if (!draft || pending || conflicts.length || locked.current || invalidTitle) return
         const { submitted, revisit, unplaced } = reviewedDraft()
         if (!submitted) {
             notify(revisit ? `Review the ${revisit} layout before saving its edits.`
@@ -209,30 +240,94 @@ export function useDashboardEditor(session, snapshot, width) {
             return
         }
         const submittedBatch = layoutBatch(submitted)
-        if (!submittedBatch.items.length) {
-            setDraft(null)
-            setPartial(false)
+        const renames = titleChanges.filter(item => titles[item.id].value.trim() !== titles[item.id].base)
+        if (!submittedBatch.items.length && !renames.length) {
+            closeEditor()
             return
         }
         return run(async signal => {
+            if (!await saveTitles(renames, signal)) return
+            if (!submittedBatch.items.length) {
+                closeEditor()
+                notify("Container titles saved", "success")
+                return
+            }
             try {
                 const saved = await mutation.mutateAsync(writeSignal => saveContainerLayouts(submittedBatch, writeSignal))
                 signal.throwIfAborted()
                 if (!savedBatch(saved, submittedBatch)) throw new Error("Unexpected saved layout")
                 await publish(saved, signal)
-                finishLayout()
+                finishLayout(renames.length > 0)
             } catch (error) {
                 signal.throwIfAborted()
                 const failure = await containerFailure(error)
                 signal.throwIfAborted()
                 if (failure.uncertain || failure.status === 404 || failure.detail?.code === "layout_stale") {
                     await reviewLayout({ kind: "layout", batch: submittedBatch, submitted, interruption: interrupted(failure.detail),
-                        mayHaveWritten: failure.uncertain }, signal)
+                        mayHaveWritten: failure.uncertain, withTitles: renames.length > 0 }, signal)
                 } else {
-                    notify(failure.message ?? "Could not save this layout.", "error")
+                    notify(failure.message ?? "Could not save this layout.", "error",
+                        renames.length ? "The title changes were saved." : undefined)
                 }
             }
         })
+    }
+
+    async function saveTitles(renames, signal) {
+        let confirmed = 0
+        // The layout batch has a separate endpoint. Stop on the first unconfirmed title
+        // and leave later titles and layout changes available for the next Save.
+        for (const item of renames) {
+            const entry = titles[item.id]
+            const base = { ...containerSettings(item), title: entry.base }
+            const desired = { ...base, title: entry.value.trim() }
+            const result = await updateSettings(item, base, desired, { signal, quiet: true })
+            signal.throwIfAborted()
+            if (result?.close && !result.removed) {
+                forgetTitle(item.id)
+                setPartial(true)
+                confirmed++
+                continue
+            }
+            if (result?.removed) forgetTitle(item.id)
+            if (result?.saved) rebaseTitle(result.saved)
+            const earlierSaved = confirmed > 0 || partial
+            if (result?.unresolved) {
+                setPending({ kind: "title", item, base, desired,
+                    message: (earlierSaved ? "Earlier Dashboard changes were saved. " : "") +
+                        "Could not verify the title change. Check the saved title before saving again." })
+            } else {
+                notify(result?.message ?? "The Dashboard save stopped before all changes were saved.", "warning",
+                    earlierSaved ? "Earlier Dashboard changes were saved. Review the remaining changes."
+                        : "Review the remaining changes before saving again.")
+            }
+            return false
+        }
+        return true
+    }
+
+    function rebaseTitle(saved) {
+        setTitles(previous => {
+            if (!previous[saved.id]) return previous
+            return { ...previous, [saved.id]: { ...previous[saved.id], base: saved.title } }
+        })
+    }
+
+    async function reviewTitle(recovery, signal) {
+        const { item, base, desired } = recovery
+        const result = await updateSettings(item, base, desired, { signal, checkOnly: true, quiet: true })
+        if (result?.close) {
+            forgetTitle(item.id)
+            setPending(null)
+            if (!result.removed) {
+                setPartial(true)
+                notify("Container title saved", "success")
+            }
+        } else if (result?.saved) {
+            rebaseTitle(result.saved)
+            setPending(null)
+            notify(result.message, "warning")
+        }
     }
 
     async function reviewMembership(operation, signal) {
@@ -317,83 +412,93 @@ export function useDashboardEditor(session, snapshot, width) {
         })
     }
 
+    async function updateSettings(item, base, desired, { signal, checkOnly = false, onUnavailable, quiet = false }) {
+        let patch = settingsPatch(item.view, base, desired)
+        const verifyTags = async () => {
+            const unavailable = await findUnavailableTags([...base.filter_tags, ...desired.filter_tags], signal)
+            onUnavailable?.(unavailable)
+            base = withoutUnavailableTags(base, unavailable)
+            desired = withoutUnavailableTags(desired, unavailable)
+            patch = settingsPatch(item.view, base, desired)
+        }
+        if (hasFilterDraft(item.view) && "filter_tags" in patch) {
+            try {
+                await verifyTags()
+            } catch {
+                signal.throwIfAborted()
+                return { unresolved: checkOnly, message: "Could not verify the filter tags. Try again." }
+            }
+        }
+        const read = async () => savedContainer(await fetchContainer(item.id, signal), item.id)
+        const unverified = { unresolved: true, message: "Could not verify the settings. Check before trying again." }
+        let saved
+        let dispatched = false
+        try {
+            saved = await read()
+            const latest = containerSettings(saved)
+            if (!settingsMatch(latest, patch)) {
+                if (checkOnly || settingsConflict(base, latest, patch)) {
+                    await updateMetadata(saved, signal)
+                    return { saved, message: checkOnly ? "Some settings are still unsaved. Review before saving again."
+                        : "The saved settings changed. Review your draft before saving again." }
+                }
+                dispatched = true
+                saved = savedContainer(await mutation.mutateAsync(writeSignal =>
+                    patchContainer(item.id, settingsPatch(item.view, latest, { ...latest, ...patch }), writeSignal)), item.id)
+                if (!settingsMatch(containerSettings(saved), patch)) throw new Error("Unexpected saved settings")
+            }
+        } catch (error) {
+            signal.throwIfAborted()
+            const failure = await containerFailure(error)
+            if (hasFilterDraft(item.view) && dispatched && failure.status === 400 && failure.detail === "Invalid tag ids") {
+                // The owner-scoped PATCH can reject a deletion that raced with preflight.
+                await verifyTags().catch(() => null)
+                const latest = await read().catch(() => null)
+                signal.throwIfAborted()
+                if (latest) await updateMetadata(latest, signal)
+                return { saved: latest, message: "Filter tags changed while saving. Review the draft before trying again." }
+            }
+            if (failure.status === 404) {
+                const latest = await readSnapshot(signal).catch(() => null)
+                signal.throwIfAborted()
+                if (latest && draft) rebaseMembership(latest)
+                if (dispatched && patch.item_id) {
+                    // A missing item can also produce a 404 on a Single settings PATCH.
+                    if (!latest) return unverified
+                    const container = latest.items.find(value => value.id === item.id)
+                    if (container) return { saved: container, message: "The selected item is unavailable. Choose another item or clear the selection." }
+                }
+                notify("This container was removed.", "warning")
+                return { close: true, removed: true }
+            }
+            if ((!dispatched && !checkOnly) || (!failure.uncertain && failure.status !== 409)) {
+                const message = failure.message ?? (dispatched ? "Could not save these settings." : "Could not load the saved settings.")
+                if (quiet) return { message }
+                notify(message, "error")
+                return
+            }
+            saved = await read().catch(() => null)
+            signal.throwIfAborted()
+            if (!saved) return unverified
+            if (!settingsMatch(containerSettings(saved), patch)) {
+                await updateMetadata(saved, signal)
+                return { saved, message: "Some settings are still unsaved. Review before saving again." }
+            }
+        }
+        await updateMetadata(saved, signal)
+        if (!quiet) notify("Container settings saved", "success")
+        return { close: true }
+    }
+
     function settings(item, base, desired, checkOnly = false, onUnavailable) {
         if (pending) return
-        return run(async signal => {
-            let patch = settingsPatch(item.view, base, desired)
-            const verifyTags = async () => {
-                const unavailable = await findUnavailableTags([...base.filter_tags, ...desired.filter_tags], signal)
-                onUnavailable?.(unavailable)
-                base = withoutUnavailableTags(base, unavailable)
-                desired = withoutUnavailableTags(desired, unavailable)
-                patch = settingsPatch(item.view, base, desired)
-            }
-            if (hasFilterDraft(item.view) && "filter_tags" in patch) {
-                try {
-                    await verifyTags()
-                } catch {
-                    signal.throwIfAborted()
-                    return { unresolved: checkOnly, message: "Could not verify the filter tags. Try again." }
-                }
-            }
-            const read = async () => savedContainer(await fetchContainer(item.id, signal), item.id)
-            let saved
-            let dispatched = false
-            try {
-                saved = await read()
-                const latest = containerSettings(saved)
-                if (!settingsMatch(latest, patch)) {
-                    if (checkOnly || settingsConflict(base, latest, patch)) {
-                        await updateMetadata(saved, signal)
-                        return { saved, message: checkOnly ? "Some settings are still unsaved. Review before saving again."
-                            : "The saved settings changed. Review your draft before saving again." }
-                    }
-                    dispatched = true
-                    saved = savedContainer(await mutation.mutateAsync(writeSignal =>
-                        patchContainer(item.id, settingsPatch(item.view, latest, { ...latest, ...patch }), writeSignal)), item.id)
-                    if (!settingsMatch(containerSettings(saved), patch)) throw new Error("Unexpected saved settings")
-                }
-            } catch (error) {
-                signal.throwIfAborted()
-                const failure = await containerFailure(error)
-                if (hasFilterDraft(item.view) && dispatched && failure.status === 400 && failure.detail === "Invalid tag ids") {
-                    // The owner-scoped PATCH can reject a deletion that raced with preflight.
-                    await verifyTags().catch(() => null)
-                    const latest = await read().catch(() => null)
-                    signal.throwIfAborted()
-                    if (latest) await updateMetadata(latest, signal)
-                    return { saved: latest, message: "Filter tags changed while saving. Review the draft before trying again." }
-                }
-                if (failure.status === 404) {
-                    const latest = await readSnapshot(signal).catch(() => null)
-                    if (latest && draft) rebaseMembership(latest)
-                    if (!signal.aborted) notify("This container was removed.", "warning")
-                    return { close: true }
-                }
-                if (!dispatched && !checkOnly) {
-                    notify(failure.message ?? "Could not load the saved settings.", "error")
-                    return
-                }
-                if (!failure.uncertain && failure.status !== 409) {
-                    notify(failure.message ?? "Could not save these settings.", "error")
-                    return
-                }
-                saved = await read().catch(() => null)
-                signal.throwIfAborted()
-                if (!saved) return { unresolved: true, message: "Could not verify the settings. Check before trying again." }
-                if (!settingsMatch(containerSettings(saved), patch)) {
-                    await updateMetadata(saved, signal)
-                    return { saved, message: "Some settings are still unsaved. Review before saving again." }
-                }
-            }
-            await updateMetadata(saved, signal)
-            notify("Container settings saved", "success")
-            return { close: true }
-        })
+        return run(signal => updateSettings(item, base, desired, { signal, checkOnly, onUnavailable }))
     }
 
     return {
-        editing, items, preview, breakpoint, working, dirty, partial, conflicts, pending,
+        editing, items, preview, breakpoint, working, dirty, partial, conflicts, pending, invalidTitle,
+        titleFor: item => titles[item.id]?.value ?? item.title,
+        changeTitle,
         start: () => {
             if (snapshot && !locked.current) {
                 reviewedWidths.current = width ? { [breakpoint]: width } : {}
@@ -403,12 +508,15 @@ export function useDashboardEditor(session, snapshot, width) {
         cancel: () => {
             if (locked.current) return
             if (pending) void queryClient.invalidateQueries({ queryKey, exact: true })
-            reviewedWidths.current = {}
-            setDraft(null); setPending(null); setPartial(false)
+            closeEditor()
         },
         move: (point, rectangles) => { if (!locked.current && !pending) setDraft(previous => previous && changeDraft(previous, point, rectangles)) },
         dismiss: (point, id) => setDraft(previous => previous && dismissLayoutConflict(previous, point, id)),
-        review: () => pending && run(signal => pending.kind === "layout" ? reviewLayout(pending, signal) : reviewMembership(pending, signal)),
+        review: () => pending && run(signal => {
+            if (pending.kind === "layout") return reviewLayout(pending, signal)
+            if (pending.kind === "title") return reviewTitle(pending, signal)
+            return reviewMembership(pending, signal)
+        }),
         acknowledgeReview: () => { if (pending?.reviewed && !locked.current) setPending(null) },
         rejectPlacement: () => notify("That position or size is unavailable.", "warning"),
         save, add: data => membership("add", data), remove: id => membership("remove", id), settings,

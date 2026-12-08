@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
 import { GridLayout } from "react-grid-layout"
 import { calcGridItemPosition, calcWHRaw, calcXYRaw, noCompactor } from "react-grid-layout/core"
-import { DashboardContainer } from "@/components/dashboard/DashboardContainer"
+import { ContainerTitleInput, DashboardContainer } from "@/components/dashboard/DashboardContainer"
 import { DashboardTable } from "@/components/dashboard/DashboardTable"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -43,7 +43,7 @@ function placementStyle(rectangle, config, invalid) {
 }
 
 function EditingGrid({ items, width, breakpoint, editing, working, onChange, onRejected, onSettings, onRemove,
-    registerSlot, listingDrafts }) {
+    registerSlot, listingDrafts, titleFor, onRename }) {
     const gesture = useRef(null)
     const [reset, setReset] = useState(0)
     const [preview, setPreview] = useState(null)
@@ -206,6 +206,7 @@ function EditingGrid({ items, width, breakpoint, editing, working, onChange, onR
                     <div key={item.id} data-container-id={item.id}
                         onPointerDownCapture={event => captureGesture(event, item)}>
                         <DashboardContainer item={item} breakpoint={breakpoint} editing={editing} disabled={working}
+                            titleValue={editing ? titleFor(item) : undefined} onRename={value => onRename(item, value)}
                             slot={hasFilterDraft(item.view) ? <ListingSlot id={item.id} register={registerSlot} /> : undefined}
                             initialTagIds={item.view === "table" ? listingDrafts.get(item).draft.filter_tags : undefined}
                             grip={{ onKeyDown: event => handleGripKeys(event, item) }}
@@ -242,7 +243,8 @@ export function DashboardGrid({ width, breakpoint, containerRef, hasItems, ...pr
                 const Listing = listingViews[item.view]
                 return (
                     <Suspense key={item.id} fallback={null}>
-                        <Listing item={item} slot={slots[item.id]} listingDrafts={props.listingDrafts} working={props.working} />
+                        <Listing item={item} slot={slots[item.id]} listingDrafts={props.listingDrafts} working={props.working}
+                            breakpoint={item.view === "calendar" ? breakpoint : undefined} />
                     </Suspense>
                 )
             })}
@@ -252,11 +254,13 @@ export function DashboardGrid({ width, breakpoint, containerRef, hasItems, ...pr
 
 const rectangleFields = { x: "Column (from 0)", y: "Row (from 0)", w: "Width", h: "Height" }
 
-export function UnplacedDashboardTile({ item, editing, disabled, onPlace, onRemove }) {
+export function UnplacedDashboardTile({ item, editing, disabled, onPlace, onRemove, titleValue, onRename }) {
     const [error, setError] = useState("")
     return (
         <article className="grid gap-2 rounded-lg border bg-card p-3 text-sm">
-            <h2 className="font-semibold">{item.title}</h2>
+            {editing
+                ? <ContainerTitleInput title={item.title} value={titleValue} onChange={onRename} disabled={disabled} />
+                : <h2 className="font-semibold">{item.title}</h2>}
             {editing && (
                 <form className="grid gap-2" onSubmit={event => {
                     event.preventDefault()

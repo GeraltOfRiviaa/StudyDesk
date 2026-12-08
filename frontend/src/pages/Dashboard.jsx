@@ -11,7 +11,6 @@ import { useUser } from "@/context/AuthContext"
 import { useContainers } from "@/hooks/useContainers"
 import { useDashboardEditor } from "@/hooks/useDashboardEditor"
 import { useDashboardListingDrafts } from "@/hooks/useDashboardListingDrafts"
-import { hasFilterDraft } from "@/lib/dashboardSettings"
 import { InvalidDashboardLayout, MAX_CONTAINERS_PER_USER, planDashboardGesture, recoveryPlacement } from "@/lib/dashboardLayout"
 
 function DashboardConfirmation({ title, description, onClose, action, onConfirm }) {
@@ -193,6 +192,7 @@ function Home() {
                     )}
                     <DashboardGrid items={items ? visible : []} hasItems={!!items?.length} width={width} breakpoint={editor.breakpoint}
                         containerRef={grid.containerRef} editing={editor.editing} working={frozen} listingDrafts={listingDrafts}
+                        titleFor={editor.titleFor} onRename={editor.changeTitle}
                         onChange={editor.move} onRejected={editor.rejectPlacement}
                         onSettings={(item, event) => openDialog("settings", item, event)}
                         onRemove={(item, event) => openDialog("remove", item, event)} />
@@ -202,6 +202,7 @@ function Home() {
                             {unplaced.map(item => (
                                 <UnplacedDashboardTile key={`${editor.breakpoint}:${item.id}`} item={item}
                                     editing={editor.editing} disabled={frozen}
+                                    titleValue={editor.titleFor(item)} onRename={value => editor.changeTitle(item, value)}
                                     onPlace={rectangle => placeUnplaced(item, rectangle)}
                                     onRemove={event => openDialog("remove", item, event)} />
                             ))}
@@ -216,7 +217,8 @@ function Home() {
                                 {editor.pending?.message && (
                                     <div className="flex flex-wrap gap-2">
                                         <Button type="button" size="sm" variant="outline" onClick={editor.review} disabled={editor.working}>
-                                            {editor.pending.kind === "layout" ? "Check saved layout" : "Check saved Dashboard"}
+                                            {editor.pending.kind === "layout" ? "Check saved layout"
+                                                : editor.pending.kind === "title" ? "Check saved title" : "Check saved Dashboard"}
                                         </Button>
                                         {editor.pending.reviewed && (
                                             <Button type="button" size="sm" variant="outline" onClick={editor.acknowledgeReview} disabled={editor.working}>
@@ -227,6 +229,11 @@ function Home() {
                                 )}
                                 {editor.conflicts.length > 0 && <a className="underline" href="#dashboard-conflicts">Review layout conflicts</a>}
                             </div>
+                        )}
+                        {editor.invalidTitle && (
+                            <p role="status" className="rounded-md border bg-card px-2 py-1 text-sm text-destructive">
+                                Enter a title for each container before saving.
+                            </p>
                         )}
                         <div role="group" aria-label="Dashboard editing controls"
                             title={editor.editing && atCapacity ? "Your Dashboard has reached its 30-container limit." : undefined}
@@ -247,7 +254,7 @@ function Home() {
                                         focusEditingControl.current = true
                                         editor.save()
                                     }}
-                                        disabled={frozen || !!editor.conflicts.length || !width || !!unplaced.length}>
+                                        disabled={frozen || editor.invalidTitle || !!editor.conflicts.length || !width || !!unplaced.length}>
                                         {editor.working ? "Working…" : "Save"}
                                     </Button>
                                 </>
@@ -273,11 +280,10 @@ function Home() {
             {dialog?.kind === "settings" && (
                 <ContainerSettingsDialog item={dialog.item} working={editor.working} onClose={closeDialog}
                     onSave={editor.settings} onDirty={setSettingsDirty}
-                    listingDrafts={hasFilterDraft(dialog.item.view) ? listingDrafts : undefined}
                     trigger={() => returnFocus(dialog)} />
             )}
             {cancelReview && (
-                <DashboardConfirmation title="Discard remaining layout changes?"
+                <DashboardConfirmation title="Discard remaining Dashboard changes?"
                     description="Changes already saved, including any parts of an interrupted save, will stay on the Dashboard."
                     action="Discard draft" onClose={() => setCancelReview(false)} onConfirm={() => {
                         focusEditingControl.current = true

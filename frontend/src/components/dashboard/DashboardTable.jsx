@@ -1,8 +1,7 @@
 import { createPortal } from "react-dom"
-import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react"
 import { BulkActionsButton } from "@/components/buttons/BulkActionsButton"
 import { LibraryResults } from "@/components/library/LibraryResults"
-import { Button } from "@/components/ui/button"
+import { SortHeading } from "@/components/library/SortHeading"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useUser } from "@/context/AuthContext"
 import { useLibrarySelection } from "@/hooks/useLibrarySelection"
@@ -13,20 +12,6 @@ import { refreshAccountQueries } from "@/lib/accountQueries"
 import { useDashboardListing } from "@/hooks/useDashboardListing"
 import { useDashboardListingHost } from "@/hooks/useDashboardListingHost"
 import { ListingToolbar, ListingDraftActions } from "./ListingControls"
-
-function SortHeading({ field, label, sort, order, disabled, onSort }) {
-    const active = sort === field
-    const Icon = active ? (order === "asc" ? ArrowUp : ArrowDown) : ArrowUpDown
-    return (
-        <div role="columnheader" aria-sort={active ? (order === "asc" ? "ascending" : "descending") : undefined}
-            className="min-w-0">
-            <Button type="button" size="xs" variant="ghost" disabled={disabled}
-                aria-label={`Sort by ${label.toLowerCase()}`} onClick={() => onSort(field, active && order === "asc" ? "desc" : "asc")}>
-                {label}<Icon aria-hidden="true" />
-            </Button>
-        </div>
-    )
-}
 
 export function DashboardTable({ item, slot, listingDrafts, working }) {
     const { session } = useUser()

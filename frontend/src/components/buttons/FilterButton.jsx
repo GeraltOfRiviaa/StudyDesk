@@ -103,7 +103,7 @@ export function FilterButton({
                                 value={sort}
                                 onValueChange={onSortChange}
                             >
-                                {(compact ? [...sortOptions, { value: "tags", label: "Tags" }] : sortOptions).map(option => (
+                                {(itemsMode ? [...sortOptions, { value: "tags", label: "Tags" }] : sortOptions).map(option => (
                                     <DropdownMenuRadioItem
                                         key={option.value}
                                         value={option.value}
