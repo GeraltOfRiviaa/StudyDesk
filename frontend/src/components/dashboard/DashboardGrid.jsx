@@ -258,7 +258,7 @@ export function UnplacedDashboardTile({ item, editing, disabled, onPlace, onRemo
     const [error, setError] = useState("")
     return (
         <article className="grid gap-2 rounded-lg border bg-card p-3 text-sm">
-            {editing
+            {editing && hasFilterDraft(item.view)
                 ? <ContainerTitleInput title={item.title} value={titleValue} onChange={onRename} disabled={disabled} />
                 : <h2 className="font-semibold">{item.title}</h2>}
             {editing && (

@@ -1361,24 +1361,37 @@ test("Dashboard creation wizard validates choices and keeps immediate adds acros
         await ui.click("Add container")
         await ui.text("Choose a widget type")
         assert.deepEqual(await cards("Item type"), [["Event", "false"], ["Note", "false"], ["File", "false"], ["Form", "false"]])
-        assert.equal(await evaluate(() => document.querySelector('[role=dialog] button[type=submit]').disabled), true)
-        await choose("Note")
-        await choose("Next")
+        assert.equal(await evaluate(() => document.querySelector('[role=dialog] button[type=submit]') === null), true)
+        await waitFor(() => evaluate(() => {
+            const note = [...document.querySelectorAll('[aria-label="Item type"] button')]
+                .find(button => button.textContent.trim() === "Note")
+            note?.focus()
+            return !!note && document.activeElement === note
+        }), "focus the Note card")
+        const enter = { code: "Enter", key: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }
+        await command("Input.dispatchKeyEvent", { ...enter, type: "keyDown", text: "\r" })
+        await command("Input.dispatchKeyEvent", { ...enter, type: "keyUp" })
+        await ui.text("Choose a view type")
+        await waitFor(() => evaluate(() => document.activeElement?.textContent.trim() === "Choose a view type"),
+            "keyboard selection advances and focuses the view step")
         assert.deepEqual(await cards("View type"), [["Table", "false"], ["Catalog", "false"], ["Single", "false"]])
         await choose("Catalog")
+        await ui.text("Finish up")
+        await choose("Back")
+        assert.ok((await cards("View type")).some(([view, pressed]) => view === "Catalog" && pressed === "true"))
         await choose("Back")
         assert.ok((await cards("Item type")).some(([type, pressed]) => type === "Note" && pressed === "true"))
         await choose("Event")
-        await choose("Next")
         assert.deepEqual(await cards("View type"), [["Calendar", "false"], ["Single", "false"]])
         await choose("Calendar")
-        await choose("Next")
+        await ui.input("Container title", "   ")
+        assert.equal(await evaluate(() => document.querySelector('[role=dialog] button[type=submit]').disabled), true)
         await ui.input("Container title", "  Events calendar  ")
         await ui.input("Search tags", "Late tag")
         await ui.click("Late tag", ui.dialog + " [role=option]")
         await choose("Back")
         assert.ok((await cards("View type")).some(([view, pressed]) => view === "Calendar" && pressed === "true"))
-        await choose("Next")
+        await choose("Calendar")
         await waitFor(() => evaluate(() => !!document.querySelector('[role=dialog] button[aria-label="Remove Late tag"]')),
             "selected tag survives Back")
         for (const [width, height] of [[320, 480], [760, 600], [1250, 800], [320, 480]]) {
@@ -1431,15 +1444,20 @@ test("Dashboard creation wizard validates choices and keeps immediate adds acros
         await waitFor(() => evaluate(() => document.activeElement?.textContent.trim() === "Add container"), "focus returns to Add")
         await ui.click("Add container")
         await choose("File")
-        await choose("Next")
+        await choose("Catalog")
+        await ui.input("Container title", "Draft catalog title")
+        await ui.input("Search tags", "Late tag")
+        await ui.click("Late tag", ui.dialog + " [role=option]")
+        await choose("Back")
+        assert.equal(await evaluate(() => document.querySelector('[role=dialog] input') === null), true)
+        assert.equal(writes.length, 2)
+        let finishSingle
+        fixture.addWrite = (_res, send, next) => { finishSingle = () => send(next, 201) }
         await choose("Single")
-        await choose("Next")
-        assert.equal(await evaluate(() => !!document.querySelector('[role=dialog] [aria-label="Search tags"]')), false)
-        await ui.input("Container title", "   ")
-        assert.equal(await evaluate(() => document.querySelector('[role=dialog] button[type=submit]').disabled), true)
-        await ui.input("Container title", "File shortcut")
-        fixture.addWrite = null
-        await choose("Finish")
+        await waitFor(() => finishSingle, "Single selection sends the create request directly")
+        await ui.text("Adding…")
+        assert.equal(await evaluate(() => document.querySelector('[role=dialog] button[type=submit]') === null), true)
+        finishSingle()
         await closed()
         await ui.click("Cancel", "[aria-label='Dashboard editing controls'] button")
         await ui.text("File shortcut")
@@ -1502,6 +1520,16 @@ test("Dashboard inline renames save from the dock and recover independently of f
         const rename = (item, value, title = item.title) => ui.input("Container title for " + title, value, tile(item))
         const titleValue = (item, value) => waitFor(() => evaluate((selector, value) =>
             document.querySelector(selector + ' input[aria-label^="Container title for"]')?.value === value, tile(item), value), value)
+        const checkSingleControls = async () => {
+            assert.deepEqual(await evaluate(selector => {
+                const shortcut = document.querySelector(selector)
+                return [
+                    !!shortcut.querySelector("input"),
+                    !!shortcut.querySelector("[data-dashboard-grip]"),
+                    !!shortcut.querySelector('[aria-label="Remove Study shortcut"]'),
+                ]
+            }, tile(single)), [false, true, true])
+        }
         await ui.viewport(320)
         await command("Page.navigate", { url: new URL("/", libraryUrl).href })
         await ui.click("Edit dashboard")
@@ -1519,23 +1547,18 @@ test("Dashboard inline renames save from the dock and recover independently of f
 
         await ui.click("Edit dashboard")
         await rename(table, "  Updated table  ")
-        await rename(single, "Updated shortcut")
+        await rename(catalog, "Updated catalog")
+        await checkSingleControls()
         await ui.viewport(760)
         await ui.breakpoint("tablet")
         await titleValue(table, "  Updated table  ")
+        await checkSingleControls()
         await ui.viewport(1250)
         await ui.breakpoint("desktop")
-        await titleValue(single, "Updated shortcut")
+        await titleValue(catalog, "Updated catalog")
+        await checkSingleControls()
         await ui.viewport(320)
         await ui.breakpoint("mobile")
-        await titleValue(single, "Updated shortcut")
-        assert.equal(await evaluate(selector => {
-            const input = document.querySelector(selector + " input")
-            const grip = document.querySelector(selector + " [data-dashboard-grip]")
-            const field = input.getBoundingClientRect()
-            const handle = grip.getBoundingClientRect()
-            return field.width > 40 && field.right <= handle.left
-        }, tile(single)), true)
         await evaluate(selector => document.querySelector(selector + " [data-dashboard-grip]").focus(), tile(single))
         await ui.key("ArrowRight", 39)
         const moved = await ui.xAt(1, 2)
@@ -1543,30 +1566,30 @@ test("Dashboard inline renames save from the dock and recover independently of f
         await ui.input("Search Study table", "Still only a draft", tile(table))
         fixture.settingsWrite = (_res, send, item, input) => {
             Object.assign(item, input)
-            if (item.id !== single.id) return send(item)
+            if (item.id !== catalog.id) return send(item)
             fixture.settingsReadError = true
             return send({ detail: "The settings acknowledgment was lost." }, 503)
         }
         await ui.click("Save", dock)
         await ui.text("Could not verify the title change.")
-        assert.deepEqual(writes.slice(1).map(write => write.input), [{ title: "Updated table" }, { title: "Updated shortcut" }])
+        assert.deepEqual(writes.slice(1).map(write => write.input), [{ title: "Updated table" }, { title: "Updated catalog" }])
         assert.equal(snapshot.items[3].layout.mobile.x, 0)
         fixture.settingsReadError = false
         fixture.settingsWrite = null
         await ui.click("Check saved title")
         await ui.toast("Container title saved")
         assert.equal(writes.length, 3)
-        await rename(catalog, "Updated catalog")
+        await rename(calendar, "Study schedule")
         await ui.click("Save", dock)
         await ui.toast("Dashboard changes saved")
-        assert.deepEqual(writes[3].input, { title: "Updated catalog" })
+        assert.deepEqual(writes[3].input, { title: "Study schedule" })
         assert.equal(writes[4].route, "/containers/layout")
         assert.equal(snapshot.items[3].layout.mobile.x, 1)
         assert.equal(snapshot.items[0].filter_query, "Persistent filter preview")
         await ui.click("Cancel", tile(table) + " button")
 
         await ui.click("Edit dashboard")
-        await rename(calendar, "Updated calendar")
+        await rename(calendar, "Updated calendar", "Study schedule")
         snapshot.items[2].title = "Title saved in another session"
         await ui.click("Save", dock)
         await ui.toast("The saved settings changed. Review your draft before saving again.")
@@ -1575,7 +1598,7 @@ test("Dashboard inline renames save from the dock and recover independently of f
         await ui.click("Save", dock)
         await ui.toast("Container titles saved")
         assert.deepEqual(writes[5].input, { title: "Updated calendar" })
-        assert.deepEqual(snapshot.items.map(item => item.title), ["Updated table", "Updated catalog", "Updated calendar", "Updated shortcut"])
+        assert.deepEqual(snapshot.items.map(item => item.title), ["Updated table", "Updated catalog", "Updated calendar", "Study shortcut"])
 
         let privateWrite
         fixture.settingsWrite = (res, send, item, input) => {
@@ -2123,6 +2146,142 @@ test("Dashboard table reuses bulk actions and refreshes the other table and Libr
         assert.deepEqual(writes.map(write => write.route),
             ["/bulk/tags/add", "/bulk/tags/remove", "/bulk/links/remove", "/bulk/delete", "/bulk/delete"])
         assert.deepEqual(writes.at(-1).input.items, [{ id: id(402), type: "note" }])
+    })
+})
+
+test("Dashboard single shortcut hover stays separate from its gear in Chrome", {
+    skip: !executable, timeout: 75_000,
+}, async () => {
+    const compact = dashboardItem(166, "Light shortcut", "single", gridRect(0, 0), gridRect(0, 0), gridRect(0, 0))
+    const expanded = dashboardItem(167, "Dark shortcut", "single",
+        gridRect(2, 0, 3), gridRect(2, 0, 2), gridRect(0, 1, 2))
+    const neutral = dashboardItem(168, "Untagged shortcut", "single",
+        gridRect(6, 0, 3), gridRect(0, 1, 2), gridRect(0, 2, 2))
+    const entries = [
+        { tile: compact, title: "Light note", tags: [id(1), id(2)], background: "rgb(251, 246, 237)", color: "rgb(0, 0, 0)" },
+        { tile: expanded, title: "A long title ".repeat(18).trim(), tags: [id(2)], background: "rgb(20, 20, 20)", color: "rgb(255, 255, 255)" },
+        { tile: neutral, title: "Untagged note", tags: [] },
+    ]
+    const notes = new Map(entries.map(({ tile, title, tags }, index) => {
+        tile.item_id = id(670 + index)
+        return ["/notes/" + tile.item_id, { id: tile.item_id, type: "note", title, tags, created_at: stamp, updated_at: stamp,
+            description: "Long description ".repeat(20).trim(), content: title + " body" }]
+    }))
+    const { fixture } = editableDashboardFixture(entries.map(({ tile }) => tile))
+    fixture.tags[0].color = "#fbf6ed"
+    fixture.tags[1].color = "#141414"
+    fixture.shortcutResponse = (send, route) => {
+        if (!notes.has(route)) return false
+        send(notes.get(route))
+        return true
+    }
+
+    await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const ui = dashboardActions(browser)
+        const tile = item => '[data-container-id="' + item.id + '"]'
+        const itemButton = item => tile(item) + " [data-single-open]"
+        const gear = item => tile(item) + " [data-single-actions] button"
+        const pointAt = selector => waitFor(() => evaluate(selector => {
+            const button = document.querySelector(selector)
+            if (!button) return false
+            button.scrollIntoView({ block: "nearest", inline: "nearest" })
+            const bounds = button.getBoundingClientRect()
+            const point = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
+            return button.contains(document.elementFromPoint(point.x, point.y)) && point
+        }, selector), "reachable control " + selector)
+        const hover = async selector =>
+            command("Input.dispatchMouseEvent", { type: "mouseMoved", ...await pointAt(selector) })
+        const appearance = item => evaluate((selector, buttonSelector) => {
+            const base = getComputedStyle(document.querySelector(selector + " article"))
+            const button = getComputedStyle(document.querySelector(buttonSelector))
+            return { base: base.backgroundColor, fill: button.backgroundColor, color: button.color,
+                edge: button.boxShadow, decoration: button.textDecorationLine }
+        }, tile(item), itemButton(item))
+        const settled = () => waitFor(() => evaluate(() => document.querySelectorAll("[data-single-open]").length === 3),
+            "three loaded shortcuts")
+
+        await ui.viewport(1250)
+        await command("Page.navigate", { url: new URL("/", libraryUrl).href })
+        await settled()
+        for (const { tile, background } of entries.filter(entry => entry.background)) {
+            await waitFor(async () => (await appearance(tile)).base === background, tile.title + " first tag color")
+        }
+        for (const theme of ["Light", "Dark"]) {
+            await ui.click("Toggle theme", "header button")
+            await ui.click(theme, '[role="menuitem"]')
+            await waitFor(() => evaluate(theme => document.documentElement.classList.contains("dark") === (theme === "Dark"), theme),
+                theme + " theme")
+            for (const { tile, background, color } of entries) {
+                await hover(gear(tile))
+                const resting = await waitFor(async () => {
+                    const style = await appearance(tile)
+                    return style.edge === "none" && style.fill === "rgba(0, 0, 0, 0)" && style
+                }, tile.title + " resting surface")
+                if (background) assert.equal(resting.base, background)
+                await hover(itemButton(tile))
+                const hovered = await waitFor(async () => {
+                    const style = await appearance(tile)
+                    return style.edge !== "none" && style.fill !== resting.fill && style
+                }, tile.title + " button hover")
+                assert.equal(hovered.decoration, "none")
+                assert.equal(hovered.base, resting.base)
+                if (color) assert.equal(hovered.color, color)
+                assert.equal(await evaluate(selector => document.querySelector(selector).classList.contains("border-border"), gear(tile)), true)
+            }
+        }
+        // Move directly from the item surface to the gear to catch shared hover selectors.
+        await hover(gear(neutral))
+        await waitFor(async () => (await appearance(neutral)).edge === "none", "gear leaves the item surface at rest")
+        const gearPoint = await pointAt(gear(neutral))
+        await command("Input.dispatchMouseEvent", { type: "mousePressed", ...gearPoint, button: "left", clickCount: 1 })
+        await command("Input.dispatchMouseEvent", { type: "mouseReleased", ...gearPoint, button: "left", clickCount: 1 })
+        await ui.text("Container settings")
+        await ui.click("Cancel", ui.dialog + " button")
+
+        for (const [width, breakpoint] of [[1250, "desktop"], [760, "tablet"], [320, "mobile"]]) {
+            await ui.viewport(width)
+            await ui.breakpoint(breakpoint)
+            await settled()
+            await waitFor(() => evaluate((compact, expanded) => {
+                const first = document.querySelector(compact + ' [data-single-view="compact"]')
+                const second = document.querySelector(expanded + ' [data-single-view="expanded"]')
+                const button = second?.querySelector("[data-single-open]")
+                const summary = button && document.getElementById(button.getAttribute("aria-describedby"))
+                if (!first || !button || !summary) return false
+                const title = button.querySelector("[title]")
+                const frame = second.getBoundingClientRect()
+                const gearBounds = second.querySelector("[data-single-actions] button").getBoundingClientRect()
+                return first.querySelector('[data-single-open] [aria-hidden="true"]')?.textContent === "L" &&
+                    !!first.querySelector("[data-single-open] svg") && title.scrollWidth > title.clientWidth &&
+                    summary.scrollWidth > summary.clientWidth && getComputedStyle(summary).textOverflow === "ellipsis" &&
+                    button.getAttribute("aria-label") === "Open note " + title.title &&
+                    gearBounds.left >= frame.left && gearBounds.right <= frame.right &&
+                    summary.getBoundingClientRect().bottom <= frame.bottom
+            }, tile(compact), tile(expanded)), "compact and expanded content fits at " + breakpoint)
+        }
+
+        await waitFor(() => evaluate(selector => {
+            const button = document.querySelector(selector)
+            button?.focus()
+            return document.activeElement === button
+        }, gear(compact)), "focus the compact gear")
+        await ui.key("Tab", 9)
+        await waitFor(() => evaluate(selector => {
+            const button = document.querySelector(selector)
+            return document.activeElement === button && button.matches(":focus-visible") &&
+                getComputedStyle(button).outlineStyle !== "none"
+        }, itemButton(compact)), "keyboard focus moves visibly to the item")
+        const enter = { code: "Enter", key: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }
+        await command("Input.dispatchKeyEvent", { ...enter, type: "keyDown", text: "\r" })
+        await command("Input.dispatchKeyEvent", { ...enter, type: "keyUp" })
+        await ui.text("Light note body")
+        await ui.click("Close", ui.dialog + " button")
+        await command("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 })
+        const touch = await pointAt(itemButton(neutral))
+        await command("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [touch] })
+        await command("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+        await ui.text("Untagged note body")
     })
 })
 

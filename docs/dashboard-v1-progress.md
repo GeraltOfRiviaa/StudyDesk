@@ -535,7 +535,7 @@ Dashboard calendar tiles use a themed month selector and searchable year picker.
 
 ### Overview
 
-The Dashboard adds containers through three steps based on the mobile design. Dashboard edit mode supports inline titles for all views. Table, Catalog, and Calendar use their own filter controls, and the Single settings gear opens a searchable item picker. [Creation reference](design/dashboard/adding-contianer-flow.png)
+The Dashboard adds Table, Catalog, and Calendar containers through three steps based on the mobile design. Those views have inline title editing and their own filter controls. Single shortcuts use two creation steps, and the outline settings gear opens a searchable item picker. [Creation reference](design/dashboard/adding-contianer-flow.png)
 
 ### Files and entry points
 
@@ -543,18 +543,18 @@ The Dashboard adds containers through three steps based on the mobile design. Da
 |---|---|
 | [Dashboard.jsx](../frontend/src/pages/Dashboard.jsx#L33) | `Home()` opens the wizard from Add container and calls the editor from dock Save, Cancel, and Check saved title. |
 | [ContainerDialogs.jsx](../frontend/src/components/dashboard/ContainerDialogs.jsx#L50) | `CreateContainerDialog()` holds the wizard choices and submits the completed form. `ContainerSettingsDialog()` uses `SingleItemPicker()` to edit the selected ID. |
-| [DashboardContainer.jsx](../frontend/src/components/dashboard/DashboardContainer.jsx#L8), [DashboardGrid.jsx](../frontend/src/components/dashboard/DashboardGrid.jsx), [DashboardSingle.jsx](../frontend/src/components/dashboard/DashboardSingle.jsx#L37) | The grid passes the current title drafts to `ContainerTitleInput()`. Single tiles reserve space for the input beside their edit controls. |
+| [DashboardContainer.jsx](../frontend/src/components/dashboard/DashboardContainer.jsx#L8), [DashboardGrid.jsx](../frontend/src/components/dashboard/DashboardGrid.jsx), [DashboardSingle.jsx](../frontend/src/components/dashboard/DashboardSingle.jsx#L37) | The grid passes title drafts to `ContainerTitleInput()` for Table, Catalog, and Calendar. The Single tile shows its move and remove controls while editing the layout. |
 | [useDashboardEditor.js](../frontend/src/hooks/useDashboardEditor.js#L234) | `save()` validates the edit session. `saveTitles()` and `reviewTitle()` reuse `updateSettings()` for writes and readback. `membership()` still handles immediate Add. |
 
 ### Execution flow
 
-1. **Add container** asks for an item type, a compatible view, and a title. The finish step offers existing tags for Table, Catalog, and Calendar. Finish passes the choices to the editor, which computes and validates the three initial layouts before sending the existing create request. The editor refreshes the Dashboard snapshot after the write.
-2. **Edit dashboard** displays an input for each container title. Typing updates the draft for that ID, so a change of breakpoint keeps the text. Dock **Save** sends title-only patches in sequence and then submits a layout batch when needed. Dock **Cancel** discards outstanding title and layout edits. Filter previews and their tile-level Save and Cancel stay independent of the dock.
+1. **Add container** opens the compatible view choices as soon as the user selects an item type. Selecting Table, Catalog, or Calendar opens the title and tags step. **Finish** sends those settings, and selecting Single sends its settings immediately with a default such as `File shortcut`. Both paths use the editor to compute and validate the three initial layouts, send the existing create request, and refresh the Dashboard snapshot.
+2. **Edit dashboard** displays title inputs for Table, Catalog, and Calendar. Typing updates the draft for that ID, so a change of breakpoint keeps the text. Dock **Save** sends title-only patches in sequence and then submits a layout batch when needed. Dock **Cancel** discards outstanding title and layout edits. Filter previews and their tile-level Save and Cancel stay independent of the dock.
 3. **Single settings** uses a debounced Library query scoped to the container type. A separate ID lookup can supply the selected badge when search results omit it. Choosing or clearing the badge edits the local draft. **Save** sends the selected ID or explicit null and refreshes the saved container metadata. **Cancel** discards the selection draft.
 
 ### Configuration and recovery
 
-- Titles are trimmed and limited to 150 characters. The creation picker accepts up to 100 existing tags. The API defaults to matching any selected tag. A new Single shortcut starts empty. Type and view are set at creation.
+- Entered titles are trimmed and limited to 150 characters. The creation picker accepts up to 100 existing tags. The API defaults to matching any selected tag. A new Single shortcut starts empty with a title based on its item type. Existing shortcuts keep their saved titles. Type and view are set at creation.
 - An Add rejected by layout validation stays in the wizard for review or retry. Existing capacity, collision, and uncertain-write checks remain part of the editor's Add path.
 - Title and layout writes use separate requests. An interrupted Save keeps confirmed writes and leaves the remaining drafts available. **Check saved title** reads the latest value before another write. If a Single selection disappears before Save, the dialog reports the missing item and keeps the picker open when the container still exists.
 
@@ -562,10 +562,41 @@ The Dashboard adds containers through three steps based on the mobile design. Da
 
 - Both targeted Dashboard unit tests passed. They cover compatible views and changed settings fields, tag match defaults, and draft handling after membership changes. [dashboardEditing.test.js](../frontend/tests/dashboardEditing.test.js)
 - All six focused Chromium regressions passed across the final targeted runs with the local mock API. They cover wizard validation, tagged and empty creation, stale versions, duplicate submission, capacity, and immediate persistence. They also cover inline titles across breakpoints, partial title-save recovery, Table, Catalog, and Calendar previews and filter saves, and Single search, pagination, keyboard and touch selection, replacement, clearing, and a missing-item response. [reliabilityBrowser.test.js](../frontend/tests/reliabilityBrowser.test.js#L1344)
-- Chromium checked dialog bounds and footer reachability at 320, 760, and 1,250 px, focus restoration to Add, and clearance between the inline Single title field and its drag handle at 320 px.
+- Chromium checked dialog bounds and footer reachability at 320, 760, and 1,250 px and focus restoration to Add.
 - ESLint passed for the changed frontend code and browser tests. The production build and Git whitespace check passed. Vite reported its existing bundle-size warning.
+- After removing Single title entry, the creation, inline rename, and Single picker Chromium cases all passed. They verified that creation uses the default Single title even after switching from a view with a title and tags, that Single tiles show layout controls without a title field at all three breakpoints, and that repositioning and item selection still save. Targeted ESLint and the production build passed with the existing bundle-size warning.
+- After making the cards advance on selection, the focused creation Chromium case passed. It checked keyboard focus on the next step, Back navigation, and the immediate Single request and its pending feedback. Targeted ESLint and the production build passed with the existing bundle-size warning.
 
 ### Manual visual review
 
-- In both themes at phone, tablet, and desktop widths, inspect the wizard cards, selection feedback, and footer on all three steps. On a short phone viewport, open the keyboard on the finish step and check that Back and Finish remain reachable.
-- Check inline title inputs beside drag and removal controls on compact Single tiles and narrow listing tiles. In Single settings, inspect long item titles, the clear control, the scrollable suggestions, and reachability of Save and Cancel with the keyboard open. Subjective visual approval is pending.
+- In both themes at phone, tablet, and desktop widths, inspect the wizard cards and footer as selecting a card advances the flow. On a short phone viewport, open the keyboard on a listing's finish step and check that Back and Finish remain reachable.
+- Check the inline title inputs on narrow listing tiles and the move and remove controls on compact Single tiles. In Single settings, inspect long item titles, the clear control, the scrollable suggestions, and reachability of Save and Cancel with the keyboard open. Subjective visual approval is pending.
+
+## CP10.6 — Single shortcut hover
+
+### Overview
+
+Single shortcuts use a surface tint and an inset edge on item hover. The compact initial and icon, expanded item details, and outline gear follow the existing Single layout. Catalog styling is deferred. [Single design reference](design/dashboard/single-view.png)
+
+### Files and entry points
+
+| File | Important functions and callers |
+|---|---|
+| [DashboardSingle.jsx](../frontend/src/components/dashboard/DashboardSingle.jsx#L37) | `DashboardSingle()` applies the first-tag background and existing contrast calculation, passes the hover colors to CSS, and opens the item through the existing modal context. |
+| [dashboardGrid.css](../frontend/src/components/dashboard/dashboardGrid.css#L55) | The Single item button gets the hover surface and inset edge when enabled on hover-capable devices. |
+| [reliabilityBrowser.test.js](../frontend/tests/reliabilityBrowser.test.js#L2152) | The focused Chromium case checks hover isolation, responsive truncation, and keyboard and touch interactions. |
+
+### Execution flow
+
+1. The item button inherits the shortcut's resting colors. When the pointer enters the button, CSS applies the theme accent colors for untagged items. For tagged items, it mixes the first-tag color 8% toward white for black text or toward black for white text. The text keeps its contrast color. The inset edge provides feedback even at the ends of the color range.
+2. The gear sits above the item button as its own target. Moving the pointer onto it returns the item surface to rest. Activating the gear or the item button opens its existing dialog. CSS uses the current layout, focus indicator, and reduced-motion preference.
+
+### Verification
+
+- The focused Chromium regression passed against the local mock API. It checked light and dark tag colors and untagged items in both themes, the absence of an underline on hover, and the gear's separate hover and click behavior. At 320, 760, and 1,250 px it checked compact and expanded presentations, long-text truncation, and control bounds. It also checked visible keyboard focus and item opening by keyboard and touch.
+- Targeted ESLint, the production build, and the Git whitespace check passed. Vite reported its existing bundle-size warning.
+
+### Manual visual review
+
+- In both themes at phone, tablet, and desktop widths, compare the compact initial and icon and the expanded details with the reference. Include a long title and summary and both light and dark tag colors.
+- Move the pointer from the item onto the outline gear to check the tint and gear spacing. Tab to both controls and inspect their focus indicators. Subjective visual approval is pending.

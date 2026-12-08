@@ -34,7 +34,7 @@ function SingleSummary({ type, detail, summary, occurrenceExpired, id }) {
     return <span id={id} className="block min-w-0 truncate text-xs">{content}</span>
 }
 
-export function DashboardSingle({ item, compact, titleInput, actions, editing, disabled, onSettings }) {
+export function DashboardSingle({ item, compact, actions, editing, disabled, onSettings }) {
     const [fitsSummary, setFitsSummary] = useState(false)
     const expanded = !compact && fitsSummary
     const measure = useCallback(node => {
@@ -54,7 +54,14 @@ export function DashboardSingle({ item, compact, titleInput, actions, editing, d
     const selected = id && !missing
     const data = selected && !detail.isError ? detail.data : null
     const backgroundColor = data && /^#[0-9a-f]{6}$/i.test(color ?? "") ? color : undefined
-    const style = backgroundColor ? { backgroundColor, color: getContrastColor(backgroundColor) } : undefined
+    const textColor = backgroundColor && getContrastColor(backgroundColor)
+    // Tint away from the text color so the tag's foreground stays readable on hover.
+    const style = backgroundColor ? {
+        backgroundColor,
+        color: textColor,
+        "--single-hover-background": `color-mix(in srgb, ${backgroundColor} 92%, ${textColor === "#000000" ? "white" : "black"})`,
+        "--single-hover-foreground": textColor,
+    } : undefined
     const loading = selected && !detail.isError && !data
     const summaryError = expanded && data && summary?.isError
 
@@ -62,24 +69,18 @@ export function DashboardSingle({ item, compact, titleInput, actions, editing, d
         <article ref={measure} data-single-view={expanded ? "expanded" : "compact"}
             data-single-state={data ? "ready" : loading ? "loading" : selected ? "error" : "empty"}
             aria-label={title} style={style}
-            className={`@container/single-tile relative h-full overflow-hidden rounded-xl border bg-card text-card-foreground
-                ${editing ? "flex flex-col" : ""}`}>
-            <header data-single-actions className={editing
-                ? "z-10 flex min-w-0 shrink-0 items-center gap-1 px-1 pt-1"
-                : "absolute top-1 right-1 z-10"}>
-                {titleInput}
-                {actions}
-            </header>
+            className="@container/single-tile relative h-full overflow-hidden rounded-xl border bg-card text-card-foreground">
+            <header data-single-actions className="absolute top-1 right-1 z-10">{actions}</header>
             {data ? (
-                <button type="button" aria-label={`Open ${label.toLowerCase()} ${data.title}`}
+                <button type="button" data-single-open aria-label={`Open ${label.toLowerCase()} ${data.title}`}
                     aria-describedby={expanded ? descriptionId : undefined} disabled={disabled}
                     className={`flex size-full min-w-0 cursor-pointer flex-col justify-center gap-1 px-3 py-2 text-left
-                        hover:underline focus-visible:outline-2 focus-visible:outline-offset-[-3px]
-                        ${editing ? "min-h-0 flex-1 py-1" : ""} ${expanded ? "" : editing ? "items-center" : "items-center pt-3"}`}
+                        focus-visible:outline-2 focus-visible:outline-offset-[-3px] motion-safe:transition-[background-color,box-shadow]
+                        ${expanded ? "" : "items-center pt-3"}`}
                     onClick={() => openItem(type, id)}>
                     {expanded ? (
                         <>
-                            <span title={data.title} className={`block w-full truncate font-semibold ${editing ? "" : "pr-8"}`}>
+                            <span title={data.title} className={`block w-full truncate font-semibold ${editing ? "pr-24" : "pr-8"}`}>
                                 {data.title}
                             </span>
                             <span className={summaryError ? (editing ? "pr-14" : "pr-7") : undefined}>
@@ -89,7 +90,7 @@ export function DashboardSingle({ item, compact, titleInput, actions, editing, d
                         </>
                     ) : (
                         <>
-                            <span aria-hidden="true" className={`font-semibold leading-none ${editing ? "text-2xl" : "text-3xl"}`}>
+                            <span aria-hidden="true" className="text-3xl font-semibold leading-none">
                                 {[...graphemes.segment(data.title.trim())][0]?.segment.toLocaleUpperCase() ?? "?"}
                             </span>
                             <span className="absolute bottom-1 left-1 rounded-full bg-card p-1.5 text-card-foreground">
@@ -99,8 +100,7 @@ export function DashboardSingle({ item, compact, titleInput, actions, editing, d
                     )}
                 </button>
             ) : (
-                <div className={`flex size-full min-w-0 flex-col items-center justify-end gap-0.5 px-1 pb-1 text-center text-xs
-                    ${editing ? "min-h-0 flex-1" : ""}`}>
+                <div className="flex size-full min-w-0 flex-col items-center justify-end gap-0.5 px-1 pb-1 text-center text-xs">
                     {loading ? (
                         <Spinner aria-label={`Loading ${label.toLowerCase()}`} className="mb-2" />
                     ) : selected ? (
@@ -111,9 +111,9 @@ export function DashboardSingle({ item, compact, titleInput, actions, editing, d
                         </>
                     ) : (
                         <>
-                            {(!editing || missing) && <span className="max-w-full truncate text-muted-foreground" title={title}>
+                            <span className="max-w-full truncate text-muted-foreground" title={title}>
                                 {missing ? "Item unavailable" : title}
-                            </span>}
+                            </span>
                             <Button type="button" size="xs" variant="ghost" disabled={disabled}
                                 aria-label={`Select an item for ${title}`} onClick={onSettings}>Select an item</Button>
                         </>

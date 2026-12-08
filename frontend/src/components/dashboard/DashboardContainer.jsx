@@ -2,7 +2,7 @@ import { CalendarDays, GripVertical, LayoutGrid, Plus, Settings, Table2, Trash2 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useItemModal } from "@/context/ItemsModalContext"
-import { MAX_CONTAINER_TEXT } from "@/lib/dashboardSettings"
+import { hasFilterDraft, MAX_CONTAINER_TEXT } from "@/lib/dashboardSettings"
 import { DashboardSingle } from "./DashboardSingle"
 
 export function ContainerTitleInput({ title, value, onChange, disabled }) {
@@ -86,7 +86,7 @@ export function DashboardContainer({ item, breakpoint, editing, disabled, grip, 
         </div>
     )
     const { w, h } = item.layout[breakpoint]
-    const titleInput = editing
+    const titleInput = editing && hasFilterDraft(item.view)
         ? <ContainerTitleInput title={item.title} value={titleValue} onChange={onRename} disabled={disabled} />
         : undefined
     return <View item={item} compact={w === 1 && h === 1} actions={actions} slot={slot}

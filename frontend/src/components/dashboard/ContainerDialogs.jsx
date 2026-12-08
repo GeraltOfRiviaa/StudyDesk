@@ -10,7 +10,7 @@ import { useDebounce } from "@/hooks/useDebounce"
 import { useLibrary, useLibrarySequence } from "@/hooks/useLibrary"
 import { ITEM_TYPES } from "@/lib/itemTypes"
 import {
-    containerSettings, containerViews, hasFilterDraft, MAX_CONTAINER_TEXT, MAX_FILTER_TAGS, VIEW_LABELS,
+    containerSettings, containerViews, MAX_CONTAINER_TEXT, MAX_FILTER_TAGS, VIEW_LABELS,
 } from "@/lib/dashboardSettings"
 
 function ContainerDialog({ title, description, working, trigger, onClose, children }) {
@@ -55,24 +55,39 @@ export function CreateContainerDialog({ working, trigger, onClose, onAdd }) {
     const [tags, setTags] = useState([])
     const heading = useRef(null)
     const body = useRef(null)
-    const canAdvance = step === 0 ? !!type : step === 1 ? !!view : !!title.trim()
-    const usesTags = hasFilterDraft(view)
 
     useLayoutEffect(() => {
         if (body.current) body.current.scrollTop = 0
         heading.current?.focus({ preventScroll: true })
     }, [step])
 
-    async function submit(event) {
-        event.preventDefault()
-        if (working || !canAdvance) return
-        if (step < 2) {
-            setStep(step + 1)
-            return
-        }
-        // The API supplies match=any when filter tags are part of the create payload.
-        const result = await onAdd({ title: title.trim(), type, view, ...(usesTags && tags.length ? { filter_tags: tags } : {}) })
+    async function add(choice) {
+        if (working) return
+        const result = await onAdd(choice)
         if (result?.close) onClose()
+    }
+
+    function chooseType(next) {
+        setType(next)
+        if (!containerViews(next).includes(view)) setView(null)
+        setStep(1)
+    }
+
+    function chooseView(next) {
+        setView(next)
+        if (next === "single") {
+            // Single shortcuts use a default title because the create API requires one.
+            void add({ title: `${ITEM_TYPES[type].label} shortcut`, type, view: next })
+        } else {
+            setStep(2)
+        }
+    }
+
+    function submit(event) {
+        event.preventDefault()
+        if (step !== 2 || !title.trim()) return
+        // The API supplies match=any when filter tags are part of the create payload.
+        void add({ title: title.trim(), type, view, ...(tags.length ? { filter_tags: tags } : {}) })
     }
 
     return (
@@ -87,7 +102,9 @@ export function CreateContainerDialog({ working, trigger, onClose, onAdd }) {
                             {creationSteps[step]}
                         </DialogTitle>
                         <DialogDescription className="sr-only">
-                            Step {step + 1} of 3. Finish adds the container immediately.
+                            {step === 0 && "Choose an item type to see its views."}
+                            {step === 1 && "Choose a view to continue. Choosing Single adds the shortcut immediately."}
+                            {step === 2 && "Finish adds the container immediately."}
                         </DialogDescription>
                     </DialogHeader>
                     <div ref={body} className="min-w-0 overflow-y-auto overscroll-contain px-4 pb-5 sm:px-6 sm:pb-6">
@@ -95,13 +112,10 @@ export function CreateContainerDialog({ working, trigger, onClose, onAdd }) {
                             {step === 0 && (
                                 <ChoiceCards label="Item type" value={type}
                                     options={typeChoices.map(value => ({ value, ...ITEM_TYPES[value] }))}
-                                    onChange={next => {
-                                        setType(next)
-                                        if (!containerViews(next).includes(view)) setView(null)
-                                    }} />
+                                    onChange={chooseType} />
                             )}
                             {step === 1 && (
-                                <ChoiceCards label="View type" value={view} onChange={setView}
+                                <ChoiceCards label="View type" value={view} onChange={chooseView}
                                     options={containerViews(type).map(value => ({ value, label: VIEW_LABELS[value], Icon: viewIcons[value] }))} />
                             )}
                             {step === 2 && (
@@ -112,22 +126,23 @@ export function CreateContainerDialog({ working, trigger, onClose, onAdd }) {
                                         <Input aria-label="Container title" required maxLength={MAX_CONTAINER_TEXT} placeholder="Title…"
                                             value={title} onChange={event => setTitle(event.target.value)} />
                                     </label>
-                                    {usesTags && (
-                                        <fieldset className="grid min-w-0 gap-2">
-                                            <legend className="mb-2 font-medium">Tags</legend>
-                                            <p className="text-muted-foreground">Choose tags to filter the items shown. Leave empty to show all items.</p>
-                                            <TagSelector allowCreate={false} disabled={working} maxTags={MAX_FILTER_TAGS}
-                                                value={tags} onChange={setTags} />
-                                        </fieldset>
-                                    )}
+                                    <fieldset className="grid min-w-0 gap-2">
+                                        <legend className="mb-2 font-medium">Tags</legend>
+                                        <p className="text-muted-foreground">Choose tags to filter the items shown. Leave empty to show all items.</p>
+                                        <TagSelector allowCreate={false} disabled={working} maxTags={MAX_FILTER_TAGS}
+                                            value={tags} onChange={setTags} />
+                                    </fieldset>
                                 </>
                             )}
                         </fieldset>
                     </div>
                     <DialogFooter className="flex-row justify-center border-t bg-muted p-3 sm:justify-center">
-                        <Button type="submit" disabled={working || !canAdvance}>
-                            {working ? "Adding…" : step === 2 ? "Finish" : "Next"}
-                        </Button>
+                        {step === 2 && (
+                            <Button type="submit" disabled={working || !title.trim()}>
+                                {working ? "Adding…" : "Finish"}
+                            </Button>
+                        )}
+                        {step === 1 && working && <span role="status" className="self-center text-muted-foreground">Adding…</span>}
                         <Button type="button" variant="ghost" onClick={step ? () => setStep(step - 1) : onClose} disabled={working}>
                             {step ? "Back" : "Exit"}
                         </Button>
