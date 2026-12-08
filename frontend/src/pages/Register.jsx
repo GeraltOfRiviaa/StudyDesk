@@ -50,10 +50,11 @@ function Register() {
                     control={form.control}
                     render={({ field, fieldState }) => (
                         <div className={rowClass}>
-                            <label className="font-semibold text-xl">Username</label>
+                            <label htmlFor="register-username" className="font-semibold text-xl">Username</label>
                             <InputGroup className="sm:max-w-70">
                                 <InputGroupInput
                                     {...field}
+                                    id="register-username"
                                     placeholder="SmartBoy"
                                     autoComplete="username"
                                     aria-invalid={fieldState.invalid}
@@ -71,10 +72,11 @@ function Register() {
                     control={form.control}
                     render={({ field, fieldState }) => (
                         <div className={rowClass}>
-                            <label className="font-semibold text-xl">Email</label>
+                            <label htmlFor="register-email" className="font-semibold text-xl">Email</label>
                             <InputGroup className="sm:max-w-70">
                                 <InputGroupInput
                                     {...field}
+                                    id="register-email"
                                     placeholder="smartboy@example.com"
                                     autoComplete="email"
                                     aria-invalid={fieldState.invalid}
@@ -92,10 +94,11 @@ function Register() {
                     control={form.control}
                     render={({ field, fieldState }) => (
                         <div className={rowClass}>
-                            <label className="font-semibold text-xl">Password</label>
+                            <label htmlFor="register-password" className="font-semibold text-xl">Password</label>
                             <InputGroup className="sm:max-w-70">
                                 <InputGroupInput
                                     {...field}
+                                    id="register-password"
                                     placeholder="verySecretPassword"
                                     type={showPassword ? "text" : "password"}
                                     autoComplete="new-password"

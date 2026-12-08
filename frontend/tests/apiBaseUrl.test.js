@@ -11,6 +11,12 @@ test("supports local Docker development and normalizes explicit API bases", () =
     assert.equal(normalizeApiBase("/api/"), "/api")
 })
 
+test("trims trailing slashes while preserving internal path separators", () => {
+    const slashes = "/".repeat(20_000)
+    assert.equal(normalizeApiBase(`/api${slashes}v1///`), `/api${slashes}v1`)
+    assert.equal(normalizeApiBase(`https://example.com/api${slashes}`), "https://example.com/api")
+})
+
 test("rejects API bases that would make request routing ambiguous", () => {
     for (const value of ["/", "//host", "ftp://host", "missing-origin", "https://", "/api?mode=test", "https://user@host"]) {
         assert.throws(() => normalizeApiBase(value), /VITE_API_URL/)

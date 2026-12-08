@@ -82,7 +82,7 @@ export function FileImageViewer({ url, filename, onDownload, downloading, disabl
                     ref={observeViewport}
                     role="region"
                     aria-label="Image preview"
-                    tabIndex={0}
+                    tabIndex={0} // NOSONAR -- Focus lets keyboard users scroll the zoomed image.
                     className="min-h-0 min-w-0 flex-1 overflow-auto rounded-md bg-muted"
                     onPointerDown={startPan}
                     onPointerMove={movePan}

@@ -77,7 +77,7 @@ export function durationParts(total) {
 
 export function durationTotal({ days, hours, minutes }, { min = 1, max = Number.MAX_SAFE_INTEGER } = {}) {
     if ([days, hours, minutes].every(value => value === "")) return null
-    const parts = [days, hours, minutes].map(value => value === "" ? 0 : wholeNumber.test(value) ? Number(value) : NaN)
+    const parts = [days, hours, minutes].map(value => value === "" ? 0 : wholeNumber.test(value) ? Number(value) : Number.NaN)
     const [dayCount, hourCount, minuteCount] = parts
     const total = dayCount * 1440 + hourCount * 60 + minuteCount
     if (!Number.isSafeInteger(total) || total < min || total > max || hourCount > 23 || minuteCount > 59) return null

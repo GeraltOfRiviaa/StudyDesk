@@ -83,10 +83,11 @@ function Login() {
                     control={form.control}
                     render={({ field, fieldState }) => (
                         <div className={rowClass}>
-                            <label className="font-semibold text-xl">Username</label>
+                            <label htmlFor="login-username" className="font-semibold text-xl">Username</label>
                             <InputGroup className="sm:max-w-70">
                                 <InputGroupInput
                                     {...field}
+                                    id="login-username"
                                     placeholder="SmartBoy"
                                     autoComplete="username"
                                     aria-invalid={fieldState.invalid}
@@ -104,10 +105,11 @@ function Login() {
                     control={form.control}
                     render={({ field, fieldState }) => (
                         <div className={rowClass}>
-                            <label className="font-semibold text-xl">Password</label>
+                            <label htmlFor="login-password" className="font-semibold text-xl">Password</label>
                             <InputGroup className="sm:max-w-70">
                                 <InputGroupInput
                                     {...field}
+                                    id="login-password"
                                     placeholder="..."
                                     type={showPassword ? "text" : "password"}
                                     autoComplete="current-password"

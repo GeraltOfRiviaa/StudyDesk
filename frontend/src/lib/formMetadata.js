@@ -2,9 +2,9 @@ import * as z from "zod"
 
 function timeLimit(minutes, seconds) {
     if (minutes === "" && seconds === "") return null
-    if (!/^\d*$/.test(minutes) || !/^\d*$/.test(seconds) || Number(seconds) > 59) return NaN
+    if (!/^\d*$/.test(minutes) || !/^\d*$/.test(seconds) || Number(seconds) > 59) return Number.NaN
     const total = Number(minutes) * 60 + Number(seconds)
-    return total >= 1 && total <= 36000 ? total : NaN
+    return total >= 1 && total <= 36000 ? total : Number.NaN
 }
 
 export const FormMetadataSchema = z.object({

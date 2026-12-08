@@ -27,10 +27,10 @@ services:
 
   api:
     env_file: .env.local
-    command: uvicorn main:app --host 0.0.0.0 --port 80 --reload
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
     build: ./backend
     ports:
-      - "8000:80"
+      - "8000:8000"
     volumes:
       - studydesk_uploads:/data/uploads
     develop:

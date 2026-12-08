@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 import bcrypt
 import jwt
 from bson import ObjectId
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
@@ -222,6 +222,22 @@ class AuthenticationTests(unittest.TestCase):
             for path in ("/auth/google/login", "/auth/google/callback"):
                 self.assertEqual(client.get(path).status_code, 404)
                 self.assertNotIn(path, client.get("/openapi.json").json()["paths"])
+
+    def test_google_state_cookie_uses_app_cookie_policy(self):
+        # Mount the disabled router in isolation without contacting Google.
+        app = FastAPI()
+        app.include_router(users.google_router)
+        with patch.dict(os.environ, {"CLIENT_ID": "test-client"}), TestClient(app) as client:
+            for secure in (False, True):
+                with self.subTest(secure=secure):
+                    app.state.auth_cookie_secure = secure
+                    response = client.get("/auth/google/login", follow_redirects=False)
+                    self.assertEqual(response.status_code, 307)
+                    cookie = response.headers["set-cookie"]
+                    self.assertTrue(cookie.startswith("oauth_state="))
+                    for attribute in ("Max-Age=600", "HttpOnly", "SameSite=lax", "Path=/"):
+                        self.assertIn(attribute, cookie)
+                    self.assertEqual("Secure" in cookie, secure)
 
     def test_csrf_and_cors_on_login_rejections(self):
         with self.client() as (_, client):

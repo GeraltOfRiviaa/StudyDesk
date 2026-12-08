@@ -55,9 +55,9 @@ FRONTEND_URL = "http://localhost:5173/dashboard"
 
 # Logout
 
-def _auth_cookie_attributes(request: Request) -> dict:
+def _auth_cookie_attributes(request: Request, *, key: str = "access_token") -> dict:
     return {
-        "key": "access_token",
+        "key": key,
         "httponly": True,
         "samesite": "lax",
         "secure": request.app.state.auth_cookie_secure,
@@ -333,7 +333,7 @@ async def google_callback(
 
     response = RedirectResponse(FRONTEND_URL)
     _set_auth_cookie(request, response, user)
-    response.delete_cookie("oauth_state")  # state is single-use
+    response.delete_cookie(**_auth_cookie_attributes(request, key="oauth_state"))  # state is single-use
     return response
 
 
@@ -343,7 +343,7 @@ async def google_callback(
 # Google login
 
 @google_router.get("/google/login")
-def google_login():
+def google_login(request: Request):
     state = secrets.token_urlsafe(32)  # random CSRF token
 
     params = {
@@ -357,12 +357,10 @@ def google_login():
     # urlencode escapes spaces/special chars
     response = RedirectResponse(f"{GOOGLE_AUTH_URL}?{urlencode(params)}")
     response.set_cookie(
-        key="oauth_state",
+        # SameSite=Lax allows the cookie on Google's redirect back.
+        **_auth_cookie_attributes(request, key="oauth_state"),
         value=state,
         max_age=600,
-        httponly=True,
-        samesite="lax",  # "strict" would block the cookie on Google's redirect back
-        secure=False,    # True in production (HTTPS)
     )
     return response
 
