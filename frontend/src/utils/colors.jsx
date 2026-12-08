@@ -1,6 +1,6 @@
 export function getContrastColor(hex) {
     const rgb = [1, 3, 5].map(i => {
-        const value = parseInt(hex.slice(i, i + 2), 16) / 255;
+        const value = Number.parseInt(hex.slice(i, i + 2), 16) / 255;
 
         // converts the color into a single linear value
         return value <= 0.04045

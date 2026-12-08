@@ -1,4 +1,4 @@
-import { LOCAL_API_URL, normalizeApiBase } from "./baseUrl"
+import { LOCAL_API_URL, normalizeApiBase, trimTrailingSlashes } from "./baseUrl"
 import { beginSessionChange } from "../lib/sessionRevision.js"
 
 const apiBase = normalizeApiBase(import.meta.env.VITE_API_URL) || LOCAL_API_URL
@@ -18,7 +18,7 @@ export function registerSessionVerification({ capture, verify }) {
 }
 
 export async function api(path, { method = "GET", json, body, responseType = "json", ...rest } = {}) {
-    const pathname = path.split(/[?#]/, 1)[0].replace(/\/+$/, "")
+    const pathname = trimTrailingSlashes(path.split(/[?#]/, 1)[0])
     // Auth control requests must bypass the observer, especially the status check itself.
     const verification = AUTH_CONTROL_PATHS.has(pathname) ? undefined : sessionVerification
     const scope = verification?.capture()

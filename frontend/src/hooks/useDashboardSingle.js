@@ -14,7 +14,7 @@ const EXPIRED_INTERVAL = 5_000
 
 function occurrenceRefreshDelay(query) {
     const occurrence = query.state.data
-    const untilStart = occurrence ? Date.parse(occurrence.start_time) - Date.now() : NaN
+    const untilStart = occurrence ? Date.parse(occurrence.start_time) - Date.now() : Number.NaN
     // Allow time for the backend's inclusive cutoff to pass. A slower retry handles clock skew.
     if (query.state.status === "error" || !Number.isFinite(untilStart)) return RECHECK_INTERVAL
     return untilStart <= 0 ? EXPIRED_INTERVAL : Math.min(untilStart + 100, RECHECK_INTERVAL)
