@@ -218,8 +218,6 @@ export function FileUpdateModal({ file, onUpdated, onClose }) {
                     submitDisabled={working || !isDirty}
                     onDelete={onDelete}
                     deleteDisabled={working}
-                    onCancel={onClose}
-                    cancelDisabled={working}
                 />}
             >
                 <FieldGroup>

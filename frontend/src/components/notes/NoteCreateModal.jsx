@@ -8,6 +8,7 @@ import { NoteFields } from "@/components/notes/NoteFields";
 import { ItemModalLayout } from "@/components/items/shared/ItemModalLayout";
 import { ItemModalHeader } from "@/components/items/shared/ItemModalHeader";
 import { ItemModalFooter } from "@/components/items/shared/ItemModalFooter";
+import { Button } from "@/components/ui/button";
 import { ItemRelationsFields } from "@/components/items/shared/ItemRelationsFields";
 import { FieldGroup } from "@/components/ui/field";
 import { syncItemLinks } from "@/api/linkApi";
@@ -66,7 +67,7 @@ export function NoteCreateModal({ onClose, initialTagIds = [] }) {
                     <ItemModalFooter
                         submitLabel="Create"
                         submitDisabled={form.formState.isSubmitting}
-                        onCancel={onClose}
+                        actions={<Button type="button" size="sm" variant="outline" onClick={onClose}>Cancel</Button>}
                     />
                 }
             >

@@ -262,7 +262,7 @@ function EventEditor({ initialEvent, linkDraft, onClose }) {
                 </ItemModalHeader>}
                 footer={<ItemModalFooter viewMode={viewMode} submitLabel={working && operation === "save" ? "Saving…" : "Save changes"}
                     submitDisabled={blocked || !hasDraft} onDelete={remove} deleteDisabled={blocked}
-                    onCancel={onClose} cancelDisabled={working} className="flex-row flex-wrap justify-center sm:justify-center" />}>
+                    className="flex-row flex-wrap justify-center sm:justify-center" />}>
                 {viewMode ? <div className="mx-auto max-w-xl space-y-3 px-1 pb-1">
                     <EventView event={saved} />
                     {hasDraft && <p className="text-sm text-muted-foreground">Some links are pending. Switch to Edit to review them.</p>}

@@ -1,13 +1,13 @@
 import { useState } from "react"
 import { Link, useLocation, useParams } from "react-router-dom"
+import { FormHistoryStatus } from "@/components/forms/FormHistoryStatus"
 import { FormResultReview } from "@/components/forms/FormResultReview"
 import { FormResultStatistics } from "@/components/forms/FormResultStatistics"
 import { BackButton } from "@/components/ui/BackButton"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useUser } from "@/context/AuthContext"
-import { useFormResult, useFormResultHistory, useFormResultsReset } from "@/hooks/useFormResults"
+import { useFormResult, useFormResultHistory } from "@/hooks/useFormResults"
 import { formatResultDate, formatResultScore } from "@/lib/formResults"
 import { formatTestTime } from "@/lib/formTest"
 import { withBackLocation } from "@/lib/backNavigation"
@@ -40,31 +40,9 @@ function HistoryTable({ results, path, returnState }) {
 }
 
 function History({ id, session, path, returnState }) {
-    const { working, reset } = useFormResultsReset(id, session)
-    const history = useFormResultHistory(id, session, working)
+    const history = useFormResultHistory(id, session)
     const [visibleCount, setVisibleCount] = useState(DISPLAY_PAGE_SIZE)
-    const [confirmRevision, setConfirmRevision] = useState(null)
-    const [recoveryRevision, setRecoveryRevision] = useState(null)
-    const [notice, setNotice] = useState(null)
     const hasRows = history.items.length > 0
-    const unavailable = history.error instanceof Response && history.error.status === 404
-    const canReset = hasRows && !history.badCursor && Number.isSafeInteger(history.revision) && recoveryRevision === null
-
-    async function resetResults(revision) {
-        setConfirmRevision(null)
-        setNotice(null)
-        const outcome = await reset(revision)
-        if (!outcome) return
-        setVisibleCount(DISPLAY_PAGE_SIZE)
-        setRecoveryRevision(outcome === "uncertain" ? revision : null)
-        const messages = {
-            reset: "Results reset.",
-            conflict: "The result history changed. Review the latest history before confirming another reset.",
-            rejected: "Could not reset results. Review the current history before trying again.",
-            uncertain: "Could not confirm the reset. Retry the same reset to verify that cleanup finished.",
-        }
-        setNotice(messages[outcome])
-    }
 
     function reloadHistory() {
         setVisibleCount(DISPLAY_PAGE_SIZE)
@@ -73,49 +51,15 @@ function History({ id, session, path, returnState }) {
 
     return (
         <>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-lg font-semibold">Attempt history</h2>
-                {canReset && <Button type="button" variant="destructive" disabled={working}
-                    onClick={() => setConfirmRevision(history.revision)}>Reset results</Button>}
-            </div>
-            {working && <p role="status" className="text-sm">Resetting results…</p>}
-            {notice && <p role="status" className="text-sm">{notice}</p>}
-            {recoveryRevision !== null && <Button type="button" variant="outline" disabled={working}
-                onClick={() => resetResults(recoveryRevision)}>Retry same reset</Button>}
-            {history.badCursor ? (
-                <div className="space-y-2">
-                    <p role="alert">Result history changed or could not continue. Reload it to see the current statistics.</p>
-                    <Button type="button" variant="outline" disabled={working} onClick={reloadHistory}>Reload history</Button>
-                </div>
-            ) : history.error ? (
-                <div className="space-y-2">
-                    <p role="alert">{unavailable ? "This form is unavailable."
-                        : hasRows ? "Could not load the rest of the history." : "Could not load attempt history."}</p>
-                    {!unavailable && <Button type="button" variant="outline" disabled={working} onClick={history.retry}>Retry history</Button>}
-                </div>
-            ) : !history.complete && <p role="status" className="text-sm text-muted-foreground">
-                {history.fetchStatus === "paused" ? "Waiting for a connection…"
-                    : hasRows ? "Loading all attempts for statistics…" : "Loading attempt history…"}
-            </p>}
+            <h2 className="text-lg font-semibold">Attempt history</h2>
+            <FormHistoryStatus history={history} onReload={reloadHistory} />
             {history.complete && !hasRows && <p className="rounded-md border bg-card p-4 text-sm">No completed attempts yet.</p>}
-            {history.statistics && !working && <FormResultStatistics statistics={history.statistics} />}
+            {history.statistics && <FormResultStatistics statistics={history.statistics} />}
             {hasRows && <>
                 <HistoryTable results={history.items.slice(0, visibleCount)} path={path} returnState={returnState} />
                 {history.items.length > visibleCount && <Button type="button" variant="outline"
                     onClick={() => setVisibleCount(count => count + DISPLAY_PAGE_SIZE)}>Show older attempts</Button>}
             </>}
-            {confirmRevision !== null && <Dialog open onOpenChange={open => { if (!open) setConfirmRevision(null) }}>
-                <DialogContent showCloseButton={false}>
-                    <DialogHeader>
-                        <DialogTitle>Reset results?</DialogTitle>
-                        <DialogDescription>This permanently deletes all results for this form and invalidates unfinished attempts.</DialogDescription>
-                    </DialogHeader>
-                    <DialogFooter>
-                        <Button type="button" variant="outline" onClick={() => setConfirmRevision(null)}>Cancel</Button>
-                        <Button type="button" variant="destructive" onClick={() => resetResults(confirmRevision)}>Reset results</Button>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>}
         </>
     )
 }

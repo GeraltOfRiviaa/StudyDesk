@@ -82,7 +82,8 @@ export function EventCreateModal({ onClose, initialDate = "", initialTagIds = []
         <form noValidate onSubmit={event => form.handleSubmit(submit)(event)} className="flex min-h-0 flex-1 flex-col" aria-busy={working}>
             <ItemModalLayout header={<ItemModalHeader title="Create Event" titleClassName="text-xl font-semibold sm:text-2xl" />}
                 footer={<ItemModalFooter submitLabel={working ? "Creating…" : "Create"} submitDisabled={working || uncertain}
-                    onCancel={onClose} cancelDisabled={working} className="flex-row flex-wrap justify-center sm:justify-center" />}>
+                    actions={<Button type="button" size="sm" variant="outline" onClick={onClose} disabled={working}>Cancel</Button>}
+                    className="flex-row flex-wrap justify-center sm:justify-center" />}>
                 <FieldGroup className="mx-auto max-w-xl px-1 pb-1">
                     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
                     {uncertain && <Button type="button" size="sm" variant="outline" className="self-start" onClick={onClose}>Back to Library</Button>}
