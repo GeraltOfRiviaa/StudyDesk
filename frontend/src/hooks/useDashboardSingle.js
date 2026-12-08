@@ -7,6 +7,7 @@ import { useLatestFormResult } from "@/hooks/useFormResults"
 import { useItemPreview } from "@/hooks/useItemPreview"
 import { useTagLookup } from "@/hooks/useTagLookup"
 import { itemPreviewKey } from "@/lib/accountQueries"
+import { isEventTimezone } from "@/lib/eventFields"
 
 const RECHECK_INTERVAL = 5 * 60_000
 const EXPIRED_INTERVAL = 5_000
@@ -27,9 +28,7 @@ function useNextOccurrence(id, session, enabled) {
             const occurrence = await getNextEventOccurrence(id, { signal: AbortSignal.any([signal, session.signal]) })
             if (occurrence !== null) {
                 if (occurrence?.event_id !== id || !Number.isFinite(Date.parse(occurrence.start_time)) ||
-                    !occurrence.timezone) throw new Error("Unexpected next occurrence")
-                // Intl throws for a timezone it cannot format.
-                new Intl.DateTimeFormat(undefined, { timeZone: occurrence.timezone })
+                    !isEventTimezone(occurrence.timezone)) throw new Error("Unexpected next occurrence")
             }
             return occurrence
         },

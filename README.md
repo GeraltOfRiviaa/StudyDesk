@@ -163,6 +163,12 @@ The item listing API accepts `sort=tags` to order by the first alphabetical owne
 
 Cursor ordering is stable while the data is unchanged. Editing an item's sort value or renaming one of its tags between requests can move it across a page boundary. Run the backend suite against disposable MongoDB and `node --test tests/libraryPagination.test.js` from `frontend` to rerun the pagination regressions.
 
+### Viewing and editing items
+
+Notes, Files, Events, and Forms open in **View** from the Library, Dashboard, or a linked item. The header shows the title, tags, and clickable links. Notes display Markdown, Files show metadata and preview actions, Events summarize the saved schedule, and Forms show details and completed-attempt scores.
+
+Turn off **View** to edit fields, tags, and links or use **Save changes** and **Delete**. Use the header **X** to close in either mode. Closing or switching back to View prompts before discarding unsaved edits. Creation and confirmation dialogs still offer **Cancel**. [Item modal checkpoint log](docs/item-view-modes-progress.md#cp4--final-frontend-verification)
+
 #### Events in the Library
 
 Each event or repeating series has one Library row. Use the **Event** filter under **Types** to show only Events. The Library's bulk actions can add or clear tags, remove links, and delete selected series.
@@ -170,8 +176,8 @@ Each event or repeating series has one Library row. Use the **Event** filter und
 1. Choose **Add item → Event**. Enter a title, a date in `YYYY-MM-DD`, and a 24-hour time in `HH:mm`. The calendar and clock buttons can fill those fields. The editor starts in your browser’s timezone. Changing only the timezone keeps the exact UTC start instant and updates the displayed local date and time. Pick a valid local time if the clock skips the one you entered. Leave **No duration** for a point in time, or set a duration to see the calculated end. An existing duration can be removed in the same control.
 2. Turn on **Repeat** for a daily, weekly, monthly, or yearly series. Set the interval and, for weekly repetition, choose one or more weekdays. A series can continue indefinitely or end on an inclusive local date.
 3. Use **Reminders** to add up to five distinct offsets, from **At event start** to 28 days before. **Custom offset** lets you combine days, hours, and minutes. Use the **Tags** picker to label the Event and the **Links** picker to connect it to Notes, Forms, Files, or other Events. Choose **Create** to save. When creating or editing a Tag, choose a color swatch or enter a six-digit hex color such as `#3b82f6`.
-4. Open an Event by its Library title or a linked badge. **Save changes** applies edits to the whole series. Under **Excluded dates**, enter a date from the saved schedule and choose **Exclude** to skip it. Choose **Restore** next to a saved exclusion to remove it. Excluding or restoring a date leaves any other edits in your draft. Turning off repetition asks before clearing saved exclusions.
-5. To remove an Event, open it and choose **Delete**, then confirm. This removes the whole series and its links. If StudyDesk cannot confirm a creation, check the Library for the Event before submitting another one.
+4. Open an Event to see its schedule in the saved timezone, including the end date for multi-day events, recurrence, and configured reminders. Turn off **View** to edit. **Save changes** applies edits to the whole series. Under **Excluded dates**, enter a date from the saved schedule and choose **Exclude** to skip it. Choose **Restore** next to a saved exclusion to remove it. Excluding or restoring a date leaves any other edits in your draft. Turning off repetition asks before clearing saved exclusions.
+5. To remove an Event, turn off **View**, choose **Delete**, and confirm. This removes the whole series and its links. If StudyDesk cannot confirm a creation, check the Library for the Event before submitting another one.
 
 Reminders appear inside an open, visible, signed-in StudyDesk tab when the API is reachable. Individual toasts show when the Event starts relative to now and offer **Open Event**. Reopening the app can surface undelivered reminders from the previous 24 hours. Delivery history belongs to that account in the current browser. See the [Events API, editor, and reminder behavior](docs/Database%20Queries.md#events).
 
@@ -230,11 +236,13 @@ Edits and resets advance the results revision before cleanup. Old results disapp
 
 #### Forms in the Library
 
-Create a form from the Library's add-item menu. The form modal edits metadata, tags, links, and the optional time limit. Its sticky footer opens the question builder, a test, or the result history. The builder displays questions in authored order and enables **Take test** once a nonempty question list is saved and there are no pending edits or unresolved writes. Form pages use an in-app **Back** button that restores the originating route and its Library filters, when present.
+Create a form from the Library's add-item menu. The form modal opens in View with the description, question count, optional time limit, latest completed score, and average across all completed attempts. The scores appear after all history pages load. An empty history shows **Not taken yet**. Turn off **View** to edit metadata, tags, links, or the time limit.
+
+Use **Edit questions**, **Take test**, or **View results** from the footer in either mode. The builder displays questions in authored order and enables **Take test** once a nonempty question list is saved and there are no pending edits or unresolved writes. Form pages use an in-app **Back** button that restores the originating route and its Library filters, when present.
 
 The test page displays one shuffled question at a time and keeps unfinished selections in memory. The header **Submit** accepts unanswered questions after confirmation. The last question also offers **Submit** once an answer is selected. Leaving an active test prompts the user before discarding the attempt.
 
-Results show points, percentage, completion time, and question detail when available. The detail uses green for selected correct answers, red for selected incorrect answers, and yellow with a **!** for missed correct answers. Unselected incorrect answers use default styling. History loads all pages before calculating attempt count, average, best score, and score progression. Resetting from history requires confirmation and also discards unfinished attempts.
+Results show points, percentage, completion time, and question detail when available. The detail uses green for selected correct answers, red for selected incorrect answers, and yellow with a **!** for missed correct answers. Unselected incorrect answers use default styling. History loads all pages before calculating attempt count, average, best score, and score progression. To reset results, use **Reset results** in the form modal's Edit mode. Confirming the reset also invalidates unfinished attempts.
 
 ### Frontend reliability checks
 
@@ -242,7 +250,7 @@ The note and Library tag pickers search all pages. Filters apply as selections c
 
 A protected API response with HTTP 401 triggers a shared session check. Confirmed expiration clears private state and redirects to Login. A temporary check failure offers Retry when the account is unknown and preserves the current view for a verified account. The server authorizes requests independently. Session teardown is local to the tab that observes it. A write already sent may finish on the server after its modal closes or the browser cancels it.
 
-Run `node --test tests/*.test.js` from `frontend`. Set `STUDYDESK_TEST_CHROME` to an installed Chromium executable to run the browser regressions. They use temporary profiles and a local mock API. Run `npm run lint` and `npm run build` for the frontend release checks.
+Run `node --test --test-concurrency=1 "tests/*.test.js"` from `frontend`. Set `STUDYDESK_TEST_CHROME` to an installed Chromium executable to include browser regressions. They use temporary profiles and a local mock API. Run `npm run lint` and `npm run build` for the frontend release checks.
 
 For Dashboard release verification, open the production build in Chromium against FastAPI with disposable MongoDB and an isolated uploads root. Verify the four views, independent layouts, interrupted saves, and persistence with disposable accounts. [Dashboard V1 verification](docs/dashboard-v1-progress.md#cp11--final-verification-and-documentation)
 

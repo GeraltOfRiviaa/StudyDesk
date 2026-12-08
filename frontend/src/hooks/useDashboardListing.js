@@ -9,7 +9,7 @@ export function useDashboardListing(item, slot, listingDrafts, working) {
     const search = draft.filter_query.trim()
     const q = useDebounce(search, 300)
     const criteria = {
-        collections: [ITEM_TYPES[item.type].collection], q: search, tags: [...draft.filter_tags].sort(),
+        collections: [ITEM_TYPES[item.type].collection], q: search, tags: [...draft.filter_tags].sort((a, b) => a < b ? -1 : a > b ? 1 : 0),
         match: draft.filter_match, sort: draft.sort, order: draft.order,
         ...(item.view === "catalog" ? { includeDescription: true } : {}),
     }

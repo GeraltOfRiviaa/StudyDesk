@@ -66,8 +66,7 @@ export function FormCreateModal({ onClose, initialTagIds = [] }) {
                 footer={<ItemModalFooter
                     submitLabel={creating ? "Creating…" : "Create"}
                     submitDisabled={creating || uncertain}
-                    onCancel={onClose}
-                    cancelDisabled={creating}
+                    actions={<Button type="button" size="sm" variant="outline" onClick={onClose} disabled={creating}>Cancel</Button>}
                 />}
             >
                 <FieldGroup>

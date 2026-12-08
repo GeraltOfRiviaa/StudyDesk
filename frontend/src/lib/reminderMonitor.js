@@ -189,8 +189,11 @@ export function startReminderMonitor({ session, queryClient, loadPage, verifyOwn
         // A failed request may have committed. Verify again after the last relevant write settles.
         if ((action.type === "success" || action.type === "error") && !hasPendingWrite()) {
             void queryClient.invalidateQueries({ queryKey, exact: true, refetchType: "none" })
-            try { page.localStorage.setItem(scheduleKey, `${now()}:${Math.random()}`) }
-            catch { /* Other tabs can still refresh on their own timers. */ }
+            try {
+                // Identical values do not trigger storage events, even for writes in the same millisecond.
+                const suffix = crypto.getRandomValues(new Uint32Array(2)).join("-")
+                page.localStorage.setItem(scheduleKey, `${now()}:${suffix}`)
+            } catch { /* Other tabs can still refresh on their own timers. */ }
             wake()
         }
     })

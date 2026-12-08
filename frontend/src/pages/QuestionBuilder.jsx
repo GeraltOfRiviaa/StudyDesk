@@ -121,11 +121,11 @@ function BuilderEditor({ initialForm, session, signal }) {
 
     function showOutcome(result, request) {
         if (!result) return
-        setReview(null)
         setNotice(null)
         switch (result.kind) {
             case "saved":
             case "loaded":
+                setReview(null)
                 replaceDraft(result.form)
                 toast.add({ title: result.kind === "loaded" ? "Questions reloaded" : "Questions saved", type: "success" })
                 break
@@ -138,6 +138,7 @@ function BuilderEditor({ initialForm, session, signal }) {
                 setNotice("The saved questions match this draft. Finish cleanup to confirm all previous results and attempts were cleared.")
                 break
             case "retry":
+                setReview(null)
                 setNotice("The saved questions are unchanged. Review your draft and save again when ready.")
                 break
             case "stale":
@@ -154,7 +155,7 @@ function BuilderEditor({ initialForm, session, signal }) {
                 break
             default:
                 // A definite failure on the no-op cleanup request still leaves cleanup unverified.
-                if (review?.kind === "cleanup") setReview(review)
+                if (review?.kind !== "cleanup") setReview(null)
                 setNotice(result.message || "Could not save questions. Your draft is still open.")
                 toast.add({ title: "Could not save questions", type: "error" })
         }

@@ -34,7 +34,7 @@ _METADATA_LIMIT = 16 * 1024
 class _UploadParser(MultiPartParser):
     def __init__(self, request: Request, max_file_size: int):
         super().__init__(
-            request.headers, self._bounded_body(request), max_files=1, max_fields=1, max_part_size=_METADATA_LIMIT,
+            request.headers, self._bounded_body(request), max_files=1, max_fields=1, 
         )
         self.max_file_size = max_file_size
         # Keep the bounded spool in memory during receive. It rolls to disk in the worker

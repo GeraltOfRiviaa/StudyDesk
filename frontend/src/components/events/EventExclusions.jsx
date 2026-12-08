@@ -8,7 +8,7 @@ export function EventExclusions({ event, onChange, disabled, error }) {
     const id = useId()
     const [date, setDate] = useState("")
     const [touched, setTouched] = useState(false)
-    const excluded = [...event.exceptions].sort()
+    const excluded = [...event.exceptions].sort((a, b) => a.localeCompare(b))
     const atLimit = excluded.length >= MAX_EVENT_EXCLUSIONS
     const alreadyExcluded = excluded.includes(date)
     const invalid = touched && !!date && !isLocalDate(date)

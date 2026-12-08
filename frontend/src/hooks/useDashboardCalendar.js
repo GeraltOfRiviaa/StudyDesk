@@ -40,7 +40,7 @@ export function useCalendarClock() {
 export function useDashboardCalendar(month, timezone, draft, enabled) {
     const { session } = useUser()
     const model = useMemo(() => calendarMonth(month, timezone), [month, timezone])
-    const tags = [...new Set(draft.filter_tags)].sort()
+    const tags = [...new Set(draft.filter_tags)].sort((a, b) => a < b ? -1 : a > b ? 1 : 0)
     const match = draft.filter_match
     const query = useQuery({
         queryKey: [...calendarQueryKey(session.userId), session.version, timezone, month, tags, match],

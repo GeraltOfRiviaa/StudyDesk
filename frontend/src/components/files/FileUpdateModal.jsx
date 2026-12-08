@@ -9,6 +9,7 @@ import { ItemModalFooter } from "@/components/items/shared/ItemModalFooter"
 import { ItemModalHeader } from "@/components/items/shared/ItemModalHeader"
 import { ItemModalLayout } from "@/components/items/shared/ItemModalLayout"
 import { ItemRelationsFields } from "@/components/items/shared/ItemRelationsFields"
+import { ItemViewModeSwitch } from "@/components/items/shared/ItemViewModeSwitch"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -16,6 +17,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { useItemModal } from "@/context/ItemsModalContext"
 import { fileContentMessages, useFileContent } from "@/hooks/useFileContent"
 import { useFileManagement } from "@/hooks/useFileManagement"
+import { useItemViewMode } from "@/hooks/useItemViewMode"
 import { useTagLookup } from "@/hooks/useTagLookup"
 import { fileFormat, formatFileSize } from "@/lib/fileSelection"
 import { toast } from "@/lib/toast"
@@ -81,18 +83,21 @@ export function FileUpdateModal({ file, onUpdated, onClose }) {
     const [linkAttempt, setLinkAttempt] = useState(0)
     const allowClose = useRef(false)
     const working = saving || deleting
-    const { register, control, handleSubmit, resetField, setValue, getValues, formState } = useForm({
+    const { register, control, handleSubmit, reset, resetField, setValue, getValues, formState } = useForm({
         resolver: zodResolver(CreateFileSchema),
         defaultValues: { title: file.title, tags: file.tags, links: [] },
     })
-    const { dirtyFields, isDirty, errors } = formState
+    const { dirtyFields, isDirty, isSubmitting, errors } = formState
     const selectedTags = useWatch({ control, name: "tags" }) ?? []
     const selectedLinks = useWatch({ control, name: "links" }) ?? []
     const tags = useTagLookup(selectedTags)
+    const { viewMode, onViewModeChange, canDiscardDraft } = useItemViewMode({
+        itemType: "file", isDirty, resetDraft: reset, isBlocked: () => isSubmitting || isWorking(),
+    })
 
     useLayoutEffect(() => registerNavigationGuard(() =>
-        !isWorking() && (allowClose.current || !isDirty || window.confirm("Discard unsaved changes to this file?"))
-    ), [registerNavigationGuard, isWorking, isDirty])
+        !isWorking() && (allowClose.current || canDiscardDraft())
+    ), [registerNavigationGuard, isWorking, canDiscardDraft])
 
     useEffect(() => {
         const controller = new AbortController()
@@ -100,7 +105,9 @@ export function FileUpdateModal({ file, onUpdated, onClose }) {
         getItemLinks("file", file.id, { signal: readSignal })
             .then(links => {
                 if (readSignal.aborted) return
-                // Reset only the link field so a late load cannot replace edited title or tags.
+                // In View the selector is unmounted, but resetField requires a registered field.
+                register("links")
+                // Update only the link baseline so a late response preserves title and tag edits.
                 resetField("links", { defaultValue: links })
                 setLinksStatus("ready")
             })
@@ -108,7 +115,7 @@ export function FileUpdateModal({ file, onUpdated, onClose }) {
                 if (!readSignal.aborted) setLinksStatus("error")
             })
         return () => controller.abort()
-    }, [file.id, linkAttempt, resetField, signal])
+    }, [file.id, linkAttempt, register, resetField, signal])
 
     function reconcile(result, draft, keep) {
         if (result.file) {
@@ -129,7 +136,7 @@ export function FileUpdateModal({ file, onUpdated, onClose }) {
     }
 
     async function onSubmit(fields) {
-        if (signal.aborted || isWorking()) return
+        if (viewMode || signal.aborted || isWorking()) return
         const metadata = {}
         if (dirtyFields.title) metadata.title = fields.title
         if (dirtyFields.tags) metadata.tags = fields.tags
@@ -165,7 +172,7 @@ export function FileUpdateModal({ file, onUpdated, onClose }) {
     }
 
     async function onDelete() {
-        if (signal.aborted || isWorking() || !window.confirm(`Delete “${file.filename}”?`)) return
+        if (viewMode || signal.aborted || isWorking() || !window.confirm(`Delete “${file.filename}”?`)) return
         const draft = getValues()
         const keep = { ...dirtyFields }
         try {
@@ -182,6 +189,16 @@ export function FileUpdateModal({ file, onUpdated, onClose }) {
         }
     }
 
+    const linkStatus = linksStatus === "loading" ? <p role="status">Loading links…</p> : linksStatus === "error" && (
+        <div className="flex flex-wrap items-center gap-2">
+            <span role="alert">Could not load links.</span>
+            <Button type="button" variant="outline" size="sm" disabled={working} onClick={() => {
+                setLinksStatus("loading")
+                setLinkAttempt(previous => previous + 1)
+            }}>Retry links</Button>
+        </div>
+    )
+
     return (
         <form onSubmit={event => handleSubmit(onSubmit)(event)} className="flex min-h-0 flex-1 flex-col" aria-busy={working}>
             <ItemModalLayout
@@ -191,23 +208,26 @@ export function FileUpdateModal({ file, onUpdated, onClose }) {
                     links={selectedLinks}
                     titleClassName="text-2xl"
                     badgesClassName="max-h-[min(6rem,18dvh)] overflow-y-auto"
-                />}
+                >
+                    <ItemViewModeSwitch name="file-view-mode" viewMode={viewMode} onViewModeChange={onViewModeChange}
+                        disabled={working || isSubmitting} />
+                </ItemModalHeader>}
                 footer={<ItemModalFooter
+                    viewMode={viewMode}
                     submitLabel={saving ? "Saving…" : "Save changes"}
                     submitDisabled={working || !isDirty}
                     onDelete={onDelete}
                     deleteDisabled={working}
-                    onCancel={onClose}
-                    cancelDisabled={working}
                 />}
             >
                 <FieldGroup>
-            
-                    <Field data-invalid={!!errors.title}>
-                        <FieldLabel htmlFor={`${id}-title`} className="text-lg">Title</FieldLabel>
-                        <Input {...register("title")} id={`${id}-title`} aria-invalid={!!errors.title} disabled={working} />
-                        {errors.title && <FieldError errors={[errors.title]} />}
-                    </Field>
+                    {!viewMode && (
+                        <Field data-invalid={!!errors.title}>
+                            <FieldLabel htmlFor={`${id}-title`} className="text-lg">Title</FieldLabel>
+                            <Input {...register("title")} id={`${id}-title`} aria-invalid={!!errors.title} disabled={working} />
+                            {errors.title && <FieldError errors={[errors.title]} />}
+                        </Field>
+                    )}
                     <FilePreview file={file} content={content} disabled={working} />
                     <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
                         <div className="min-w-0"><dt className="text-muted-foreground">Original filename</dt><dd className="wrap-anywhere">{file.filename}</dd></div>
@@ -216,22 +236,16 @@ export function FileUpdateModal({ file, onUpdated, onClose }) {
                         <div><dt className="text-muted-foreground">Format</dt><dd>{fileFormat(file.mime_type)}</dd></div>
                     </dl>
                 </FieldGroup>
-                <ItemRelationsFields
+                {viewMode ? linkStatus : (
+                    <ItemRelationsFields
                         control={control}
                         sourceType="file"
                         sourceId={file.id}
                         disabled={working}
                         linksDisabled={linksStatus !== "ready"}
-                        linksStatus={linksStatus === "loading" ? "Loading links…" : linksStatus === "error" && (
-                            <div className="flex flex-wrap items-center gap-2">
-                                <span role="alert">Could not load links.</span>
-                                <Button type="button" variant="outline" size="sm" disabled={working} onClick={() => {
-                                    setLinksStatus("loading")
-                                    setLinkAttempt(previous => previous + 1)
-                                }}>Retry links</Button>
-                            </div>
-                        )}
+                        linksStatus={linkStatus}
                     />
+                )}
             </ItemModalLayout>
         </form>
     )

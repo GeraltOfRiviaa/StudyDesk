@@ -114,8 +114,7 @@ export function FileCreateModal({ onClose, initialTagIds = [] }) {
                 footer={<ItemModalFooter
                     submitLabel={isPending ? <><Spinner aria-hidden="true" /> Uploading…</> : "Upload"}
                     submitDisabled={isPending || !selection}
-                    onCancel={onClose}
-                    cancelDisabled={isPending}
+                    actions={<Button type="button" size="sm" variant="outline" onClick={onClose} disabled={isPending}>Cancel</Button>}
                 />}
             >
                 <FieldGroup>

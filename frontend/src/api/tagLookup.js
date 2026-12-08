@@ -1,7 +1,7 @@
 import { api } from "./client.js"
 
 export function tagIdBatches(ids) {
-    const canonical = [...new Set(ids.map(id => id.toLowerCase()))].sort()
+    const canonical = [...new Set(ids.map(id => id.toLowerCase()))].sort((a, b) => a < b ? -1 : a > b ? 1 : 0)
     const batches = []
     for (let start = 0; start < canonical.length; start += 100) batches.push(canonical.slice(start, start + 100))
     return batches

@@ -23,8 +23,7 @@ export function browserTimezone() {
 export function isEventTimezone(value) {
     if (!value || /^[+-]/.test(value)) return false
     try {
-        new Intl.DateTimeFormat(undefined, { timeZone: value })
-        return true
+        return Boolean(new Intl.DateTimeFormat(undefined, { timeZone: value }).resolvedOptions().timeZone)
     } catch {
         return false
     }

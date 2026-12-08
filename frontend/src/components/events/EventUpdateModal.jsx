@@ -6,11 +6,13 @@ import { deleteEvent, excludeOccurrence, getEvent, restoreOccurrence, updateEven
 import { syncItemLinks } from "@/api/linkApi"
 import { EventExclusions } from "@/components/events/EventExclusions"
 import { EventFields } from "@/components/events/EventFields"
+import { EventView } from "@/components/events/EventView"
 import { ItemDetailsState } from "@/components/items/shared/ItemDetailsState"
 import { ItemModalFooter } from "@/components/items/shared/ItemModalFooter"
 import { ItemModalHeader } from "@/components/items/shared/ItemModalHeader"
 import { ItemModalLayout } from "@/components/items/shared/ItemModalLayout"
 import { ItemRelationsFields } from "@/components/items/shared/ItemRelationsFields"
+import { ItemViewModeSwitch } from "@/components/items/shared/ItemViewModeSwitch"
 import { Button } from "@/components/ui/button"
 import { FieldGroup } from "@/components/ui/field"
 import { useUser } from "@/context/AuthContext"
@@ -19,6 +21,7 @@ import {
     definiteEventFailure, eventErrorMessage, eventKey, getEventLinks, readEventState, useEventLinks, useEventWork,
 } from "@/hooks/useEventWork"
 import { useItemEditorDetail } from "@/hooks/useItemPreview"
+import { useItemViewMode } from "@/hooks/useItemViewMode"
 import { useTagLookup } from "@/hooks/useTagLookup"
 import { eventDefaults, eventFormSchema, remainingEventPatch } from "@/lib/eventFields"
 import { rebaseItemLinks, sameItemLinks } from "@/lib/itemLinks"
@@ -38,29 +41,46 @@ function EventEditor({ initialEvent, linkDraft, onClose }) {
     const [exclusionError, setExclusionError] = useState("")
     const [review, setReview] = useState(null)
     const [operation, setOperation] = useState(null)
+    const [discardedLinkDraft, setDiscardedLinkDraft] = useState(false)
     const allowClose = useRef(false)
     const savedLinks = useRef(null)
     const form = useForm({
         defaultValues: eventDefaults(initialEvent), resolver: zodResolver(eventFormSchema(() => ({ saved, anchor }))),
     })
-    const { control, getValues, reset, resetField, setValue, formState: { isDirty } } = form
+    const { control, getValues, register, reset, resetField, setValue, formState: { isDirty, isSubmitting, defaultValues } } = form
     const [links, tagIds, draftRepeats] = useWatch({ control, name: ["links", "tags", "repeat.enabled"] })
-    const tags = useTagLookup(tagIds)
+    const blocked = working || !!review
+    const hasDraft = isDirty || (!!linkDraft?.length && !discardedLinkDraft && !linksQuery.data)
+    const { viewMode, onViewModeChange, canDiscardDraft } = useItemViewMode({
+        itemType: "event", isDirty: hasDraft, resetDraft, isBlocked: () => !!review || isSubmitting || isWorking(),
+    })
+    const tags = useTagLookup(viewMode ? saved.tags : tagIds)
 
     useLayoutEffect(() => {
         if (!linksQuery.data || savedLinks.current !== null || signal.aborted) return
         savedLinks.current = linksQuery.data
+        // The link selector is unmounted in View, but resetField needs the field registered.
+        register("links")
         resetField("links", { defaultValue: linksQuery.data })
-        if (linkDraft?.length) {
+        if (linkDraft?.length && !discardedLinkDraft) {
             const draft = rebaseItemLinks(linksQuery.data, [], linkDraft)
             if (!sameItemLinks(draft, linksQuery.data)) setValue("links", draft, { shouldDirty: true })
         }
-    }, [linkDraft, linksQuery.data, resetField, setValue, signal])
+    }, [discardedLinkDraft, linkDraft, linksQuery.data, register, resetField, setValue, signal])
 
-    const hasDraft = isDirty || (!!linkDraft?.length && !linksQuery.data)
     useLayoutEffect(() => registerNavigationGuard(() => allowClose.current ||
-        (!isWorking() && (!hasDraft || window.confirm("Discard unsaved changes to this event?")))),
-    [registerNavigationGuard, isWorking, hasDraft])
+        (!isWorking() && canDiscardDraft())),
+    [registerNavigationGuard, isWorking, canDiscardDraft])
+
+    function resetDraft() {
+        // Restore the saved instant as well as local fields after a draft timezone change.
+        reset(eventDefaults(saved, savedLinks.current ?? []))
+        setAnchor(saved.start_time)
+        // A late link response must not reapply additions the user just discarded.
+        setDiscardedLinkDraft(true)
+        setError("")
+        setExclusionError("")
+    }
 
     function close(message) {
         allowClose.current = true
@@ -136,7 +156,7 @@ function EventEditor({ initialEvent, linkDraft, onClose }) {
     }
 
     function save(fields) {
-        if (review || isWorking()) return
+        if (viewMode || review || isWorking()) return
         const currentLinks = getValues("links")
         const wantedLinks = savedLinks.current && !sameItemLinks(currentLinks, savedLinks.current) ? currentLinks : null
         if (!Object.keys(fields).length && !wantedLinks) return
@@ -183,7 +203,7 @@ function EventEditor({ initialEvent, linkDraft, onClose }) {
     }
 
     function remove() {
-        if (review || isWorking() || !window.confirm(`Delete “${saved.title}”, including the entire series and its links?`)) return
+        if (viewMode || review || isWorking() || !window.confirm(`Delete “${saved.title}”, including the entire series and its links?`)) return
         return run(async write => {
             setOperation("delete")
             setError("")
@@ -226,16 +246,28 @@ function EventEditor({ initialEvent, linkDraft, onClose }) {
         })
     }
 
-    const blocked = working || !!review
+    const linksStatus = !linksQuery.data && (linksQuery.isError ? <div className="flex flex-wrap items-center gap-2">
+        <span role="alert">Could not load links.</span>
+        <Button type="button" size="sm" variant="outline" disabled={blocked || linksQuery.isFetching}
+            onClick={() => linksQuery.refetch({ cancelRefetch: false })}>Retry links</Button>
+    </div> : <p role="status">Loading links…</p>)
+
     return (
         <form noValidate onSubmit={event => form.handleSubmit(save)(event)} className="flex min-h-0 flex-1 flex-col" aria-busy={working}>
             <ItemModalLayout
-                header={<ItemModalHeader title={saved.title} tags={tags} links={links} titleClassName="mb-1 text-xl font-semibold sm:text-2xl"
-                    badgesClassName="max-h-[min(6rem,18dvh)] overflow-y-auto" />}
-                footer={<ItemModalFooter submitLabel={working && operation === "save" ? "Saving…" : "Save changes"}
+                header={<ItemModalHeader title={saved.title} tags={tags} links={viewMode ? defaultValues.links : links}
+                    titleClassName="mb-1 text-xl font-semibold sm:text-2xl" badgesClassName="max-h-[min(6rem,18dvh)] overflow-y-auto">
+                    <ItemViewModeSwitch name="event-view-mode" viewMode={viewMode} onViewModeChange={onViewModeChange}
+                        disabled={blocked || isSubmitting} />
+                </ItemModalHeader>}
+                footer={<ItemModalFooter viewMode={viewMode} submitLabel={working && operation === "save" ? "Saving…" : "Save changes"}
                     submitDisabled={blocked || !hasDraft} onDelete={remove} deleteDisabled={blocked}
-                    onCancel={onClose} cancelDisabled={working} className="flex-row flex-wrap justify-center sm:justify-center" />}>
-                <FieldGroup className="mx-auto max-w-xl px-1 pb-1">
+                    className="flex-row flex-wrap justify-center sm:justify-center" />}>
+                {viewMode ? <div className="mx-auto max-w-xl space-y-3 px-1 pb-1">
+                    <EventView event={saved} />
+                    {hasDraft && <p className="text-sm text-muted-foreground">Some links are pending. Switch to Edit to review them.</p>}
+                    {linksStatus}
+                </div> : <FieldGroup className="mx-auto max-w-xl px-1 pb-1">
                     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
                     {review && <Button type="button" size="sm" variant="outline" disabled={working} className="self-start"
                         onClick={() => run(() => readBack(review))}>{review.kind === "links" ? "Reload links" : "Reload event"}</Button>}
@@ -247,13 +279,8 @@ function EventEditor({ initialEvent, linkDraft, onClose }) {
                         <EventExclusions event={savedSchedule} onChange={changeExclusion} disabled={blocked} error={exclusionError} />
                     </>}
                     <ItemRelationsFields control={control} sourceType="event" sourceId={id} disabled={blocked}
-                        linksDisabled={!linksQuery.data}
-                        linksStatus={!linksQuery.data && (linksQuery.isError ? <div className="flex flex-wrap items-center gap-2">
-                            <span role="alert">Could not load links.</span>
-                            <Button type="button" size="sm" variant="outline" disabled={blocked || linksQuery.isFetching}
-                                onClick={() => linksQuery.refetch({ cancelRefetch: false })}>Retry links</Button>
-                        </div> : "Loading links…")} />
-                </FieldGroup>
+                        linksDisabled={!linksQuery.data} linksStatus={linksStatus} />
+                </FieldGroup>}
             </ItemModalLayout>
         </form>
     )

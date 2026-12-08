@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { getFormResult, listFormResults, resetFormResults } from "@/api/formsApi"
 import { readFormResult, readResultPage, resultStatistics, uniqueFormResults } from "@/lib/formResults"
@@ -41,7 +41,7 @@ export function nextResultPage(page, pageParams) {
     }
 }
 
-export function useFormResultHistory(formId, session, paused) {
+export function useFormResultHistory(formId, session, paused = false) {
     const [scan, setScan] = useState(0)
     const { data, error, hasNextPage, fetchNextPage, fetchStatus, isError, isFetchNextPageError, refetch } = useInfiniteQuery({
         ...readOptions,
@@ -99,6 +99,7 @@ export function useLatestFormResult(formId, session, enabled) {
 export function useFormResultsReset(formId, session) {
     const queryClient = useQueryClient()
     const busy = useRef(false)
+    const isResetting = useCallback(() => busy.current, [])
     const { mutateAsync, isPending } = useMutation({
         retry: false,
         networkMode: "always",
@@ -130,5 +131,5 @@ export function useFormResultsReset(formId, session) {
             busy.current = false
         }
     }
-    return { reset, working: isPending }
+    return { reset, working: isPending, isResetting }
 }
