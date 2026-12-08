@@ -158,7 +158,7 @@ export function EventFields({ form, anchor, onAnchorChange, disabled }) {
     const [date, time, timezone, duration, repeat, reminders] = useWatch({
         control, name: ["date", "time", "timezone", "duration", "repeat", "reminders"],
     })
-    const zones = [...new Set(["UTC", browserTimezone(), ...zoneNames, timezone])].sort()
+    const zones = [...new Set(["UTC", browserTimezone(), ...zoneNames, timezone])].sort((a, b) => a.localeCompare(b))
     let end = null
     if (duration !== null) {
         try {

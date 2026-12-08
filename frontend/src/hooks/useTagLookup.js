@@ -10,7 +10,7 @@ export function tagLookupOptions(session, ids) {
     const queries = []
     // Chunk in first-seen order so appended Library rows leave completed batches intact.
     for (let start = 0; start < tagIds.length; start += MAX_LOOKUP_IDS) {
-        const batch = tagIds.slice(start, start + MAX_LOOKUP_IDS).sort()
+        const batch = tagIds.slice(start, start + MAX_LOOKUP_IDS).sort((a, b) => a < b ? -1 : a > b ? 1 : 0)
         queries.push({
             queryKey: ["tags", session.userId, "lookup", batch],
             queryFn: ({ signal }) => {
