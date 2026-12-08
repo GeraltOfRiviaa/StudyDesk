@@ -24,7 +24,7 @@ export function ItemModalProvider({ children }) {
     }, []);
 
     // Reuse the current opening, and let the editor confirm before switching items.
-    function openItem(type, id = null, action = "update", { linkDraft } = {}) {
+    function openItem(type, id = null, action = "update", { linkDraft, initialTagIds, initialDate } = {}) {
         if (session.signal.aborted || !isItemModalAvailable(type, action)) return;
         const current = activeScope.current?.item;
         if (
@@ -42,6 +42,8 @@ export function ItemModalProvider({ children }) {
             type, id, action, opening: ++nextOpening.current,
             signal: AbortSignal.any([controller.signal, session.signal]),
             linkDraft,
+            initialTagIds: action === "create" && initialTagIds ? [...initialTagIds] : undefined,
+            initialDate: action === "create" && type === "event" ? initialDate : undefined,
         };
         activeScope.current = { controller, item };
         setActiveItem(item);

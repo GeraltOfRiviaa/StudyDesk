@@ -50,13 +50,32 @@ def get_occurrences(event: EventPublic, range_start: datetime, range_end: dateti
     if earliest_start >= range_end:
         return []
 
+    last_date = date.fromordinal(min(date.max.toordinal(), range_end.date().toordinal() + 1))
+    occurrences = []
+    for candidate, start in _visible_starts(event, earliest_start, last_date):
+        if start >= range_end:
+            continue
+        occurrence = _occurrence_at(event, candidate, start)
+        if occurrence.end_time is None or occurrence.end_time > range_start:
+            occurrences.append(occurrence)
+    occurrences.sort(key=lambda occurrence: occurrence.start_time)
+    return occurrences
+
+
+def get_next_occurrence(event: EventPublic, at_or_after: datetime) -> EventOccurrence | None:
+    """Find the next start without requiring the event to fit a calendar-sized window."""
+    for candidate, start in _visible_starts(event, max(at_or_after, event.start_time), date.max):
+        return _occurrence_at(event, candidate, start)
+    return None
+
+
+def _visible_starts(
+    event: EventPublic, earliest_start: datetime, last_date: date,
+) -> Iterator[tuple[date, datetime]]:
     # A local date can be one day either side of the UTC date, including during an offset change.
     first_date = date.fromordinal(max(1, earliest_start.date().toordinal() - 1))
-    last_date = date.fromordinal(min(date.max.toordinal(), range_end.date().toordinal() + 1))
     local_start = event.start_time.astimezone(ZoneInfo(event.timezone))
     exclusions = set(event.exceptions)
-    occurrences = []
-
     candidates = _scheduled_dates(event.repetition, local_start.date(), first_date, last_date)
     for count, candidate in enumerate(candidates, start=1):
         if count > MAX_CANDIDATES:
@@ -64,20 +83,17 @@ def get_occurrences(event: EventPublic, range_start: datetime, range_end: dateti
         if candidate is None or candidate in exclusions:
             continue
         start = _start_on_date(event.start_time, local_start, candidate)
-        if start is None or not earliest_start <= start < range_end:
-            continue
-        # A point qualifies by its start alone, including exactly at the lower bound.
-        if duration_minutes is None:
-            occurrences.append(EventOccurrence(event.id, candidate, start, None))
-            continue
-        if duration_minutes > (_UTC_MAX - start) // _MINUTE:
-            raise ValueError("occurrence end time is outside the supported datetime range")
-        end = start + duration_minutes * _MINUTE
-        if end > range_start:
-            occurrences.append(EventOccurrence(event.id, candidate, start, end))
+        if start is not None and start >= earliest_start:
+            yield candidate, start
 
-    occurrences.sort(key=lambda occurrence: occurrence.start_time)
-    return occurrences
+
+def _occurrence_at(event: EventPublic, candidate: date, start: datetime) -> EventOccurrence:
+    duration = event.duration_minutes
+    if duration is None:
+        return EventOccurrence(event.id, candidate, start, None)
+    if duration > (_UTC_MAX - start) // _MINUTE:
+        raise ValueError("occurrence end time is outside the supported datetime range")
+    return EventOccurrence(event.id, candidate, start, start + duration * _MINUTE)
 
 
 def is_occurrence_date(event: EventPublic, occurrence_date: date) -> bool:

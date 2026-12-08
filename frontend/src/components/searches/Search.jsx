@@ -7,6 +7,9 @@ export function Search({
     onChange,
     placeholder = "Search...",
     maxLength,
+    disabled,
+    label,
+    compact = false,
 }) {
     return (
         <div className="relative w-full">
@@ -15,11 +18,13 @@ export function Search({
             />
 
             <Input
+                disabled={disabled}
+                aria-label={label}
                 value={value}
                 onChange={e => onChange?.(e.target.value)}
                 placeholder={placeholder}
                 maxLength={maxLength}
-                className="pl-9 pr-9"
+                className={compact ? "h-8 pl-8 pr-8 text-sm" : "pl-9 pr-9"}
             />
 
             {value && (
@@ -28,6 +33,7 @@ export function Search({
                     variant="ghost"
                     size="icon"
                     aria-label="Clear search"
+                    disabled={disabled}
                     className="absolute right-1 top-1/2 -translate-y-1/2 size-7"
                     onClick={() => onChange?.("")}
                 >

@@ -1,0 +1,64 @@
+.dashboard-calendar-scroll {
+    container: dashboard-calendar / size;
+}
+
+.dashboard-calendar-scroll > [data-slot="calendar"],
+.dashboard-calendar-error {
+    /* Size the six rows from the viewport, including while a new month is loading. */
+    --calendar-day-height: max(40px, (100cqh - 68px) / 6);
+}
+
+.dashboard-calendar-week {
+    /* Padding weeks have no day buttons, so their height belongs on the row. */
+    height: calc(var(--calendar-day-height) + 4px);
+}
+
+.dashboard-calendar-week[data-current-week] > td {
+    position: relative;
+    background: var(--muted);
+}
+
+.dashboard-calendar-week[data-current-week] > td::before {
+    /* A pseudo-element on the table row creates an anonymous cell. Paint the outline inside the real cells. */
+    position: absolute;
+    inset: 0;
+    border: 1px solid var(--border);
+    border-inline-width: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    content: "";
+}
+
+.dashboard-calendar-week[data-current-week] > td:first-child {
+    border-start-start-radius: var(--radius);
+    border-end-start-radius: var(--radius);
+}
+
+.dashboard-calendar-week[data-current-week] > td:last-child {
+    border-start-end-radius: var(--radius);
+    border-end-end-radius: var(--radius);
+}
+
+.dashboard-calendar-week[data-current-week] > td:first-child::before {
+    border-inline-start-width: 1px;
+}
+
+.dashboard-calendar-week[data-current-week] > td:last-child::before {
+    border-inline-end-width: 1px;
+}
+
+.dashboard-calendar-day {
+    height: var(--calendar-day-height);
+}
+
+@container dashboard-calendar (max-width: 320px) {
+    /* Leave room for day buttons alongside a native scrollbar on narrow tiles. */
+    .dashboard-calendar-weekday,
+    .dashboard-calendar-week > td {
+        padding-inline: 1px;
+    }
+}
+
+.dashboard-calendar-error {
+    min-height: calc(24px + 6 * (var(--calendar-day-height) + 4px));
+}

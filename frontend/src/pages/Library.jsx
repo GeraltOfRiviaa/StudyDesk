@@ -6,6 +6,7 @@ import { FilterButton } from "@/components/buttons/FilterButton"
 import { AddItemButton } from "@/components/buttons/AddItemsButton"
 import { Checkbox } from "@/components/ui/checkbox"
 import { LibraryResults } from "@/components/library/LibraryResults"
+import { SortHeading } from "@/components/library/SortHeading"
 
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
@@ -15,6 +16,7 @@ import { useItemModal } from "@/context/ItemsModalContext"
 import { useLibraryFilters } from "@/hooks/useLibraryFilters"
 import { useLibrary, useLibrarySequence, useLibraryTags } from "@/hooks/useLibrary"
 import { useDebounce } from "@/hooks/useDebounce"
+import { useLibrarySelection } from "@/hooks/useLibrarySelection"
 import { useTagLookup } from "@/hooks/useTagLookup"
 import { ITEM_TYPES } from "@/lib/itemTypes"
 import { refreshAccountQueries } from "@/lib/accountQueries"
@@ -27,12 +29,6 @@ const itemCreateOptions = Object.values(ITEM_TYPES).map(({ type, label, canCreat
 
 const tagCreateOptions = [{ type: "tag", label: "Tag" }]
 
-const getRowKey = ({ type = "tag", id }) => `${type}:${id}`
-
-function emptySelection(viewKey) {
-    return { viewKey, keys: new Set(), autoSelect: false, lastRows: null, lastLoadedKeys: new Set() }
-}
-
 function hasRestrictiveFilters(filters, itemsMode) {
     if (!itemsMode) return !!filters.q.trim()
 
@@ -44,17 +40,14 @@ function hasRestrictiveFilters(filters, itemsMode) {
 
 function Library() {
     const [itemsMode, setItemsMode] = useState(true)
-    const [unavailableKeys, setUnavailableKeys] = useState(() => new Set())
 
     const { user, session } = useUser()
     const { openItem } = useItemModal()
     const queryClient = useQueryClient()
 
     // Read filters from URL
-    const { filters, setFilter, resetFilters } = useLibraryFilters()
+    const { filters, setFilter, setSort, resetFilters } = useLibraryFilters()
     const viewKey = JSON.stringify([user?.id, itemsMode, filters])
-    const [selection, setSelection] = useState(() => emptySelection(viewKey))
-    const selected = selection.keys
 
     // Update the URL immediately, but debounce the API search
     const debouncedSearch = useDebounce(filters.q, 300)
@@ -68,6 +61,7 @@ function Library() {
         tags: filters.match === "none" ? [] : filters.tags,
     }
 
+    // The tags list has its own sort fields. Keep the item sort in the URL for switching back.
     const tagSort = ["title", "created_at", "updated_at"].includes(filters.sort)
         ? filters.sort
         : "updated_at"
@@ -86,85 +80,30 @@ function Library() {
     const listFailed = activeQuery.isError && activeQuery.items.length === 0
     const initialError = !isSearchPending && listFailed
     const initialLoading = isSearchPending || (!initialError && !activeQuery.hasData)
-    const displayedItems = initialLoading || initialError ? [] :
-        activeQuery.items.filter(item => !unavailableKeys.has(getRowKey(item)))
+    const selection = useLibrarySelection(viewKey, activeQuery, !initialLoading && !initialError)
 
     const retryInitialLoad = () => {
         if (listFailed) void activeQuery.refetch({ cancelRefetch: false })
     }
 
     const reloadResults = () => {
-        // Reconciliation keeps selected IDs on the new first page and drops the rest.
-        setSelection(previous => ({ ...previous, autoSelect: false }))
+        selection.stopAutoSelect()
         sequence.restart()
     }
 
-    const toggle = (type, id) => {
-        const key = getRowKey({ type, id })
-
-        setSelection(previous => {
-            const keys = new Set(previous.keys)
-            // Removing a row turns off automatic selection and keeps the rest selected.
-            if (keys.delete(key)) return { ...previous, keys, autoSelect: false }
-            keys.add(key)
-            return { ...previous, keys }
-        })
-    }
-
-    const displayedKeys = displayedItems.map(getRowKey)
-    const selectedKeys = displayedKeys.filter(key => selected.has(key))
-
-    // The URL also changes through navigation, so clear selection before rendering a new view.
-    if (selection.viewKey !== viewKey) {
-        setSelection(emptySelection(viewKey))
-    } else if (!initialLoading && !initialError && activeQuery.isSuccess &&
-        activeQuery.fetchStatus === "idle" && selection.lastRows !== activeQuery.items) {
-        // Reconcile only successful results. The previous rows distinguish new arrivals from existing ones.
-        const keys = new Set(displayedKeys.filter(key => selected.has(key) ||
-            (selection.autoSelect && !selection.lastLoadedKeys.has(key))))
-        setSelection({ ...selection, keys, lastRows: activeQuery.items, lastLoadedKeys: new Set(displayedKeys) })
-    }
-
-    const allSelected = displayedKeys.length > 0 && selectedKeys.length === displayedKeys.length
-    const someSelected = selectedKeys.length > 0 && !allSelected
-
-    const toggleAll = () => {
-        setSelection(previous => ({
-            ...previous,
-            keys: new Set(allSelected ? [] : displayedKeys),
-            autoSelect: !allSelected,
-            lastLoadedKeys: new Set(displayedKeys),
-        }))
-    }
-
-    // Clear confirmed deletions here. The bulk dialog owns its separate retry snapshot.
-    const handleDeleteSettled = async (completedItems) => {
+    const handleDeleteSettled = async completedItems => {
         if (session.signal.aborted) return
-        if (completedItems.length) {
-            const completedKeys = new Set(completedItems.map(getRowKey))
-            setSelection(previous => ({
-                ...previous,
-                keys: new Set([...previous.keys].filter(key => !completedKeys.has(key))),
-            }))
-            // A cached page can still show a deleted row even after the deletion request succeeds.
-            setUnavailableKeys(previous => new Set([...previous, ...completedKeys]))
-        }
-
-        await refreshAccountQueries(queryClient, session)
+        selection.removeCompleted(completedItems)
+        await refreshAccountQueries(queryClient, session, { containers: true })
     }
 
-    // Convert selection keys into objects for bulk actions
-    const selectedItems = selectedKeys.map(key => {
-        const [type, id] = key.split(":")
-        return { type, id }
-    })
     const selectAll = (
         <Checkbox
             aria-label={itemsMode ? "Select all loaded items" : "Select all loaded tags"}
-            checked={allSelected}
-            indeterminate={someSelected}
-            disabled={displayedItems.length === 0}
-            onCheckedChange={toggleAll}
+            checked={selection.allSelected}
+            indeterminate={selection.someSelected}
+            disabled={selection.rows.length === 0}
+            onCheckedChange={selection.toggleAll}
         />
     )
 
@@ -191,7 +130,7 @@ function Library() {
                         <BulkActionsButton
                             size="sm"
                             itemsMode={itemsMode}
-                            selected={selectedItems}
+                            selected={selection.selected}
                             onDeleteSettled={handleDeleteSettled}
                         />
 
@@ -222,47 +161,50 @@ function Library() {
             {/* Library table */}
             <div className="flex-1 min-h-0 flex flex-col border rounded-md overflow-hidden">
 
-                {/* Header */}
-                {itemsMode ? (
-                    <div className="grid grid-cols-[minmax(0,1fr)_7rem] md:grid-cols-[minmax(0,1fr)_11rem_7rem] lg:grid-cols-[minmax(0,1fr)_14rem_8rem_8rem] items-center gap-2 px-2 h-10 shrink-0 bg-card border-b overflow-y-hidden [scrollbar-gutter:stable]">
-                        <div className="flex min-w-0 items-center gap-2">
-                            {selectAll}
-                            <p className="text-lg">Title</p>
+                <div role={itemsMode ? "table" : undefined} aria-label={itemsMode ? "Library items" : undefined}
+                    className="flex min-h-0 flex-1 flex-col">
+                    {itemsMode ? (
+                        <div role="row" className="grid grid-cols-[minmax(0,1fr)_7rem] md:grid-cols-[minmax(0,1fr)_11rem_7rem] lg:grid-cols-[minmax(0,1fr)_14rem_8rem_8rem] items-center gap-2 px-2 h-10 shrink-0 bg-card border-b overflow-y-hidden [scrollbar-gutter:stable]">
+                            <div className="flex min-w-0 items-center gap-2" role="presentation">
+                                {selectAll}
+                                <SortHeading field="title" label="Title" sort={filters.sort} order={filters.order} onSort={setSort} />
+                            </div>
+                            <SortHeading field="tags" label="Tags" sort={filters.sort} order={filters.order} onSort={setSort} />
+                            <SortHeading field="created_at" label="Created at" className="hidden md:block"
+                                sort={filters.sort} order={filters.order} onSort={setSort} />
+                            <SortHeading field="updated_at" label="Updated at" className="hidden lg:block"
+                                sort={filters.sort} order={filters.order} onSort={setSort} />
                         </div>
+                    ) : (
+                        <div className="grid grid-cols-[minmax(0,1fr)] sm:grid-cols-[minmax(0,1fr)_7rem] md:grid-cols-[minmax(0,1fr)_8rem_8rem] items-center gap-2 px-2 h-10 shrink-0 bg-card border-b overflow-y-hidden scrollbar-gutter-stable">
+                            <div className="flex min-w-0 items-center gap-2">
+                                {selectAll}
+                                <p className="text-lg">Name</p>
+                            </div>
 
-                        <p>Tags</p>
-                        <p className="hidden md:block">Created at</p>
-                        <p className="hidden lg:block">Updated at</p>
-                    </div>
-                ) : (
-                    <div className="grid grid-cols-[minmax(0,1fr)] sm:grid-cols-[minmax(0,1fr)_7rem] md:grid-cols-[minmax(0,1fr)_8rem_8rem] items-center gap-2 px-2 h-10 shrink-0 bg-card border-b overflow-y-hidden scrollbar-gutter-stable">
-                        <div className="flex min-w-0 items-center gap-2">
-                            {selectAll}
-                            <p className="text-lg">Name</p>
+                            <p className="hidden sm:block">Created at</p>
+                            <p className="hidden md:block">Updated at</p>
                         </div>
+                    )}
 
-                        <p className="hidden sm:block">Created at</p>
-                        <p className="hidden md:block">Updated at</p>
-                    </div>
-                )}
-
-                {/* A new view gets its own scroll position and observer cursor history. */}
-                <LibraryResults
-                    key={`${viewKey}:${sequence.id}`}
-                    itemsMode={itemsMode}
-                    query={activeQuery}
-                    rows={displayedItems}
-                    itemTags={itemTags}
-                    selected={selected}
-                    onToggle={toggle}
-                    initialLoading={initialLoading}
-                    initialError={initialError}
-                    initialRetrying={listFailed && activeQuery.fetchStatus !== "idle"}
-                    onInitialRetry={retryInitialLoad}
-                    onReload={reloadResults}
-                    restricted={hasRestrictiveFilters(filters, itemsMode)}
-                    onReset={handleResetFilters}
-                />
+                    {/* A new view gets its own scroll position and observer cursor history. */}
+                    <LibraryResults
+                        key={`${viewKey}:${sequence.id}`}
+                        itemsMode={itemsMode}
+                        query={activeQuery}
+                        rows={selection.rows}
+                        itemTags={itemTags}
+                        selected={selection.keys}
+                        onToggle={selection.toggle}
+                        initialLoading={initialLoading}
+                        initialError={initialError}
+                        initialRetrying={listFailed && activeQuery.fetchStatus !== "idle"}
+                        onInitialRetry={retryInitialLoad}
+                        onReload={reloadResults}
+                        restricted={hasRestrictiveFilters(filters, itemsMode)}
+                        onReset={handleResetFilters}
+                    />
+                </div>
 
                 {/* Footer */}
                 <div className="grid min-h-14 shrink-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1 border-t bg-card px-2 py-2 min-[400px]:grid-cols-[auto_minmax(0,1fr)_auto]">
@@ -279,7 +221,7 @@ function Library() {
                     </div>
 
                     <p role="status" className="min-w-0 text-center text-xs tabular-nums text-muted-foreground sm:text-sm">
-                        {selectedKeys.length} selected · {displayedItems.length} loaded
+                        {selection.selected.length} selected · {selection.rows.length} loaded
                     </p>
 
                     <div className="col-span-full justify-self-center min-[400px]:col-auto min-[400px]:justify-self-end">

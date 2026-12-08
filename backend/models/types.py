@@ -1,7 +1,7 @@
 from pydantic import  Field, BeforeValidator,  StringConstraints, AwareDatetime, AfterValidator, BaseModel, ConfigDict, model_validator
 from bson import ObjectId
-from datetime import date
-from typing import Annotated
+from datetime import date, datetime, timezone
+from typing import Annotated, Literal
 from enum import Enum
 
 
@@ -16,6 +16,27 @@ def _no_duplicates(v: list) -> list:
     if len(set(v)) != len(v):
         raise ValueError("duplicate items are not allowed")
     return v
+
+
+def _as_utc(value: datetime) -> datetime:
+    try:
+        return value.astimezone(timezone.utc)
+    except OverflowError as error:
+        raise ValueError("datetime is out of range in UTC") from error
+
+
+def _canonical_object_id(value: str) -> str:
+    if not ObjectId.is_valid(value):
+        raise ValueError("Invalid ObjectId")
+    return value.lower()
+
+
+def _canonical_tag_ids(tags: list[str]) -> list[str]:
+    # Different hex casing can refer to the same BSON ObjectId.
+    normalized = [_canonical_object_id(tag) for tag in tags]
+    if len(set(normalized)) != len(normalized):
+        raise ValueError("duplicate tag IDs are not allowed")
+    return normalized
 
 
 def _validate_event_date(value: object) -> date:
@@ -64,6 +85,8 @@ class QuestionInputTypeEnum(str, Enum):
     true_false = "true_false"
 
 PyObjectId = Annotated[str, BeforeValidator(_validate_object_id)]
+CanonicalObjectId = Annotated[PyObjectId, AfterValidator(_canonical_object_id)]
+UTCDateTime = Annotated[AwareDatetime, AfterValidator(_as_utc)]
 Username = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]{3,50}$")]
 BCRYPT_MAX_BYTES = 72
 
@@ -131,6 +154,8 @@ Tags = Annotated[
     AfterValidator(_no_duplicates),
     Field(default_factory=list, max_length=MAX_TAGS_PER_ITEM),
 ]
+CanonicalTags = Annotated[Tags, AfterValidator(_canonical_tag_ids)]
+TagMatch = Literal["none", "any", "all", "exact"]
 
 
 class UpdateModel(BaseModel):
@@ -156,6 +181,7 @@ class TableItem(BaseModel):
     tags: Tags
     created_at: AwareDatetime
     updated_at: AwareDatetime
+    description: str | None = None
     
 class PaginatedItems(BaseModel):
     items: list[TableItem]

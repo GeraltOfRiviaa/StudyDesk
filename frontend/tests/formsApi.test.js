@@ -32,7 +32,7 @@ function scope() {
     const session = { userId: "owner", signal: account.signal }
     const signal = AbortSignal.any([modal.signal, session.signal])
     const invalidated = []
-    const queryClient = { invalidateQueries: ({ queryKey }) => invalidated.push(queryKey) }
+    const queryClient = { cancelQueries: () => {}, invalidateQueries: ({ queryKey }) => invalidated.push(queryKey) }
     return {
         signal, account, modal, invalidated,
         write: request => runModalWrite(request, { signal, session, queryClient }),

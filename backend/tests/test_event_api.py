@@ -48,8 +48,9 @@ class EventOpenApiTests(unittest.TestCase):
         cases = {
             ("post", "/events/"): ("201", "400", "401", "403", "422", "503"),
             ("get", "/events/"): ("200", "400", "401", "422", "503"),
-            ("get", "/events/occurrences"): ("200", "401", "422", "503"),
+            ("get", "/events/occurrences"): ("200", "400", "401", "422", "503"),
             ("get", event_path): ("200", "401", "404", "422", "503"),
+            ("get", f"{event_path}/next-occurrence"): ("200", "401", "404", "422", "503"),
             ("patch", event_path): ("200", "400", "401", "403", "404", "422", "503"),
             ("delete", event_path): ("200", "401", "403", "404", "422", "503"),
             ("put", exceptions): ("200", "401", "403", "404", "422", "503"),
@@ -72,6 +73,8 @@ class EventOpenApiTests(unittest.TestCase):
             self.assertTrue(params[bound]["required"])
             self.assertEqual(params[bound]["schema"]["format"], "date-time")
         self.assertEqual(params["limit"]["schema"]["maximum"], 250)
+        self.assertIn("tags", params)
+        self.assertIn("match", params)
         params = {param["name"]: param for param in spec["paths"][exceptions]["put"]["parameters"]}
         self.assertEqual(params["occurrence_date"]["schema"]["format"], "date")
 
@@ -410,6 +413,75 @@ class EventApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((request.status_code, request.json()), (422, {"detail": "Invalid cursor"}))
         exact = await self.occurrence_range(bounds[0], "2026-01-05T10:00:00.123Z")
         self.assertEqual([row["event_id"] for row in exact.json()], sorted([earlier, earlier_tie]))
+
+    async def test_occurrence_tag_filters_apply_to_candidates_and_page_context(self):
+        extra_tag = ObjectId()
+        start = "2026-01-05T10:00:00Z"
+        exactly = await self.add_event(start, tags=[TAG])
+        more = await self.add_event(start, tags=[TAG, extra_tag], repetition=DAILY)
+        empty = await self.add_event(start)
+        await self.add_event(start, owner=OTHER, tags=[TAG])
+        bounds = ("2026-01-05T00:00Z", "2026-01-07T00:00Z")
+        for match, tag_ids, expected in (
+            ("none", [], [empty]),
+            ("any", [str(TAG)], [exactly, more, more]),
+            ("all", [str(TAG), str(extra_tag)], [more, more]),
+            ("exact", [str(TAG)], [exactly]),
+        ):
+            response = await self.occurrence_range(*bounds, tags=tag_ids, match=match)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual([row["event_id"] for row in response.json()], expected)
+        for filters in ({"tags": [str(TAG)], "match": "none"}, {"match": "any"}):
+            self.assertEqual((await self.occurrence_range(*bounds, **filters)).status_code, 400)
+
+        page = await self.occurrence_range(*bounds, tags=[str(TAG)], limit=1)
+        cursor = page.headers["X-Next-Cursor"]
+        second = await self.occurrence_range(
+            *bounds, cursor=cursor, tags=[str(TAG).upper(), str(TAG)], match="any", limit=1,
+        )
+        self.assertEqual([row["event_id"] for row in second.json()], [more])
+        self.assertEqual((await self.occurrence_range(*bounds, cursor=cursor, tags=[str(TAG)], match="all")).status_code, 422)
+        self.assertEqual((await self.occurrence_range(*bounds, cursor=cursor)).status_code, 422)
+
+        unfiltered = await self.occurrence_range(*bounds, limit=1)
+        next_page = await self.occurrence_range(*bounds, cursor=unfiltered.headers["X-Next-Cursor"], limit=1)
+        self.assertEqual(next_page.status_code, 200, next_page.text)
+        with patch.object(events, "MAX_RANGE_EVENTS", 1):
+            self.assertEqual((await self.occurrence_range(*bounds)).status_code, 422)
+            filtered = await self.occurrence_range(*bounds, tags=[str(TAG)], match="exact")
+            self.assertEqual([row["event_id"] for row in filtered.json()], [exactly])
+
+    async def test_next_occurrence_reuses_calendar_rules_without_a_calendar_window(self):
+        now = datetime(2026, 3, 29, tzinfo=timezone.utc)
+        spring = await self.add_event(
+            "2026-03-28T02:30:00+01:00", timezone="Europe/Prague", repetition=DAILY,
+            exceptions=["2026-03-30"], duration_minutes=45,
+        )
+        distant = await self.add_event("2025-01-05T10:00:00Z", repetition={"repetition_type": "yearly", "interval": 5})
+        future = await self.add_event("2026-03-29T00:00:00Z")
+        ongoing = await self.add_event("2026-03-28T23:59:00Z", duration_minutes=120)
+        finished = await self.add_event("2026-03-27T10:00:00Z", repetition={**DAILY, "until": "2026-03-28"})
+        with patch.object(events, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = now
+            for event_id, expected in (
+                (spring, "2026-03-31T00:30:00Z"),
+                (distant, "2030-01-05T10:00:00Z"),
+                (future, "2026-03-29T00:00:00Z"),
+                (ongoing, None),
+                (finished, None),
+            ):
+                with self.subTest(event_id=event_id):
+                    response = await self.request("GET", f"/events/{event_id}/next-occurrence")
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(response.headers["cache-control"], "no-store")
+                    if expected is None:
+                        self.assertIsNone(response.json())
+                    else:
+                        self.assertEqual(
+                            (response.json()["event_id"], response.json()["start_time"]), (event_id, expected),
+                        )
+            response = await self.request("GET", f"/events/{spring}/next-occurrence", owner=OTHER)
+            self.assertEqual(response.status_code, 404)
 
     async def test_paged_occurrences_leave_the_original_series_and_collections_unchanged(self):
         series_id = await self.add_event(

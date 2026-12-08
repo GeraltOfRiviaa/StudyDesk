@@ -1,5 +1,5 @@
 import { useQueries } from "@tanstack/react-query"
-import { api } from "@/api/client"
+import { lookupTagBatch } from "@/api/tagLookup"
 import { useUser } from "@/context/AuthContext"
 
 const MAX_LOOKUP_IDS = 100
@@ -15,11 +15,7 @@ export function tagLookupOptions(session, ids) {
             queryKey: ["tags", session.userId, "lookup", batch],
             queryFn: ({ signal }) => {
                 session.signal.throwIfAborted()
-                return api("/tags/lookup", {
-                    method: "POST",
-                    json: { ids: batch },
-                    signal: AbortSignal.any([signal, session.signal]),
-                })
+                return lookupTagBatch(batch, AbortSignal.any([signal, session.signal]))
             },
         })
     }

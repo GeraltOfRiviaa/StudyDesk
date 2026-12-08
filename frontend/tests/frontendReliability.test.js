@@ -111,7 +111,7 @@ test("a retired session can neither dispatch the next bulk batch nor invalidate 
     const controller = new AbortController()
     const session = { userId: "owner", signal: controller.signal }
     const invalidated = []
-    const client = { invalidateQueries: ({ queryKey }) => invalidated.push(queryKey) }
+    const client = { cancelQueries: () => {}, invalidateQueries: ({ queryKey }) => invalidated.push(queryKey) }
     await refreshAccountQueries(client, session)
     assert.deepEqual(invalidated, [["library", "owner"], ["tags", "owner"]])
     const fetch = t.mock.method(globalThis, "fetch", async () => {

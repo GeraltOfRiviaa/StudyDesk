@@ -67,66 +67,17 @@ db.createCollection("users", {
 
 # Containers
 
-Represents a saved layout space and filter view on the user's dashboard.
+Dashboard V1 validates container documents in Pydantic. The [container schema](database-schema.md#containers) records the current BSON fields and [geometry safety limits](database-schema.md#layout). Startup provisions the collection through its existing index.
 
-**Validation Overview**
+| Rule | Enforcement |
+|---|---|
+| Item type and view | The full model checks valid combinations. The patch model excludes both fields. |
+| Tag settings | Null applies no tag restriction. `none` matches only untagged items. `any`, `all`, and `exact` require one or more distinct tag IDs. |
+| Item reference | Single view accepts a nullable ObjectId. Other views keep this field null. |
+| Responsive layout | Desktop, tablet, and mobile each store strict integer `x`, `y`, `w`, and `h` values. Coordinates are nonnegative, dimensions are positive, height is at most 900, and both rectangle edges are at most 27,000. The frontend applies viewport and view sizing. |
+| Updates | Settings patches validate the merged document. Layout batches validate submitted rectangles and preserve omitted breakpoints. |
 
-| Field         | Validation Rules & Type                                   | Description / Business Purpose                                        |
-| ------------- | --------------------------------------------------------- | --------------------------------------------------------------------- |
-| `_id`         | `objectId`, Required                                      | Unique primary key for the dashboard widget container.                |
-| `user_id`     | `objectId`, Required                                      | References owning user (`users._id`). Ensures multi-tenant isolation. |
-| `title`       | `string`, Required, Max length: 100                       | Display title shown on widget header.                                 |
-| `type`        | Enum: `["note", "file", "event", "form"]`, Required        | Fixed container type set at instantiation.                            |
-| `filter_tags` | Array of `objectId` items, Required                       | Master tag ObjectIDs used for querying container items.               |
-| `layout`      | Object (`x`, `y`, `w`, `h`), Required                     | Grid position (`x`, `y` &gt;= 0) and dimensions (`w`, `h` &gt;= 1).   |
-| `layout.x`    | `int`, Required, Minimum: 0                               | Horizontal grid coordinate.                                           |
-| `layout.y`    | `int`, Required, Minimum: 0                               | Vertical grid coordinate.                                             |
-| `layout.w`    | `int`, Required, Minimum: 1                               | Widget grid width.                                                    |
-| `layout.h`    | `int`, Required, Minimum: 1                               | Widget grid height.                                                   |
-| `created_at`  | `date`, Required                                          | ISO UTC timestamp of container creation.                              |
-| `updated_at`  | `date`, Required                                          | ISO UTC timestamp when container settings or layout changed.          |
-
- **MongoDB `$jsonSchema` Code**
-
-```javascript
-db.createCollection("containers", {
-  validator: {
-    $jsonSchema: {
-      bsonType: "object",
-      required: ["_id", "user_id", "title", "type", "filter_tags", "layout", "created_at", "updated_at"],
-      additionalProperties: false,
-      properties: {
-        _id: { bsonType: "objectId" },
-        user_id: { bsonType: "objectId" },
-        title: { bsonType: "string", maxLength: 100 },
-        type: {
-          enum: ["note", "file", "event", "form"],
-          description: "Fixed container type set at instantiation"
-        },
-        filter_tags: {
-          bsonType: "array",
-          items: { bsonType: "objectId" },
-          description: "Master tag ObjectIDs used for querying container items"
-        },
-        layout: {
-          bsonType: "object",
-          required: ["x", "y", "w", "h"],
-          additionalProperties: false,
-          properties: {
-            x: { bsonType: "int", minimum: 0 },
-            y: { bsonType: "int", minimum: 0 },
-            w: { bsonType: "int", minimum: 1 },
-            h: { bsonType: "int", minimum: 1 }
-          }
-        },
-        created_at: { bsonType: "date" },
-        updated_at: { bsonType: "date" }
-      }
-    }
-  }
-});
-
-```
+Reference existence, ownership, the 30-container limit, collision checks, and layout-version checks use the owner's stored data under the account write lock. Deleting the last filter tag clears the match to null. The 12/6/2-column layout, physical view sizing, 100-unit tile height limit, and 3,000-row editing limit are frontend rules.
 
 ---
 

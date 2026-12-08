@@ -11,6 +11,7 @@ from core.security import get_account_writer, get_current_user
 from typing import Annotated, Literal
 from models.types import PyObjectId, Title, TypesEnum
 from pymongo import ReturnDocument
+from pymongo.errors import PyMongoError
 from core.search import ItemSort, TagMatch, filtered_list
 
 
@@ -115,7 +116,10 @@ async def delete_note(
     note_id: PyObjectId,
     user: UserPublic = Depends(get_account_writer),
 ):
-    deleted = await delete_item(user.id, TypesEnum.note, note_id, not_found_detail="Note not found")
+    try:
+        deleted = await delete_item(user.id, TypesEnum.note, note_id, not_found_detail="Note not found")
+    except PyMongoError:
+        raise HTTPException(503, "Note deletion was interrupted. Try again to finish.") from None
     return {"deleted": deleted}
 
 
@@ -132,5 +136,8 @@ async def delete_listed_notes(
     ],
     user: UserPublic = Depends(get_account_writer),
 ):
-    deleted = await delete_items(user.id, TypesEnum.note, ids)
+    try:
+        deleted = await delete_items(user.id, TypesEnum.note, ids)
+    except PyMongoError:
+        raise HTTPException(503, "Note deletion was interrupted. Try again to finish.") from None
     return {"deleted": deleted}

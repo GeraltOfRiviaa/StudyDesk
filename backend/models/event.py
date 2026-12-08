@@ -7,7 +7,6 @@ from bson import ObjectId
 from pydantic import (
     AfterValidator,
     AliasChoices,
-    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -15,18 +14,19 @@ from pydantic import (
     model_validator,
 )
 
+from models.types import CanonicalObjectId as EventObjectId
+from models.types import CanonicalTags as EventTags
 from models.types import (
     MAX_BSON_INT64,
     Description,
     EventDate,
     Exceptions,
     Interval,
-    PyObjectId,
     Reminders,
     RepetitionTypesEnum,
-    Tags,
     TargetDays,
     Title,
+    UTCDateTime,
     UpdateModel,
 )
 
@@ -43,34 +43,10 @@ def _validate_timezone(value: str) -> str:
     return value
 
 
-def _as_utc(value: datetime) -> datetime:
-    try:
-        return value.astimezone(timezone.utc)
-    except OverflowError as error:
-        raise ValueError("datetime is out of range in UTC") from error
-
-
-def _canonical_event_id(value: str) -> str:
-    if not ObjectId.is_valid(value):
-        raise ValueError("Invalid ObjectId")
-    return value.lower()
-
-
-def _normalize_event_tags(tags: list[str]) -> list[str]:
-    # Hex casing can differ between strings that refer to the same BSON ObjectId.
-    normalized = [_canonical_event_id(tag) for tag in tags]
-    if len(set(normalized)) != len(normalized):
-        raise ValueError("duplicate tag IDs are not allowed")
-    return normalized
-
-
 EventTitle = Annotated[Title, StringConstraints(pattern=r"\S")]
 EventDescription = Annotated[Description, StringConstraints(pattern=r"\S")]
-UTCDateTime = Annotated[AwareDatetime, AfterValidator(_as_utc)]
 EventTimezone = Annotated[str, AfterValidator(_validate_timezone)]
 DurationMinutes = Annotated[int, Field(strict=True, gt=0, le=MAX_BSON_INT64)]
-EventObjectId = Annotated[PyObjectId, AfterValidator(_canonical_event_id)]
-EventTags = Annotated[Tags, AfterValidator(_normalize_event_tags)]
 
 
 class EventRepetition(BaseModel):

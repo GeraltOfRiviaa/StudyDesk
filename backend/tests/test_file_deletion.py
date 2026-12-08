@@ -8,13 +8,13 @@ from pathlib import Path
 from secrets import token_hex
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 from uuid import uuid4
 
 import bcrypt
 from bson import ObjectId
 from fastapi import HTTPException
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Response
 from pymongo import AsyncMongoClient
 from pymongo.errors import AutoReconnect
 
@@ -77,20 +77,50 @@ class FileDeletionFailureTests(unittest.IsolatedAsyncioTestCase):
 
 
 class DemoResetTests(unittest.IsolatedAsyncioTestCase):
-    async def test_refuses_files_and_excludes_file_metadata_from_the_sweep(self):
-        db = MagicMock()
-        db.files.find_one = AsyncMock(return_value={"_id": ObjectId()})
-        db.__getitem__.return_value = SimpleNamespace(delete_many=AsyncMock(return_value=SimpleNamespace(deleted_count=0)))
-        with self.assertRaisesRegex(SystemExit, "No data changed"):
-            await clear_demo_data(db, OWNER)
-        db.files.find_one.assert_awaited_once_with({"user_id": OWNER}, {"_id": 1})
-        db.__getitem__.assert_not_called()
+    def item_collection(self, name, item_id):
+        cursor = MagicMock()
+        cursor.limit.return_value = cursor
+        cursor.to_list = AsyncMock(side_effect=[[{"_id": item_id}], []])
+        return SimpleNamespace(name=name, find=MagicMock(return_value=cursor))
 
-        db.files.find_one.return_value = None
-        await clear_demo_data(db, OWNER)
-        self.assertEqual({call.args[0] for call in db.__getitem__.call_args_list}, {
-            "links", "containers", "notes", "tags", "events", "forms",
-        })
+    async def test_stops_before_other_deletions_when_a_skipped_file_remains(self):
+        file_id = ObjectId()
+        files = self.item_collection("files", file_id)
+        files.find_one = AsyncMock(return_value={"_id": file_id})
+        db = MagicMock()
+        db.__getitem__.return_value = files
+        client = SimpleNamespace(request=AsyncMock(return_value=Response(200, json={"deleted": 0, "skipped": 1})))
+
+        with self.assertRaisesRegex(SystemExit, "Some demo files are still present"):
+            await clear_demo_data(db, OWNER, client)
+
+        db.__getitem__.assert_called_once_with("files")
+        files.find.assert_called_once_with({"user_id": OWNER}, {"_id": 1})
+        files.find_one.assert_awaited_once_with({"user_id": OWNER, "_id": {"$in": [file_id]}})
+        client.request.assert_awaited_once_with("POST", "/bulk/delete", json={"items": [target(file_id)]})
+
+    async def test_routes_items_through_bulk_delete_before_sweeping_owned_collections(self):
+        names = {"files": "file", "notes": "note", "forms": "form", "events": "event"}
+        item_ids = {name: ObjectId() for name in names}
+        collections = {name: self.item_collection(name, item_id) for name, item_id in item_ids.items()}
+        sweep = ("links", "containers", "form_responses", "form_attempts", "tags")
+        for name in sweep:
+            collections[name] = SimpleNamespace(delete_many=AsyncMock(return_value=SimpleNamespace(deleted_count=0)))
+        db = MagicMock()
+        db.__getitem__.side_effect = collections.__getitem__
+        client = SimpleNamespace(request=AsyncMock(return_value=Response(200, json={"deleted": 1, "skipped": 0})))
+
+        await clear_demo_data(db, OWNER, client)
+
+        self.assertEqual(db.__getitem__.call_args_list, [call(name) for name in (*names, *sweep)])
+        self.assertEqual(client.request.await_args_list, [
+            call("POST", "/bulk/delete", json={"items": [target(item_ids[name], kind)]})
+            for name, kind in names.items()
+        ])
+        for name in names:
+            self.assertEqual(collections[name].find.call_args_list, [call({"user_id": OWNER}, {"_id": 1})] * 2)
+        for name in sweep:
+            collections[name].delete_many.assert_awaited_once_with({"user_id": OWNER})
 
 
 @unittest.skipUnless(sys.platform == "linux", "Managed deletion uses Linux directory descriptors")

@@ -6,7 +6,9 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 from pymongo.asynchronous.collection import AsyncCollection
 
+from core.async_work import finish_on_cancel
 from core.collections import FORM_ATTEMPTS_COLLECTION, ITEM_COLLECTIONS, visible_item_filter
+from core.container_writes import clear_item_references, settle_pending_write
 from core.links import delete_item_links
 from core.tags import validate_tag_ids
 from database import db
@@ -107,12 +109,19 @@ async def delete_items(
     if not ids:
         return 0
 
+    return await finish_on_cancel(_delete_preflighted_items(user_id, item_type, ids))
+
+
+async def _delete_preflighted_items(user_id: PyObjectId, item_type: TypesEnum, ids: set[ObjectId]) -> int:
+    owner = ObjectId(user_id)
+    await settle_pending_write(db, owner)
     # Clear dependencies first so a cleanup failure leaves the item available for a retry.
     await delete_item_links(user_id, item_type, ids)
     if item_type == TypesEnum.form:
-        form_dependencies = {"user_id": ObjectId(user_id), "form_id": {"$in": list(ids)}}
+        form_dependencies = {"user_id": owner, "form_id": {"$in": list(ids)}}
         await db["form_responses"].delete_many(form_dependencies)
         await db[FORM_ATTEMPTS_COLLECTION].delete_many(form_dependencies)
+    await clear_item_references(db["containers"], owner, item_type, ids)
     result = await db[ITEM_COLLECTIONS[item_type]].delete_many(owned_items_query(user_id, ids))
     return result.deleted_count
 

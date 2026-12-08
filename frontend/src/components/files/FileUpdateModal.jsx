@@ -17,11 +17,10 @@ import { useItemModal } from "@/context/ItemsModalContext"
 import { fileContentMessages, useFileContent } from "@/hooks/useFileContent"
 import { useFileManagement } from "@/hooks/useFileManagement"
 import { useTagLookup } from "@/hooks/useTagLookup"
-import { formatFileSize } from "@/lib/fileSelection"
+import { fileFormat, formatFileSize } from "@/lib/fileSelection"
 import { toast } from "@/lib/toast"
 import { CreateFileSchema } from "@/schemas"
 
-const formats = { "application/pdf": "PDF", "image/png": "PNG", "image/jpeg": "JPEG" }
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" })
 const linkKey = link => `${link.item_type}:${link.item_id}`
 
@@ -214,7 +213,7 @@ export function FileUpdateModal({ file, onUpdated, onClose }) {
                         <div className="min-w-0"><dt className="text-muted-foreground">Original filename</dt><dd className="wrap-anywhere">{file.filename}</dd></div>
                         <div><dt className="text-muted-foreground">Uploaded</dt><dd><time dateTime={file.created_at}>{dateFormat.format(new Date(file.created_at))}</time></dd></div>
                         <div><dt className="text-muted-foreground">Size</dt><dd>{formatFileSize(file.size)}</dd></div>
-                        <div><dt className="text-muted-foreground">Format</dt><dd>{formats[file.mime_type]}</dd></div>
+                        <div><dt className="text-muted-foreground">Format</dt><dd>{fileFormat(file.mime_type)}</dd></div>
                     </dl>
                 </FieldGroup>
                 <ItemRelationsFields

@@ -356,11 +356,13 @@ class FileContentTests(unittest.IsolatedAsyncioTestCase):
             self.record.update(update["$set"])
             return acknowledged
 
+        container_refs = AsyncMock(return_value=acknowledged)
         deletions = FileDeletionService({
             "files": SimpleNamespace(
                 write_concern=acknowledged, update_one=transition, delete_one=AsyncMock(return_value=acknowledged),
             ),
             "links": SimpleNamespace(write_concern=acknowledged, delete_many=AsyncMock(return_value=acknowledged)),
+            "containers": SimpleNamespace(write_concern=acknowledged, update_many=container_refs),
         }, self.root, verify_storage(self.root))
 
         async def send(message):
@@ -375,6 +377,10 @@ class FileContentTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.path.exists())
         self.assertTrue(self.handles[0].closed)
         self.assertEqual((await self.get()).status_code, 404)
+        container_refs.assert_awaited_once()
+        self.assertEqual(container_refs.await_args.args[0], {
+            "user_id": OWNER, "view": "single", "type": "file", "item_id": {"$in": [self.record["_id"]]},
+        })
 
     async def test_disconnect_before_first_chunk_still_closes_the_handle(self):
         with self.assertRaises(ClientDisconnect):

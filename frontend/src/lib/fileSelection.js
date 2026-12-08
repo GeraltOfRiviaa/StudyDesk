@@ -1,6 +1,9 @@
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 export const FILE_TITLE_LIMIT = 150
 const FILE_FORMATS = { pdf: "PDF", png: "PNG", jpg: "JPEG", jpeg: "JPEG" }
+export const fileFormat = mimeType => ({
+    "application/pdf": "PDF", "image/png": "PNG", "image/jpeg": "JPEG",
+})[mimeType] ?? "Unknown"
 export const FILE_ACCEPT = Object.keys(FILE_FORMATS).map(extension => `.${extension}`).join(",")
 
 export function getFileSelection(files) {

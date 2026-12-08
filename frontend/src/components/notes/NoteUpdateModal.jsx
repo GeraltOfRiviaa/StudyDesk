@@ -112,7 +112,8 @@ export function UpdateNote({
 
     const handleDelete = async () => {
         try {
-            await write(sessionSignal => deleteWithToast("note", note.id, { signal: sessionSignal, modalSignal: signal }));
+            await write(sessionSignal => deleteWithToast("note", note.id, { signal: sessionSignal, modalSignal: signal }),
+                { containers: true });
             if (!signal.aborted) onClose?.();
         } catch {
             // The active modal already received feedback from deleteWithToast.

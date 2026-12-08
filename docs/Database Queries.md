@@ -7,6 +7,12 @@ This catalog includes implemented and planned item workflows. The API serves int
 - `POST /notes/` returns `inserted_id`. The client uses it to create selected links through `POST /links/`.
 - Title and tag name searches use escaped case-insensitive substring regex.
 
+## Library listings
+
+- Item listings accept `sort=updated_at`, `created_at`, `title`, or `tags` with `order=asc` or `desc`. Tag sorting uses the alphabetically first owned tag name with case-insensitive collation. Rows with no resolvable tag sort last in both directions. Equal sort values use item type ascending and item ID in the requested direction.
+- `GET /library?include_description=true` includes the existing description when a form or event has one. The default response contains the table fields. Both projections use the same cursor.
+- Tag filters accept repeated `tags` and an optional `match`. Omit both to apply no tag restriction. `none` matches only untagged items and accepts no tag IDs. `any`, `all`, and `exact` require tags. Providing tags with no match uses `any`. Invalid combinations return `400`.
+
 ## Users
 
 - **F1** Check whether a lowercased email is already in use at registration or profile update.
@@ -52,14 +58,15 @@ This catalog includes implemented and planned item workflows. The API serves int
 | `GET /events/` | Optional `q`, `ids`, `tags`, `match`, `sort`, `order`, `limit`, and `cursor`. The default limit is 50 and the maximum is 100 | `200` with event summaries and cursor headers |
 | `GET /events/{event_id}` | Event ID | `200` with the full public event |
 | `PATCH /events/{event_id}` | Fields to update on the whole event or series. Omitted fields keep their values. `duration_minutes: null` clears the duration | `200` with the updated public event |
-| `DELETE /events/{event_id}` | Event ID | `200` with `{deleted: 1}` after removing the event and its links |
-| `GET /events/occurrences` | UTC `range_start` and `range_end`, plus optional `limit` and `cursor`. The default limit is 100 and the maximum is 250 | `200` with calculated occurrences and cursor headers |
+| `DELETE /events/{event_id}` | Event ID | `200` with `{deleted: 1}` after removing the event and its links and clearing single-view references |
+| `GET /events/occurrences` | UTC `range_start` and `range_end`, plus optional `tags`, `match`, `limit`, and `cursor`. The default limit is 100 and the maximum is 250 | `200` with calculated occurrences and cursor headers |
+| `GET /events/{event_id}/next-occurrence` | Event ID | `200` with the first occurrence starting at or after the current UTC time, or `null` when the event has no future start |
 | `PUT /events/{event_id}/exceptions/{occurrence_date}` | Local date in `YYYY-MM-DD` form | `200` with the public event after exclusion |
 | `DELETE /events/{event_id}/exceptions/{occurrence_date}` | Local date in `YYYY-MM-DD` form | `200` with the public event after restoration |
 
 All routes require the `access_token` session cookie. Browser mutations follow the same origin checks as other item routes. The API returns `404` for missing or foreign events, `400` for missing or foreign assigned tags, and `422` for invalid input, schedule conflicts, or calculation limits. A `503` during a write can mean the outcome is uncertain. Refresh the event or check the list before retrying. If link cleanup is interrupted, retry deletion to finish it.
 
-Both lists return `X-Has-More` and send `X-Next-Cursor` only when another page is available. Pass that cursor with the same filters or exact UTC bounds. Occurrence pages are ordered by UTC start time and then event ID. The cursor is scoped to the owner and window. Changes to events between requests can change subsequent pages.
+Both lists return `X-Has-More` and send `X-Next-Cursor` only when another page is available. Pass that cursor with the same effective filters and, for occurrence pages, the same exact UTC bounds. Occurrence pages are ordered by UTC start time and then event ID. The calendar applies the [Library tag filters](#library-listings) to the owned event candidates before expanding them. Changes to events between requests can change subsequent pages.
 
 Each occurrence contains `event_id`, `occurrence_date`, `start_time`, `end_time`, `title`, `description`, `tags`, `timezone`, `reminders`, and `is_repeating`. A point occurrence has `end_time: null` and qualifies when `range_start <= start_time < range_end`. Events with durations can also qualify when they start earlier and still overlap the range. Per request, the window can span at most 366 days and expand at most 250 candidate event documents and 20,000 calculated occurrences. Each event is also limited to 10,000 scheduled candidates. An exceeded limit returns `422` without a partial page. The candidate query has a three-second MongoDB execution limit.
 
@@ -90,41 +97,16 @@ Source files include the [shared modal provider](../frontend/src/providers/ItemM
 3. StudyDesk shows one reminder toast at a time. Three or more due reminders share a summary. Reminders more than one minute late are labeled missed. An individual toast updates its relative start time while visible and offers **Open Event**. The monitor records delivery only when the toast enters the viewport and clears its work on logout or session expiration.
 4. The browser keeps delivery IDs per account for seven days. The ID combines the Event ID, UTC occurrence start, offset, and due time. Web Locks help tabs in the same browser deliver a reminder once. Browsers without Web Locks use the focused tab and check shared storage. If storage is unavailable, deduplication lasts for the active tab session. Auth changes made outside StudyDesk are detected on the next verified refresh.
 
-Delivery requires an open, signed-in, visible StudyDesk tab and a reachable API. Reopening StudyDesk can recover missed reminders from the previous 24 hours. The Calendar View belongs to the future Containers stage.
+Delivery requires an open, signed-in, visible StudyDesk tab and a reachable API. Reopening StudyDesk can recover missed reminders from the previous 24 hours. Calendar containers use the same occurrence API for their visible month.
 
 `EventReminderManager` connects the authenticated layout to `startReminderMonitor()`. The monitor watches Event and mixed bulk deletion mutations, cancels outdated reads while a write is pending, and schedules a fresh occurrence check after settlement. The shared toast renderer acknowledges visible delivery before `createReminderLedger()` records it. See the [reminder component](../frontend/src/components/events/EventReminderManager.jsx), [monitor](../frontend/src/lib/reminderMonitor.js), and [browser ledger](../frontend/src/lib/reminderLedger.js).
 
-## Forms (planned)
+## Forms
 
-- **F1** Show everything of that type (tag or not)
-- **F2** Show only items with no tags
-- **F3** Show items that have at least one of the chosen tags
-- **F4** Show items that have all of the chosen tags
-- **F5** Show items that have exactly the chosen tags and no others
-- **F6** Search by title: the user types a word and gets items whose title contains it (can be combined with tags)
-- **F7** Get one item by its ID
--  **A1** Create a new item (check its tags first to see if they exist or need to be created)
-
-- **C1** Edit an item (title, content, tags, event times)
-- **C2** Add or remove one tag/link on an item
--  **D1** Delete an item (and its links)
-
-### Form Responses
-
-- **F1** Find sets of answers to a form (sorted from newest)
-- **F2** Find latest set of answers to a form
-- **A1** Save a submitted form answers set
-- **D1** Delete a set of answers from a form
-- **D2** Delete all sets of answers from a form
-
-### Form Questions
-
-- **F1** Find a question input types
-- **A1** Add a question
-- **A2** Add set of questions
-- **C1** Change question fields
-- **D1** Delete a question
-- **D2** Delete all questions
+- `GET /forms/` lists owned forms. `POST /forms/` creates an empty form. `GET`, `PATCH`, and `DELETE /forms/{form_id}` read, edit metadata, and delete an owned form.
+- `PUT /forms/{form_id}/questions` replaces the question set and checks its expected version.
+- `POST /forms/{form_id}/attempts` starts a test. Submit its answers through `POST /forms/{form_id}/attempts/{attempt_id}/submit`.
+- `GET /forms/{form_id}/responses` pages completed results. The ID route reads one result, and `DELETE /forms/{form_id}/responses` resets results for the current form revision. [Form lifecycle and retries](../README.md#forms)
 
 
 ## Links
@@ -134,15 +116,24 @@ Delivery requires an open, signed-in, visible StudyDesk tab and a reachable API.
 - **A1** Create a link between two items (check both exist, belong to the user, and aren't already linked)
 - **D1** Delete a link by its link ID.
 
-## Containers (planned)
+## Containers
 
-- **F1** Get all of a user's containers (runs every time the dashboard opens)
-- **F2** Get one container
-- **F3** Get what a container shows: take its chosen tags and run the matching tag list below 
-- **A1** Create a container (check that its chosen tags belong to the user)
-- **C1** Change a container (title, chosen tags, position and size)
-- **C2** Save new positions of several containers at once after dragging them around
-- **D1** Delete a container without touching the items or tags inside it
+| Method and path | Behavior |
+|---|---|
+| `GET /containers/` | List owned containers and return one layout version per breakpoint. |
+| `GET /containers/{container_id}` | Read one owned container. |
+| `POST /containers/` | Validate settings, references, and the three client-supplied rectangles and version tokens. |
+| `PATCH /containers/{container_id}` | Change settings while preserving the original type and view. |
+| `PATCH /containers/layout` | Apply rectangle changes using the current versions for the submitted breakpoints. |
+| `DELETE /containers/{container_id}` | Delete the container while preserving its displayed items and their tags and links. |
+
+Requests require the session cookie. Container writes also use the app's origin checks. Creation includes `layout` with `desktop`, `tablet`, and `mobile` rectangles, and `expected_versions` with all three tokens from `GET /containers/`. The Dashboard wizard supplies the settings and calculates the initial rectangles. Layout batches take version tokens for the submitted breakpoints. Stale tokens, collisions, or exceeding the 30-container capacity return `409`. Invalid geometry returns `422`. The [layout schema](database-schema.md#layout) separates API structural bounds from the frontend sizing rules.
+
+The backend stages swap and cycle moves through collision-free temporary positions. Layout saves can report confirmed steps and an uncertain step on `503`. Read the saved snapshot before retrying since some moves may already be stored. Layout versions track membership and geometry per breakpoint. Settings patches preserve those versions and store only supplied settings. The Dashboard dock saves inline title patches separately from the layout batch. Listing and Calendar filters and Single item selection save through the same settings endpoint.
+
+Table and catalog containers use the [Library listings](#library-listings). Calendar containers use filtered event occurrences. Single view uses the existing item detail endpoints. For a form, `GET /forms/{form_id}/responses?limit=1` returns the latest completed result in the current results revision, or an empty `items` array. The next-occurrence endpoint returns the next future start for an event, including schedules beyond the monthly window.
+
+Item deletion clears the matching single-view `item_id`. Tag deletion removes the selected filter IDs and persists a null match when the last filter tag is removed. Pending container writes are settled under the owner's lock before these deletion workflows continue.
 
 
 ## Tags

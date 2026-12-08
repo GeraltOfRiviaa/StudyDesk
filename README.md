@@ -159,7 +159,9 @@ Use each `next_cursor` with the same effective filters, sort, and direction. A c
 
 Clients of `GET /notes/` still receive a JSON array. Check `X-Has-More` and pass `X-Next-Cursor`, when present, as the next request’s `cursor`. Tag metadata requests to `POST /tags/lookup` accept up to 100 IDs at a time.
 
-Cursor ordering is stable while the data is unchanged. Editing an item's sort value between requests can move it across a page boundary. Run the backend suite against disposable MongoDB and `node --test tests/libraryPagination.test.js` from `frontend` to rerun the pagination regressions.
+The item listing API accepts `sort=tags` to order by the first alphabetical owned tag name. Items with no resolvable tag appear last. `GET /library?include_description=true` includes existing descriptions for catalog listings. [Library query parameters](docs/Database%20Queries.md#library-listings)
+
+Cursor ordering is stable while the data is unchanged. Editing an item's sort value or renaming one of its tags between requests can move it across a page boundary. Run the backend suite against disposable MongoDB and `node --test tests/libraryPagination.test.js` from `frontend` to rerun the pagination regressions.
 
 #### Events in the Library
 
@@ -240,7 +242,9 @@ The note and Library tag pickers search all pages. Filters apply as selections c
 
 A protected API response with HTTP 401 triggers a shared session check. Confirmed expiration clears private state and redirects to Login. A temporary check failure offers Retry when the account is unknown and preserves the current view for a verified account. The server authorizes requests independently. Session teardown is local to the tab that observes it. A write already sent may finish on the server after its modal closes or the browser cancels it.
 
-Run `node --test tests/*.test.js` from `frontend`. Set `STUDYDESK_TEST_CHROME` to an installed Chromium executable to include the browser regression. It uses a temporary profile and a local mock API.
+Run `node --test tests/*.test.js` from `frontend`. Set `STUDYDESK_TEST_CHROME` to an installed Chromium executable to run the browser regressions. They use temporary profiles and a local mock API. Run `npm run lint` and `npm run build` for the frontend release checks.
+
+For Dashboard release verification, open the production build in Chromium against FastAPI with disposable MongoDB and an isolated uploads root. Verify the four views, independent layouts, interrupted saves, and persistence with disposable accounts. [Dashboard V1 verification](docs/dashboard-v1-progress.md#cp11--final-verification-and-documentation)
 
 For live Forms verification, run the current API against a fresh MongoDB instance and temporary upload storage. Build the frontend with `VITE_API_URL` pointing to that API and add the exact frontend origin to `FRONTEND_ORIGINS`. Use disposable accounts to exercise the lifecycle through the browser and API. For a history pagination check, complete at least 101 attempts on one form to cross the frontend's 100-item fetch size. The frontend test suite and live checks cover different failure modes, so run both for a release check.
 
@@ -275,7 +279,7 @@ b2C8Rr6hs
 
 ## Project status
 
-The app supports password authentication, the Library, Notes, Files, Forms, Events, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. In the Library, Files support upload, preview, and download. Forms support question editing, timed and untimed tests, detailed results, attempt history, statistics, and result resets. Events support recurrence, exclusions, and in-app reminders. The Calendar View is planned for the Containers stage. Configurable Dashboard containers and Google sign-in are also planned. See the [Events API](docs/Database%20Queries.md#events), [audit reconciliation](docs/technical-audit-reconciliation.md), and [progress journal](docs/progress.md).
+The app supports password authentication, the Library, Notes, Files, Forms, Events, Tags, bidirectional links, and bulk actions. Tags may share a display name. Search uses case-insensitive substring matching. Files support upload, preview, and download. Forms support question editing, timed and untimed tests, detailed results, attempt history, statistics, and result resets. Events support recurrence, exclusions, and in-app reminders. Dashboard V1 supports saved, editable Table, Catalog, Calendar, and Single containers. Google sign-in is deferred. [Dashboard checkpoint log](docs/dashboard-v1-progress.md) · [API documentation](docs/Database%20Queries.md) · [Audit reconciliation](docs/technical-audit-reconciliation.md)
 
 
 
@@ -283,7 +287,7 @@ The app supports password authentication, the Library, Notes, Files, Forms, Even
 Students use too many disconnected tools (Notion, Google Disk , Google Calendar/ Notion Calendar, RemNote, AnkiCards). They need **one place** to plan, study, and track progress — with items that can **talk to each other**.
 
 ##  Solution
-A **modular dashboard web app** where students add different containers of one item type(Note, Archive, Calendar, Form). Containers are standardized in size but customizable, and **can connect** to show related data by tags or relations.
+A **modular dashboard web app** where students add resizable containers for notes, files, events, and forms.
 
 ---
 
@@ -312,18 +316,18 @@ A **modular dashboard web app** where students add different containers of one i
 ##  Note
 Notes are markdown documents editable directly in the app
 ## Archive
-Files are available in the Library, where you can upload JPEG, PNG, and PDF files and link them to notes. Dashboard file containers are planned.
+Files are available in the Library and in Dashboard Table, Catalog, and Single containers. Upload JPEG, PNG, and PDF files and link them to supported items.
 ## Calendar
 Basic calendar where you can create events as in Google Calendar with the ability to repeat events and adding reminders ahead of time.
 ## Form
 Forms with multiple types of questions to quiz yourself on your knowledge.
 
-# Containers (planned)
-A Dashboard container stores a layout, item type, and tag filters. It shows matching items owned by the user. Items live in independent collections.
+## Dashboard containers
 
----
-# Views (planned)
-Containers can have one of 3 views and every item can be viewed with them(catalogue, table, single). Events are the exception, they can be viewed in a normal calendar view or with a single view, other views are not supported.  The view can be changed when on dashboard. **You cannot change the type of items a container displays after creation of the container**.  
+- **Add container** opens the type cards. Selecting a type opens its compatible views. Selecting Table, Catalog, or Calendar opens the title and optional tags step. Selecting Single immediately creates an empty shortcut with a default title. Type and view are fixed at creation.
+- Notes, Files, and Forms support Table, Catalog, and Single. Events support Calendar and Single. Table and Catalog have independent, cursor-paginated listings. Calendar shows filtered monthly occurrences. The Single outline gear lets you select, replace, or clear a same-type item. Table, Catalog, and Calendar provide filter previews with their own Save and Cancel.
+- **Edit dashboard** enables moving, resizing, and swapping, plus inline renaming for Table, Catalog, and Calendar. The dock Save persists titles and layout changes, and Cancel discards outstanding drafts. Add and confirmed Remove take effect immediately. Removing a container keeps the displayed items.
+- The grid stores independent desktop, tablet, and mobile rectangles and displays 12, 6, or 2 columns based on its measured width. Review and Save to persist proposed repairs for legacy layouts. The API separately enforces structural geometry, version, and collision checks. [Geometry and limits](docs/database-schema.md#layout) · [Container API](docs/Database%20Queries.md#containers) · [Checkpoint log](docs/dashboard-v1-progress.md)
 
 ---
 
@@ -336,7 +340,7 @@ Containers can have one of 3 views and every item can be viewed with them(catalo
 - **Archive files can be linked to anything**
 - **Calendar supports calendar and single views** 
 - **Note, Archive, and Form support table, catalogue and single view**
-- **Container type is set at creation and immutable**
+- **Container type and view are set at creation and immutable**
 
 ---
 

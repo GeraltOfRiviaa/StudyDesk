@@ -15,7 +15,7 @@ import { definiteEventFailure, eventErrorMessage, useEventWork } from "@/hooks/u
 import { eventDefaults, eventFormSchema } from "@/lib/eventFields"
 import { toast } from "@/lib/toast"
 
-export function EventCreateModal({ onClose }) {
+export function EventCreateModal({ onClose, initialDate = "", initialTagIds = [] }) {
     const { openItem, registerNavigationGuard } = useItemModal()
     const { working, isWorking, signal, run } = useEventWork()
     const [anchor, setAnchor] = useState(null)
@@ -23,7 +23,10 @@ export function EventCreateModal({ onClose }) {
     const [uncertain, setUncertain] = useState(false)
     const unconfirmed = useRef(false)
     const allowClose = useRef(false)
-    const form = useForm({ defaultValues: eventDefaults(), resolver: zodResolver(eventFormSchema(() => ({ anchor }))) })
+    const form = useForm({
+        defaultValues: { ...eventDefaults(), date: initialDate, tags: initialTagIds },
+        resolver: zodResolver(eventFormSchema(() => ({ anchor }))),
+    })
     const { isDirty } = form.formState
 
     useLayoutEffect(() => registerNavigationGuard(() => allowClose.current ||

@@ -13,6 +13,15 @@ export function getForm(id, { signal } = {}) {
     return api(formPath(id), { signal })
 }
 
+export async function getFormSummary(id, { signal } = {}) {
+    const params = new URLSearchParams({ ids: id, limit: "1" })
+    const items = await api(`/forms/?${params}`, { signal })
+    if (!Array.isArray(items) || items.length > 1 || (items.length && items[0]?.id !== id)) {
+        throw new Error("Unexpected form summary")
+    }
+    return items[0] ?? null
+}
+
 export function updateForm(id, metadata, { signal } = {}) {
     return api(formPath(id), { method: "PATCH", json: metadata, signal })
 }
@@ -39,8 +48,8 @@ export function abandonFormAttempt(id, attemptId, { signal } = {}) {
     return api(attemptPath(id, attemptId), { method: "DELETE", signal })
 }
 
-export function listFormResults(id, { cursor, signal } = {}) {
-    const params = new URLSearchParams({ limit: "100" })
+export function listFormResults(id, { cursor, signal, limit = 100 } = {}) {
+    const params = new URLSearchParams({ limit: String(limit) })
     if (cursor) params.set("cursor", cursor)
     return api(`${resultsPath(id)}?${params}`, { signal })
 }

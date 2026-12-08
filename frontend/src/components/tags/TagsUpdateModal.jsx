@@ -51,7 +51,8 @@ export function UpdateTag({ tag, onUpdated, onClose }) {
         setIsDeleting(true);
         setDeleteError(null);
         try {
-            await write(sessionSignal => deleteWithToast("tag", tag.id, { signal: sessionSignal, modalSignal: signal }));
+            await write(sessionSignal => deleteWithToast("tag", tag.id, { signal: sessionSignal, modalSignal: signal }),
+                { containers: true });
             if (!signal.aborted) onClose?.();
         } catch (error) {
             if (signal.aborted) return;

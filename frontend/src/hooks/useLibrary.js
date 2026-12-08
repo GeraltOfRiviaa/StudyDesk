@@ -15,10 +15,11 @@ export function useLibrarySequence(viewKey) {
     }
 }
 
-export function useLibrary(filters, enabled, sequenceId) {
+export function useLibrary(filters, enabled, sequenceId, container) {
     const { session } = useUser()
 
-    return useLibraryPages(["library", session?.userId, filters, sequenceId], fetchLibrary, filters, enabled, session)
+    const scope = container ? ["dashboard", session?.version, container.id, container.view] : []
+    return useLibraryPages(["library", session?.userId, ...scope, filters, sequenceId], fetchLibrary, filters, enabled, session)
 }
 
 export function useLibraryTags(filters, enabled, sequenceId) {
