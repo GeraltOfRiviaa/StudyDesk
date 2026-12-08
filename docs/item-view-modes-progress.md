@@ -14,7 +14,7 @@ File and Note update modals open in View mode. The shared **View** switch opens 
 | [`frontend/src/hooks/useItemViewMode.js`](../frontend/src/hooks/useItemViewMode.js#L3) | `useItemViewMode` starts in View. `onViewModeChange` checks whether a write blocks the switch, confirms a dirty draft, and invokes the modal's reset callback before rendering View. `canDiscardDraft` also supplies the existing navigation guards with the confirmation decision. |
 | [`frontend/src/components/files/FileUpdateModal.jsx`](../frontend/src/components/files/FileUpdateModal.jsx#L77) | `FileUpdateModal` renders both modes. The existing [`FilePreview`](../frontend/src/components/files/FileUpdateModal.jsx#L29) uses the content hook for the image viewer, PDF preview, and download. [`reconcile`](../frontend/src/components/files/FileUpdateModal.jsx#L120) updates saved field defaults after a partial write and keeps outstanding edits available. |
 | [`frontend/src/components/notes/NoteUpdateModal.jsx`](../frontend/src/components/notes/NoteUpdateModal.jsx#L23) | `UpdateNote` applies the shared controls to the Markdown view and existing editor. [`resetDraft`](../frontend/src/components/notes/NoteUpdateModal.jsx#L86) restores confirmed metadata and requests a link read if an earlier link write may have partially succeeded. |
-| [`frontend/tests/reliabilityBrowser.test.js`](../frontend/tests/reliabilityBrowser.test.js#L4781) | The Note and File modal regression exercises both modes through the Library against a mock API. |
+| [`frontend/tests/reliabilityBrowser.test.js`](../frontend/tests/reliabilityBrowser.test.js#L4806) | The Note and File modal regression exercises both modes through the Library against a mock API. |
 
 ### Execution flow and recovery
 
@@ -68,7 +68,7 @@ CP2 uses the existing API, database structures, and settings. The shared footer'
 | Check | Result |
 | --- | --- |
 | `node --test tests/eventFields.test.js tests/eventReminders.test.js` | 21 passed. Covers validation, timezone and daylight saving calculations, recurrence, exclusions, and reminder scheduling. |
-| Targeted [Chromium scenarios](../frontend/tests/reliabilityBrowser.test.js#L5180) | 7 passed. Covers Event presentation and editing, the Note and File footer changes, Calendar and reminder entry points, Library links, and the existing Form footer. Includes keyboard switching, narrow-screen overflow, draft confirmation, partial-write recovery, and pending links from creation. Chrome used temporary profiles and the local mock API outside the managed shell, following the CP1 workaround. |
+| Targeted [Chromium scenarios](../frontend/tests/reliabilityBrowser.test.js#L5233) | 7 passed. Covers Event presentation and editing, the Note and File footer changes, Calendar and reminder entry points, Library links, and the existing Form footer. Includes keyboard switching, narrow-screen overflow, draft confirmation, partial-write recovery, and pending links from creation. Chrome used temporary profiles and the local mock API outside the managed shell, following the CP1 workaround. |
 | `npm run lint` and `npm run build` | Both passed. Vite reported its large-chunk warning. |
 
 ### Developer visual approval
@@ -108,10 +108,42 @@ CP3 reuses the existing page size, result revisions, and API routes. It introduc
 | Check | Result |
 | --- | --- |
 | `node --test --test-concurrency=1 tests/formResults.test.js tests/formsApi.test.js tests/questionBuilder.test.js` | 21 passed. Covers score aggregation, result revisions and cursor validation, result cache refresh, and metadata or question write recovery. |
-| Targeted [Chromium scenarios](../frontend/tests/reliabilityBrowser.test.js#L4252) | 9 passed. Covers empty and paginated Form statistics, refresh after completing a test or editing questions, reset conflict and retry, existing Form actions, narrow footers, and creation and confirmation Cancel buttons. Chrome ran against the local mock API with temporary profiles outside the managed shell. |
+| Targeted [Chromium scenarios](../frontend/tests/reliabilityBrowser.test.js#L4266) | 9 passed. Covers empty and paginated Form statistics, refresh after completing a test or editing questions, reset conflict and retry, existing Form actions, narrow footers, and creation and confirmation Cancel buttons. Chrome ran against the local mock API with temporary profiles outside the managed shell. |
 | `npm run lint` and `npm run build` | Both passed. Vite reported its large-chunk warning. |
 
 ### Developer visual approval
 
 - At 320 px and desktop widths in light and dark themes, open Forms with empty and populated histories. Check the description wrapping, score labels, time limit, and action wrapping.
 - Compare View and Edit footers for all four item types. Check that the **X** stays visible, that only available actions occupy space, and that the Form reset confirmation remains readable on a narrow screen.
+
+## CP4 — Final frontend verification
+
+### Coverage
+
+| Flow | Browser coverage |
+| --- | --- |
+| Item opening | The [Dashboard Single scenario](../frontend/tests/reliabilityBrowser.test.js#L2298) checks default View mode for all four types. The [Calendar scenario](../frontend/tests/reliabilityBrowser.test.js#L2695) and [reminder scenario](../frontend/tests/reliabilityBrowser.test.js#L5783) check Event entry points. Library rows and clickable header links are exercised in the item scenarios. |
+| Note and File | The [Note and File scenario](../frontend/tests/reliabilityBrowser.test.js#L4806) checks Markdown, file metadata, image preview, the PDF link and download action, saved header tags and links, discard prompts, and recovery after partial link writes. |
+| Event | The [Event presentation](../frontend/tests/reliabilityBrowser.test.js#L5233) and [Event editor](../frontend/tests/reliabilityBrowser.test.js#L5384) scenarios check saved timezone and recurrence, multi-day dates, reminders, draft guards, exclusion and restoration, and partial-write recovery. |
+| Form | The [Form history](../frontend/tests/reliabilityBrowser.test.js#L4266) and [Form metadata](../frontend/tests/reliabilityBrowser.test.js#L4542) scenarios check scores across all pages, header tags and links, mode-specific actions, reset confirmation and recovery, draft guards, and uncertain metadata saves. The test-taking and question-builder scenarios verify refreshing the scores after completed tests and question changes. |
+| Close and Cancel | The update scenarios exercise **X** and edit-only Save and Delete, while the [creation scenario](../frontend/tests/reliabilityBrowser.test.js#L3210) and reset and test confirmations exercise their retained **Cancel** actions. |
+
+### Results and limitations
+
+| Check | Result |
+| --- | --- |
+| `node --test --test-concurrency=1 "tests/*.test.js"` from `frontend` | 142 passed, including all 33 Chromium scenarios. Zero failed, skipped, or cancelled. Ran on Node 24.19.0 with `STUDYDESK_TEST_CHROME` pointing to Chrome 158.0.8127.108. |
+| `npm.cmd run lint` and `npm.cmd run build` from `frontend` | Both passed. Vite emitted its existing warning for minified chunks over 500 kB. |
+
+CP4 added browser assertions for default View mode, saved header badges, and both outcomes of the discard confirmation. The README now documents the header **X**, the Event edit and delete workflow, and Form scores and reset placement. The run found zero functional defects requiring a production change.
+
+Chromium used temporary profiles and the local mock API outside the managed shell. The browser suite verifies the PDF preview link and download behavior. Native PDF rendering and subjective visual approval remain manual checks. Verification for this checkpoint covered the frontend.
+
+### Manual visual checklist
+
+Use light and dark themes at 320 px and desktop widths. In each modal, check that the title, badges, View switch, and **X** remain reachable with long content. Check that visible controls fit the footer and that the content can scroll independently.
+
+- **Note** — Review Markdown headings, lists, and long links. Check that header tags and linked items wrap and remain readable in both modes.
+- **File** — Open a file with a long original filename. Inspect the metadata, image viewer, native PDF preview, and download controls at both widths.
+- **Event** — Open a point event and a recurring event that crosses midnight. Check the date range, timezone, recurrence cutoff, and reminder labels.
+- **Form** — Open a form with empty history and one with completed attempts. Check the scores, time limit, footer wrapping, and the Edit-mode reset confirmation.

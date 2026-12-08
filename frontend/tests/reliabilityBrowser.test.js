@@ -174,6 +174,14 @@ async function waitFor(check, label) {
     throw new Error("Timed out waiting for " + label, { cause: lastError })
 }
 
+function openedInView(evaluate, dialog, title) {
+    return waitFor(() => evaluate((dialog, title, mode) => {
+        const modal = document.querySelector(dialog)
+        return modal?.querySelector('[data-slot="dialog-title"]')?.textContent === title &&
+            modal.querySelector(mode)?.getAttribute("aria-checked") === "true"
+    }, dialog, title, itemViewSwitch), `${title} opens in View mode`)
+}
+
 async function openChrome(profile) {
     const child = spawn(executable, [
         "--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1",
@@ -2437,12 +2445,15 @@ test("Dashboard single shortcuts adapt to tile dimensions and load only their ne
         const key = { code: "Enter", key: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }
         await command("Input.dispatchKeyEvent", { ...key, type: "keyDown", text: "\r" })
         await command("Input.dispatchKeyEvent", { ...key, type: "keyUp" })
+        await openedInView(evaluate, ui.dialog, noteData.title)
         await ui.text("Private note body")
         await ui.click("Close", ui.dialog + " button")
         await ui.click("Open file Syllabus", tile(file) + " button")
+        await openedInView(evaluate, ui.dialog, fileData.title)
         await waitFor(() => fixture.requests.some(request => request.route.endsWith("/preview")), "binary preview after open")
         await ui.click("Close", ui.dialog + " button")
         await ui.click("Open form Practice quiz", tile(form) + " button")
+        await openedInView(evaluate, ui.dialog, formData.title)
         await waitFor(() => fixture.requests.some(request => request.route === "/forms/" + form.item_id), "questions after open")
         await ui.click("", ui.dialog + " " + itemViewSwitch)
         await ui.click("Reset results", ui.dialog + " button")
@@ -2451,6 +2462,7 @@ test("Dashboard single shortcuts adapt to tile dimensions and load only their ne
         await ui.click("Close", ui.dialog + " button")
         await inTile(form, "Not taken yet")
         await ui.click("Open form Practice quiz", tile(form) + " button")
+        await openedInView(evaluate, ui.dialog, formData.title)
         await ui.click("Take test", ui.dialog + " button")
         await ui.click("Begin test", "main button")
         await ui.text("Check understanding")
@@ -2460,6 +2472,7 @@ test("Dashboard single shortcuts adapt to tile dimensions and load only their ne
         await ui.click("Back", "a")
         await inTile(form, "Latest result 0%")
         await ui.click("Open event Study group", tile(event) + " button")
+        await openedInView(evaluate, ui.dialog, eventData.title)
         await ui.click("Close", ui.dialog + " button")
 
         // A later lookup may hide a file before the backend clears the stored reference.
@@ -2878,6 +2891,7 @@ test("Dashboard calendars page month data, preview independent filters and open 
             button.click()
             return true
         }), "open meeting from day dialog")
+        await openedInView(evaluate, ui.dialog, "Cross-midnight meeting")
         await ui.click("", ui.dialog + " " + itemViewSwitch)
         await field("title", "Updated meeting")
         await ui.click("Save changes", ui.dialog + " button")
@@ -4652,7 +4666,7 @@ test("Forms Library and metadata modals reconcile writes in Chrome", {
         await clickText(`${dialog} [role=option]`, "Late tag")
         await clickText(`${dialog} button`, "Create")
 
-        await waitForTitle("Study quiz")
+        await openedInView(evaluate, dialog, "Study quiz")
         await waitFor(() => evaluate(dialog => [...document.querySelectorAll(`${dialog} p`)]
             .some(paragraph => paragraph.textContent === "Not taken yet"), dialog), "no completed attempts")
         assert.deepEqual(await evaluate(dialog => {
@@ -4705,11 +4719,15 @@ test("Forms Library and metadata modals reconcile writes in Chrome", {
         assert.deepEqual(patches, [])
         assert.deepEqual(linkPayloads, Array(2).fill({ item_a_type: "form", item_a_id: formId, item_b_type: "note", item_b_id: note.id }))
 
-        await clickText("button", note.title)
-        await waitForTitle(note.title)
+        await clickText('button[aria-label="Open form Study quiz"]', "Study quiz")
+        await openedInView(evaluate, dialog, "Study quiz")
+        await waitFor(() => evaluate(dialog => document.querySelector(`${dialog} [data-slot="dialog-header"]`)
+            ?.textContent.includes("Late tag"), dialog), "saved Form tag in the header")
+        await clickText(`${dialog} [data-slot="dialog-header"] button`, note.title)
+        await openedInView(evaluate, dialog, note.title)
         failLinkRead = true
         await clickText(`${dialog} button`, "Study quiz")
-        await waitForTitle("Study quiz")
+        await openedInView(evaluate, dialog, "Study quiz")
         await waitFor(() => evaluate(dialog => [...document.querySelectorAll(`${dialog} button`)]
             .some(el => el.textContent === "Retry links"), dialog), "link read retry")
         await toggle()
@@ -4731,6 +4749,13 @@ test("Forms Library and metadata modals reconcile writes in Chrome", {
         assert.equal(await evaluate(dialog => document.querySelector(`${dialog} input[name=title]`).value, dialog), "Unsaved quiz")
         await evaluate(() => { window.confirm = () => true })
         await toggle()
+        await toggle()
+        assert.equal(await evaluate(dialog => document.querySelector(`${dialog} input[name=title]`).value, dialog), "Study quiz")
+        await fill(`${dialog} input[name=title]`, "Discard on close")
+        await clickText(`${dialog} button`, "Close")
+        await closed()
+        await clickText('button[aria-label="Open form Study quiz"]', "Study quiz")
+        await openedInView(evaluate, dialog, "Study quiz")
         await toggle()
         assert.equal(await evaluate(dialog => document.querySelector(`${dialog} input[name=title]`).value, dialog), "Study quiz")
         await fill(`${dialog} input[name=title]`, "Revised quiz")
@@ -4790,7 +4815,9 @@ test("Note and File update modals view saved items and confirm discarded changes
         mime_type: "image/png", size: png.length, tags: [fixture.tags[0].id], created_at: stamp, updated_at: stamp,
     }
     const pdf = { ...image, id: id(1101), title: "PDF fixture", filename: "fixture.pdf", mime_type: "application/pdf", size: 12, tags: [] }
-    const note = { id: id(1102), type: "note", title: "Linked reference", content: "**Saved note**", tags: [], created_at: stamp, updated_at: stamp }
+    const noteTag = fixture.tags[2]
+    const note = { id: id(1102), type: "note", title: "Linked reference", content: "**Saved note**",
+        tags: [noteTag.id], created_at: stamp, updated_at: stamp }
     const pathFor = item => "/" + (item.type === "file" ? "files" : "notes") + "/" + item.id
     const linksFor = item => "/links/" + item.type + "/" + item.id
     const badge = (item, linkId) => ({ item_type: item.type, item_id: item.id, title: item.title, link_id: linkId })
@@ -4973,11 +5000,27 @@ test("Note and File update modals view saved items and confirm discarded changes
         await opened(note.title)
         await view(true)
         assert.ok(await assertReadOnly())
+        await waitFor(() => evaluate((dialog, tag) => document.querySelector(`${dialog} [data-slot="dialog-header"]`)
+            ?.textContent.includes(tag), dialog, noteTag.name), "saved Note tag in the header")
         assert.equal(await evaluate(dialog => document.querySelector(dialog + " strong")?.textContent, dialog), "Saved note")
         await toggle()
         await titleValue(note.title)
         assert.deepEqual(await evaluate(dialog => [...document.querySelectorAll(dialog + ' [data-slot=dialog-footer] button')]
             .map(button => button.textContent.trim()), dialog), ["Save changes", "Delete"])
+        await evaluate(() => {
+            window.confirmations = []
+            window.allowDiscard = false
+        })
+        await fill(titleInput, "Unsaved note title")
+        await toggle()
+        await ui.click("Close", buttons)
+        await titleValue("Unsaved note title")
+        assert.deepEqual(await evaluate(() => window.confirmations), Array(2).fill("Discard unsaved changes to this note?"))
+        await evaluate(() => { window.allowDiscard = true })
+        await toggle()
+        await view(true)
+        await toggle()
+        await titleValue(note.title)
         await fill(titleInput, "Saved note title")
         await ui.click("Remove " + image.title, buttons)
         await ui.click("Save changes", buttons)
@@ -4995,8 +5038,11 @@ test("Note and File update modals view saved items and confirm discarded changes
         await opened(note.title)
         await view(true)
         assert.equal(await evaluate(dialog => document.querySelector(dialog + " strong")?.textContent, dialog), "Updated note")
+        await toggle()
+        await fill(titleInput, "Discarded note title")
         await ui.click("Close", buttons)
         await closed()
+        assert.equal(await evaluate(() => window.confirmations.at(-1)), "Discard unsaved changes to this note?")
 
         await ui.click(pdf.title, "button")
         await opened(pdf.title)
@@ -5017,6 +5063,13 @@ test("Note and File update modals view saved items and confirm discarded changes
         assert.equal(pdfDownloads, 1)
         await toggle()
         await view(false)
+        await fill(titleInput, "Discarded PDF title")
+        await ui.click("Close", buttons)
+        await closed()
+        assert.equal(await evaluate(() => window.confirmations.at(-1)), "Discard unsaved changes to this file?")
+        await ui.click(pdf.title, "button")
+        await openedInView(evaluate, dialog, pdf.title)
+        await toggle()
         await ui.click("Delete", buttons)
         await closed()
         assert.equal(deleted, true)
@@ -5316,8 +5369,15 @@ test("Event View shows the saved local schedule and guards drafts in Chrome", {
         await ui.click(point.title, buttons)
         await opened(point.title)
         await assertView()
+        await toggle()
+        await evaluate(titleInput => {
+            const field = document.querySelector(titleInput)
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, "Discarded Event title")
+            field.dispatchEvent(new Event("input", { bubbles: true }))
+        }, titleInput)
         await ui.click("Close", buttons)
         await closed()
+        assert.equal(await evaluate(() => window.confirmations.at(-1)), "Discard unsaved changes to this event?")
     })
 })
 
@@ -5803,7 +5863,7 @@ test("Event reminders wait for complete pages, open the editor, and recover afte
         await waitFor(async () => await delivered() === 1, "visible missed reminder")
         assert.match(await evaluate(selector => document.querySelector(selector)?.textContent, toastSelector), /Missed reminder.*Starts in 28 days/)
         await click(`${toastSelector} button`, "Open Event")
-        await waitFor(() => evaluate(dialog => document.querySelector(`${dialog} [data-slot="dialog-title"]`)?.textContent === "Math exam", dialog), "Event view from reminder")
+        await openedInView(evaluate, dialog, "Math exam")
         await click(`${dialog} ${itemViewSwitch}`)
         await waitFor(() => evaluate(selector => document.querySelector(selector)?.value === "Math exam", `${dialog} input[name="title"]`), "Event edit from reminder")
 
