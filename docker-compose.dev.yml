@@ -28,7 +28,9 @@ services:
   api:
     env_file: .env.local
     command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
-    build: ./backend
+    build:
+      context: ./backend
+      target: dev
     ports:
       - "8000:8000"
     volumes:
