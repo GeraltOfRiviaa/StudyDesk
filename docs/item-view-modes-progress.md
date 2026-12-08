@@ -4,7 +4,7 @@
 
 ### Overview
 
-File and Note update modals open in View mode. The shared **View** switch opens Edit mode, where users can change fields, save, and delete. The title, tag badges, clickable link badges, and **Cancel** are available in both modes. File metadata and preview actions stay available while editing. CP2 covers Event viewing, CP3 covers Form viewing and statistics, and CP4 covers final integration verification and documentation.
+File and Note update modals open in View mode. The shared **View** switch opens Edit mode, where users can change fields, save, and delete. The title, tag badges, and clickable link badges are available in both modes. CP1 also showed **Cancel** in both modes. CP2 revises that footer behavior below. File metadata and preview actions stay available while editing.
 
 ### Files and functions
 
@@ -14,7 +14,7 @@ File and Note update modals open in View mode. The shared **View** switch opens 
 | [`frontend/src/hooks/useItemViewMode.js`](../frontend/src/hooks/useItemViewMode.js#L3) | `useItemViewMode` starts in View. `onViewModeChange` checks whether a write blocks the switch, confirms a dirty draft, and invokes the modal's reset callback before rendering View. `canDiscardDraft` also supplies the existing navigation guards with the confirmation decision. |
 | [`frontend/src/components/files/FileUpdateModal.jsx`](../frontend/src/components/files/FileUpdateModal.jsx#L77) | `FileUpdateModal` renders both modes. The existing [`FilePreview`](../frontend/src/components/files/FileUpdateModal.jsx#L29) uses the content hook for the image viewer, PDF preview, and download. [`reconcile`](../frontend/src/components/files/FileUpdateModal.jsx#L120) updates saved field defaults after a partial write and keeps outstanding edits available. |
 | [`frontend/src/components/notes/NoteUpdateModal.jsx`](../frontend/src/components/notes/NoteUpdateModal.jsx#L23) | `UpdateNote` applies the shared controls to the Markdown view and existing editor. [`resetDraft`](../frontend/src/components/notes/NoteUpdateModal.jsx#L86) restores confirmed metadata and requests a link read if an earlier link write may have partially succeeded. |
-| [`frontend/tests/reliabilityBrowser.test.js`](../frontend/tests/reliabilityBrowser.test.js#L4683) | The Note and File modal regression exercises both modes through the Library against a mock API. |
+| [`frontend/tests/reliabilityBrowser.test.js`](../frontend/tests/reliabilityBrowser.test.js#L4685) | The Note and File modal regression exercises both modes through the Library against a mock API. |
 
 ### Execution flow and recovery
 
@@ -37,3 +37,41 @@ There are no new settings or resource limits. The existing file access routes, d
 
 - At 320 px and desktop widths, open a Note, an image, and a PDF in light and dark themes. Check the header title and badges, switch, scrollable content, and footer in both modes.
 - Check a long original filename, the full-screen image viewer, and the File link retry state for clipping, spacing, and readable contrast.
+
+## CP2 — Event viewing and shared modal footer
+
+### Overview
+
+Events open in View with the saved description, dates and times, recurrence, and configured reminders. The modal displays the stored Event or series from any existing entry point. Note, File, and Event View modes close with the header **X**. The footer appears only when there are actions to display. File preview and download remain in the body. Forms will use the shared View footer in CP3.
+
+### Files and functions
+
+| File | Functions and responsibilities |
+| --- | --- |
+| [`frontend/src/components/events/EventUpdateModal.jsx`](../frontend/src/components/events/EventUpdateModal.jsx#L30) | `EventEditor` connects the shared mode switch to the Event form, link query, header, and recovery handlers. [`resetDraft`](../frontend/src/components/events/EventUpdateModal.jsx#L75) restores confirmed values and resets the time-editing anchor. |
+| [`frontend/src/components/events/EventView.jsx`](../frontend/src/components/events/EventView.jsx#L5) | `EventView` formats the saved schedule using the existing date, timezone, recurrence, and reminder utilities. |
+| [`frontend/src/lib/eventReminders.js`](../frontend/src/lib/eventReminders.js#L8) | `REMINDER_PRESETS` and `reminderLabel` supply the same labels to `EventView` and the controls in [`frontend/src/components/events/EventFields.jsx`](../frontend/src/components/events/EventFields.jsx#L111). |
+| [`frontend/src/components/items/shared/ItemModalFooter.jsx`](../frontend/src/components/items/shared/ItemModalFooter.jsx#L6) | `ItemModalFooter` uses the caller's `viewMode` to hide the editor buttons. It renders supplied item actions and omits the footer when there is nothing to render. |
+| [`frontend/src/components/notes/NoteUpdateModal.jsx`](../frontend/src/components/notes/NoteUpdateModal.jsx#L160) and [`frontend/src/components/files/FileUpdateModal.jsx`](../frontend/src/components/files/FileUpdateModal.jsx#L215) | The Note and File update modals pass their current mode to the shared footer. |
+
+### Execution flow and recovery
+
+1. The modal renderer loads the stored Event and mounts `EventEditor` in View. The link query registers and sets the link field's saved values while the selector is hidden. The header uses confirmed tags and links in View. A failed link read offers **Retry links** in either mode.
+2. `EventView(event)` uses the saved timezone for the local calendar date and clock time. `eventEnd` adds elapsed minutes to the stored instant, so start and end can fall on different dates or on opposite sides of a daylight saving transition. The recurrence summary describes the saved rule and its inclusive local cutoff. Exclusion editing remains in Edit mode.
+3. Switching to Edit mounts the form while retaining the existing save, delete, exclusion, and readback handlers. A dirty draft prompts before closing or switching to View. Accepting a mode change restores the last confirmed values, including the saved start instant. It preserves any exclusion writes that already succeeded.
+4. Pending links handed off from creation appear as a notice in View and as a draft in Edit. The user can retry the links or discard them. After discard, a late link response populates saved badges only. If a write is uncertain and a readback fails, the mode switch stays disabled while the existing **Reload event** or **Reload links** action is required.
+
+### Configuration and verification
+
+CP2 uses the existing API, database structures, and settings. The shared footer's optional `viewMode` defaults to Edit behavior for its existing callers.
+
+| Check | Result |
+| --- | --- |
+| `node --test tests/eventFields.test.js tests/eventReminders.test.js` | 21 passed. Covers validation, timezone and daylight saving calculations, recurrence, exclusions, and reminder scheduling. |
+| Targeted [Chromium scenarios](../frontend/tests/reliabilityBrowser.test.js#L5082) | 7 passed. Covers Event presentation and editing, the Note and File footer changes, Calendar and reminder entry points, Library links, and the existing Form footer. Includes keyboard switching, narrow-screen overflow, draft confirmation, partial-write recovery, and pending links from creation. Chrome used temporary profiles and the local mock API outside the managed shell, following the CP1 workaround. |
+| `npm run lint` and `npm run build` | Both passed. Vite reported its large-chunk warning. |
+
+### Developer visual approval
+
+- At 320 px and desktop widths in light and dark themes, open a point Event and a multi-day series with a long description, recurrence, and several reminders. Check text wrapping and the order and readability of the date and time rows.
+- Check the header badges, switch, and **X** in both modes. In Note, File, and Event View, check that the content ends without an empty footer or border. In Edit, check footer visibility and button spacing while scrolling.

@@ -158,10 +158,11 @@ export function UpdateNote({
                 }
                 footer={
                     <ItemModalFooter
+                        viewMode={viewMode}
                         className="flex-row justify-start sm:justify-start"
-                        submitLabel={viewMode ? undefined : "Save changes"}
+                        submitLabel="Save changes"
                         submitDisabled={working || linksLoading || !!linksError}
-                        onDelete={viewMode ? undefined : handleDelete}
+                        onDelete={handleDelete}
                         deleteDisabled={working}
                         onCancel={onClose}
                     />

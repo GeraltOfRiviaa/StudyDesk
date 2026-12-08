@@ -213,9 +213,10 @@ export function FileUpdateModal({ file, onUpdated, onClose }) {
                         disabled={working || isSubmitting} />
                 </ItemModalHeader>}
                 footer={<ItemModalFooter
-                    submitLabel={viewMode ? undefined : saving ? "Saving…" : "Save changes"}
+                    viewMode={viewMode}
+                    submitLabel={saving ? "Saving…" : "Save changes"}
                     submitDisabled={working || !isDirty}
-                    onDelete={viewMode ? undefined : onDelete}
+                    onDelete={onDelete}
                     deleteDisabled={working}
                     onCancel={onClose}
                     cancelDisabled={working}
