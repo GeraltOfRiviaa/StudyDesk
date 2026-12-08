@@ -17,14 +17,6 @@ function ContainerFrame({ title, Icon, headerActions, children, footer, listing 
     )
 }
 
-function ViewPlaceholder({ children }) {
-    return (
-        <div className="grid min-h-full place-content-center px-3 py-2 text-center text-sm text-muted-foreground">
-            {children}
-        </div>
-    )
-}
-
 function TableView({ item, actions, slot }) {
     return (
         <ContainerFrame title={item.title} Icon={Table2} headerActions={actions} listing>
@@ -41,10 +33,10 @@ function CatalogView({ item, actions, slot }) {
     )
 }
 
-function CalendarView({ item, actions }) {
+function CalendarView({ item, actions, slot }) {
     return (
-        <ContainerFrame title={item.title} Icon={CalendarDays} headerActions={actions}>
-            <ViewPlaceholder>Calendar view coming soon.</ViewPlaceholder>
+        <ContainerFrame title={item.title} Icon={CalendarDays} headerActions={actions} listing>
+            {slot}
         </ContainerFrame>
     )
 }

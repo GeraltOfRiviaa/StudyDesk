@@ -1,10 +1,10 @@
-import { useCallback, useRef, useState } from "react"
+import { lazy, Suspense, useCallback, useRef, useState } from "react"
 import { GridLayout, useContainerWidth } from "react-grid-layout"
 import { calcXYRaw, noCompactor } from "react-grid-layout/core"
 import { DashboardContainer } from "@/components/dashboard/DashboardContainer"
 import { DashboardTable } from "@/components/dashboard/DashboardTable"
 import { DashboardCatalog } from "@/components/dashboard/DashboardCatalog"
-import { isListingView } from "@/lib/dashboardSettings"
+import { hasFilterDraft } from "@/lib/dashboardSettings"
 import { DASHBOARD_COLUMNS, DASHBOARD_GAP, DASHBOARD_ROW_HEIGHT, MAX_DASHBOARD_ROWS,
     dashboardBreakpoint, dashboardGridItems, planDashboardGesture, rectangleOf, sameRectangle } from "@/lib/dashboardLayout"
 import "./dashboardGrid.css"
@@ -16,6 +16,8 @@ const resizeDisabled = { enabled: false, handles: [] }
 const dragEnabled = { enabled: true, handle: "[data-dashboard-grip]", bounded: false, enableUserSelectHack: false }
 const resizeEnabled = { enabled: true, handles: ["se"], enableUserSelectHack: false }
 const arrows = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }
+const DashboardCalendar = lazy(() => import("./DashboardCalendar").then(module => ({ default: module.DashboardCalendar })))
+const listingViews = { table: DashboardTable, catalog: DashboardCatalog, calendar: DashboardCalendar }
 
 function ListingSlot({ id, register }) {
     const ref = useCallback(node => {
@@ -124,7 +126,7 @@ function EditingGrid({ items, width, breakpoint, editing, working, onChange, onR
             {items.map(item => (
                 <div key={item.id} data-container-id={item.id} data-swap-target={swapTarget === item.id || undefined}>
                     <DashboardContainer item={item} editing={editing} disabled={working}
-                        slot={isListingView(item.view) ? <ListingSlot id={item.id} register={registerSlot} /> : undefined}
+                        slot={hasFilterDraft(item.view) ? <ListingSlot id={item.id} register={registerSlot} /> : undefined}
                         initialTagIds={item.view === "table" ? listingDrafts.get(item).draft.filter_tags : undefined}
                         grip={{
                             onPointerDown: event => captureGrip(event, item.id),
@@ -152,10 +154,13 @@ export function DashboardGrid(props) {
             {mounted && width > 0 && (
                 <EditingGrid key={breakpoint} {...props} width={width} breakpoint={breakpoint} registerSlot={registerSlot} />
             )}
-            {props.items.filter(item => isListingView(item.view)).map(item => {
-                const Listing = item.view === "table" ? DashboardTable : DashboardCatalog
-                return <Listing key={item.id} item={item} slot={slots[item.id]}
-                    listingDrafts={props.listingDrafts} working={props.working} />
+            {props.items.filter(item => hasFilterDraft(item.view)).map(item => {
+                const Listing = listingViews[item.view]
+                return (
+                    <Suspense key={item.id} fallback={null}>
+                        <Listing item={item} slot={slots[item.id]} listingDrafts={props.listingDrafts} working={props.working} />
+                    </Suspense>
+                )
             })}
         </div>
     )

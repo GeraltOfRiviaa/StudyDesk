@@ -92,7 +92,8 @@ function ItemModalContent({ activeItem, onClose }) {
     if (type === ITEM_TYPES.event.type) {
         return (
             <Suspense fallback={<ItemDetailsState label="event editor" loading />}>
-                {action === "create" ? <EventCreateModal onClose={onClose} /> :
+                {action === "create" ? <EventCreateModal onClose={onClose}
+                    initialDate={activeItem.initialDate} initialTagIds={activeItem.initialTagIds} /> :
                     <EventUpdateModal id={id} onClose={onClose} linkDraft={activeItem.linkDraft} />}
             </Suspense>
         );

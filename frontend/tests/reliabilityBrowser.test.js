@@ -1565,6 +1565,295 @@ test("Dashboard single selection, replacement and deletion preserve layout edits
     })
 })
 
+test("Dashboard calendars page month data, preview independent filters and open event modals in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable", timeout: 90_000,
+}, async () => {
+    const first = dashboardItem(157, "Course calendar", "calendar",
+        gridRect(0, 0, 8, 7), gridRect(0, 0, 4, 4), gridRect(0, 0, 2, 4), "event")
+    const second = { ...dashboardItem(158, "Other calendar", "calendar",
+        gridRect(0, 7, 4, 4), gridRect(0, 4, 4, 4), gridRect(0, 4, 2, 4), "event"),
+    filter_tags: [id(2)], filter_match: "any" }
+    const pinned = { ...dashboardItem(159, "Pinned meeting", "single",
+        gridRect(0, 11, 2), gridRect(0, 8, 2), gridRect(0, 8, 2), "event"), item_id: id(757) }
+    const { fixture, snapshot, writes } = editableDashboardFixture([first, second, pinned])
+    const tagLookups = []
+    fixture.tagLookupResponse = (send, ids) => {
+        tagLookups.push(ids)
+        send(fixture.tags.filter(tag => ids.includes(tag.id)))
+    }
+    Object.assign(fixture.tags[0], { name: "Course", color: "#123456" })
+    Object.assign(fixture.tags[1], { name: "Other", color: "#aa3333" })
+    const row = (index, title, start_time, tags, end_time = null) => ({
+        event_id: id(757 + index), title, start_time, end_time, tags, timezone: "Europe/Prague",
+        occurrence_date: start_time.slice(0, 10), is_repeating: index === 3, reminders: [], description: null,
+    })
+    const rows = [
+        row(0, "Cross-midnight meeting", "2026-03-28T22:00:00Z", [id(1)], "2026-03-29T22:00:00Z"),
+        row(1, "Late point event", "2026-03-28T23:30:00Z", [id(2)]),
+        row(2, "Unfiled review", "2026-03-29T05:30:00Z", []),
+        row(3, "Recurring lab", "2026-03-29T11:00:00Z", [id(2), id(1)]),
+        row(4, "Final page study group", "2026-03-29T15:00:00Z", [id(1)]),
+    ]
+    const calendarReads = []
+    let creation
+    const details = item => ({
+        id: item.event_id, title: item.title, timezone: item.timezone, start_time: item.start_time,
+        duration_minutes: item.end_time ? 1440 : null, description: null, repetition: null,
+        tags: item.tags, reminders: [], exceptions: [], updated_at: stamp, created_at: stamp,
+    })
+    fixture.shortcutResponse = (send, route, url, method) => {
+        if (route === "/events/occurrences") {
+            const start = Date.parse(url.searchParams.get("range_start"))
+            const end = Date.parse(url.searchParams.get("range_end"))
+            const tags = url.searchParams.getAll("tags")
+            const match = url.searchParams.get("match")
+            const cursor = Number(url.searchParams.get("cursor") ?? 0)
+            calendarReads.push({ start, end, tags, match, cursor })
+            const visible = rows.filter(item => {
+                if (Date.parse(item.start_time) >= end ||
+                    (item.end_time ? Date.parse(item.end_time) <= start : Date.parse(item.start_time) < start)) return false
+                if (match === "none") return !item.tags.length
+                if (match === "exact") return tags.length === item.tags.length && tags.every(tag => item.tags.includes(tag))
+                return !tags.length || tags.some(tag => item.tags.includes(tag))
+            })
+            const more = visible.length > cursor + 2
+            send(visible.slice(cursor, cursor + 2), 200, { "X-Has-More": String(more), ...(more ? { "X-Next-Cursor": String(cursor + 2) } : {}) })
+        } else if (method === "GET" && route === "/events/" + pinned.item_id) send(details(rows[0]))
+        else if (method === "GET" && route === "/events/" + pinned.item_id + "/next-occurrence") send(null)
+        else return false
+        return true
+    }
+    function middleware(req, res, next) {
+        const path = new URL(req.url, "http://fixture").pathname
+        const creating = req.method === "POST" && path === "/fixture-api/events/"
+        const updating = req.method === "PATCH" && path === "/fixture-api/events/" + pinned.item_id
+        if (!creating && !updating) return fixture.middleware(req, res, next)
+        let body = ""
+        req.on("data", chunk => { body += chunk })
+        req.on("end", () => {
+            const input = JSON.parse(body)
+            if (creating) {
+                creation = input
+                rows.push(row(9, input.title, input.start_time, input.tags))
+            } else Object.assign(rows[0], input)
+            res.writeHead(creating ? 201 : 200, { "Content-Type": "application/json" })
+            res.end(JSON.stringify(creating ? { inserted_id: id(766) } : details(rows[0])))
+        })
+    }
+
+    await withReliabilityBrowser(middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const ui = dashboardActions(browser)
+        const tile = item => `[data-container-id="${item.id}"]`
+        const buttons = item => tile(item) + " button"
+        const day = (item, date) => tile(item) + ` [data-calendar-day="${date}"]`
+        const dayCount = (item, date, total) => waitFor(() => evaluate((selector, total) =>
+            document.querySelector(selector)?.getAttribute("aria-label")?.endsWith("," + " " + total +
+                (total === 1 ? " event" : " events")), day(item, date), total), `${total} occurrences on ${date}`)
+        const showDay = (item, date) => waitFor(() => evaluate(selector => {
+            const button = document.querySelector(selector)
+            if (!button) return false
+            button.click()
+            return true
+        }, day(item, date)), "open day " + date)
+        const selectMonth = (item, number) => waitFor(() => evaluate((selector, number) => {
+            const select = document.querySelector(selector + ' select[aria-label="Month"]')
+            if (!select) return false
+            select.value = String(number)
+            select.dispatchEvent(new Event("change", { bubbles: true }))
+            return true
+        }, tile(item), number), "select month")
+        const selectYear = (item, year) => waitFor(() => evaluate(async (selector, year) => {
+            const input = document.querySelector(selector + ' input[aria-label="Year"]')
+            if (!input) return false
+            input.focus()
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, String(year))
+            input.dispatchEvent(new Event("input", { bubbles: true }))
+            await new Promise(resolve => requestAnimationFrame(resolve))
+            input.blur()
+            return true
+        }, tile(item), year), "select year")
+        const field = (name, value) => waitFor(() => evaluate((name, value) => {
+            const input = document.querySelector('[role=dialog] input[name="' + name + '"]')
+            if (!input || input.disabled) return false
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value)
+            input.dispatchEvent(new Event("input", { bubbles: true }))
+            return true
+        }, name, value), name)
+        const openTags = async () => {
+            await ui.click("Filters", buttons(first))
+            await waitFor(() => evaluate(() => {
+                const entry = [...document.querySelectorAll("[role=menuitem]")].find(el => /^Tags \(\d+\)$/.test(el.textContent))
+                if (!entry) return false
+                entry.click()
+                return true
+            }), "calendar tags menu")
+        }
+        await command("Emulation.setTimezoneOverride", { timezoneId: "Europe/Prague" })
+        await ui.viewport(1260)
+        await command("Page.navigate", { url: new URL("/", libraryUrl).href })
+        await waitFor(() => evaluate(selector => !!document.querySelector(selector + ' [aria-current="date"]'), tile(first)),
+            "today initially highlighted")
+        await selectYear(first, 2026)
+        await selectMonth(first, 3)
+        await dayCount(first, "2026-03-29", 5)
+        assert.ok(calendarReads.some(read => read.start === Date.parse("2026-02-28T23:00:00Z") &&
+            read.end === Date.parse("2026-03-31T22:00:00Z") && read.cursor === 4))
+        assert.equal(await evaluate(selector => document.querySelectorAll(selector + " tbody tr").length, tile(first)), 6)
+        assert.equal(await evaluate(selector => document.querySelector(selector + " thead th").getAttribute("aria-label"), tile(first)), "Monday")
+        await waitFor(() => evaluate(selector => !!document.querySelector(selector + ' [data-calendar-presentation="expanded"]'),
+            tile(first)), "expanded on a wide, tall tile")
+        await waitFor(() => evaluate(selector => {
+            const dot = document.querySelector(selector + " [data-event-dot]")
+            return dot && getComputedStyle(dot).backgroundColor === "rgb(18, 52, 86)"
+        }, day(first, "2026-03-29")), "first tag color")
+
+        await waitFor(() => evaluate(selector => {
+            const overflow = document.querySelector(selector + " [data-calendar-overflow]")
+            if (!overflow) return false
+            overflow.click()
+            return true
+        }, day(first, "2026-03-29")), "open day by its overflow count")
+        await ui.text("Final page study group")
+        await ui.text("Continues until midnight")
+        await ui.click("Close", ui.dialog + " button")
+        await waitFor(() => evaluate(selector => document.activeElement?.matches(selector), day(first, "2026-03-29")),
+            "restore focus to the date")
+        await ui.click("Add event to Course calendar")
+        await waitFor(() => evaluate(() => document.querySelector('[role=dialog] input[name=date]')?.value === ""),
+            "past date does not seed the create form")
+        await ui.click("Cancel", ui.dialog + " button")
+
+        await selectYear(second, 2026)
+        await selectMonth(second, 3)
+        await dayCount(second, "2026-03-29", 2)
+        await ui.click("Settings for Course calendar")
+        await ui.input("Search tags", "Course")
+        await ui.click("Course", ui.dialog + " [role=option]")
+        await ui.select("Tag matching", "exact")
+        await dayCount(first, "2026-03-29", 2)
+        assert.ok(calendarReads.some(read => read.match === "exact" && read.tags[0] === id(1)))
+        await ui.click("Cancel", ui.dialog + " button")
+        await dayCount(first, "2026-03-29", 5)
+        await dayCount(second, "2026-03-29", 2)
+        await openTags()
+        await ui.input("Search tags", "Course")
+        await ui.click("Course", ui.dialog + " [role=option]")
+        await ui.click("Close", ui.dialog + " button")
+        await dayCount(first, "2026-03-29", 3)
+
+        await ui.viewport(390)
+        await ui.breakpoint("mobile")
+        await dayCount(first, "2026-03-29", 3)
+        await dayCount(second, "2026-03-29", 2)
+        await waitFor(() => evaluate(selector => !!document.querySelector(selector + ' [data-calendar-presentation="compact"]'),
+            tile(first)), "compact on the minimum mobile layout")
+        await ui.click("Save filters", buttons(first))
+        await waitFor(() => snapshot.items[0].filter_tags[0] === id(1), "persisted calendar filters")
+        assert.deepEqual(writes.at(-1).input, { filter_tags: [id(1)], filter_match: "any" })
+
+        await showDay(first, "2026-03-29")
+        await waitFor(() => evaluate(() => {
+            const button = [...document.querySelectorAll('[role=dialog] li button')].find(el =>
+                el.textContent.includes("Cross-midnight meeting"))
+            if (!button) return false
+            button.click()
+            return true
+        }), "open meeting from day dialog")
+        await field("title", "Updated meeting")
+        await ui.click("Save changes", ui.dialog + " button")
+        await waitFor(() => evaluate(selector => !!document.querySelector(selector + ' [aria-label="Open event Updated meeting"]'),
+            tile(pinned)), "refresh the single view after edit")
+        await showDay(first, "2026-03-29")
+        await ui.text("Updated meeting")
+        await ui.click("Close", ui.dialog + " button")
+
+        await ui.click("Today", buttons(first))
+        await ui.click("Next month", buttons(first))
+        const chosen = await waitFor(() => evaluate(selector => {
+            const first = document.querySelector(selector + " [data-calendar-day]")
+            if (first?.dataset.calendarDay.slice(-2) !== "01") return false
+            first.click()
+            return first.dataset.calendarDay
+        }, tile(first)), "select a future day")
+        await ui.text("No events on this day.")
+        await ui.click("Close", ui.dialog + " button")
+        await ui.click("Add event to Course calendar")
+        await waitFor(() => evaluate(date =>
+            document.querySelector('[role=dialog] input[name=date]')?.value === date &&
+            !!document.querySelector('[role=dialog] [aria-label^="Remove Course"]'), chosen),
+        "editable date and tag defaults")
+        await field("title", "Created in the calendar")
+        await field("time", "12:30")
+        await ui.click("Create", ui.dialog + " button")
+        await waitFor(() => creation, "event created through modal")
+        assert.deepEqual(creation.tags, [id(1)])
+        await dayCount(first, chosen, 1)
+
+        await openTags()
+        await ui.input("Search tags", "Late tag")
+        await ui.click("Late tag", ui.dialog + " [role=option]")
+        await ui.click("Close", ui.dialog + " button")
+        const draftRange = await waitFor(() => calendarReads.find(read => read.tags.includes(id(33)) &&
+            read.start <= Date.parse(creation.start_time) && read.end > Date.parse(creation.start_time)),
+        "draft-only tag requested")
+        await dayCount(first, chosen, 1)
+        await waitFor(() => tagLookups.some(ids => ids.includes(id(1)) && ids.includes(id(33))), "draft tag lookup completed")
+        const beforeDelete = calendarReads.length
+        const beforeLookups = tagLookups.length
+        fixture.tags = fixture.tags.filter(tag => ![id(1), id(33)].includes(tag.id))
+        Object.assign(snapshot.items[0], { filter_tags: [], filter_match: null })
+        await evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })))
+        try {
+            await waitFor(() => calendarReads.slice(beforeDelete).some(read => read.start === draftRange.start && read.end === draftRange.end &&
+                read.match === null && !read.tags.length), "deleted tags reconcile the unsaved draft")
+        } catch (error) {
+            assert.fail(JSON.stringify({ reason: error.message, draftRange, reads: calendarReads.slice(beforeDelete),
+                tagLookups: tagLookups.slice(beforeLookups) }))
+        }
+        const color = () => evaluate(selector => getComputedStyle(document.querySelector(selector + " article")).backgroundColor, tile(first))
+        const dark = await color()
+        await ui.click("Toggle theme", "header button")
+        await ui.click("Light", '[role="menuitem"]')
+        await waitFor(async () => await color() !== dark, "calendar light theme")
+    })
+})
+
+test("Dashboard calendar reports the 100-request limit and retries from the first page in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable", timeout: 55_000,
+}, async () => {
+    const tile = dashboardItem(160, "Busy calendar", "calendar",
+        gridRect(0, 0, 4, 4), gridRect(0, 0, 4, 4), gridRect(0, 0, 2, 4), "event")
+    Object.assign(tile, { filter_tags: [id(1)], filter_match: "any" })
+    const { fixture } = editableDashboardFixture([tile])
+    const cursors = []
+    let recover = false
+    fixture.shortcutResponse = (send, route, url) => {
+        if (route !== "/events/occurrences" || !url.searchParams.has("tags")) return false
+        cursors.push(url.searchParams.get("cursor"))
+        const start = url.searchParams.get("range_start")
+        send(recover || cursors.length > 1 ? [] : [{
+            event_id: id(780), start_time: start, end_time: null, title: "Partial result",
+            tags: [id(1)], reminders: [], timezone: "UTC",
+        }], 200, recover
+            ? { "X-Has-More": "false" } : { "X-Has-More": "true", "X-Next-Cursor": String(cursors.length) })
+        return true
+    }
+    await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const ui = dashboardActions(browser)
+        await command("Page.navigate", { url: new URL("/", libraryUrl).href })
+        await ui.text("Could not load the full month. Try narrower filters or retry.")
+        assert.equal(cursors.length, 100)
+        assert.equal(await evaluate(() => document.querySelector("[data-calendar-day]")), null)
+        recover = true
+        await ui.click("Retry")
+        await ui.text("No events this month")
+        assert.equal(cursors.length, 101)
+        assert.equal(cursors.at(-1), null)
+    })
+})
+
 test("desktop and mobile navigation open each item creation modal in Chrome", {
     skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
     timeout: 45_000,

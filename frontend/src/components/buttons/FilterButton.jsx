@@ -32,6 +32,7 @@ export function FilterButton({
     onReset,
     compact = false,
     disabled = false,
+    tagOnly = false,
 }) {
     const [tagPickerOpen, setTagPickerOpen] = useState(false)
     const filterButton = useRef(null)
@@ -90,6 +91,7 @@ export function FilterButton({
 
                     <DropdownMenuSeparator />
 
+                    {!tagOnly && <>
                     {/* Sorting field */}
                     <DropdownMenuSub>
                         <DropdownMenuSubTrigger>
@@ -136,6 +138,7 @@ export function FilterButton({
                     </DropdownMenuSub>
 
                     <DropdownMenuSeparator />
+                    </>}
 
                     <DropdownMenuItem
                         className="text-destructive"

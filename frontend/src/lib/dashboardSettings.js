@@ -6,6 +6,10 @@ export function isListingView(view) {
     return view === "table" || view === "catalog"
 }
 
+export function hasFilterDraft(view) {
+    return isListingView(view) || view === "calendar"
+}
+
 export function containerViews(type) {
     return type === "event" ? ["calendar", "single"] : ["table", "catalog", "single"]
 }
@@ -66,4 +70,26 @@ export function settingsMatch(saved, patch) {
 export function settingsConflict(base, latest, patch) {
     return Object.keys(patch).some(key =>
         !sameSetting(key, base[key], latest[key]) && !sameSetting(key, patch[key], latest[key]))
+}
+
+export function dashboardFilterControls(item, drafts, working) {
+    const { base, draft, unresolved, message } = drafts.get(item)
+    const change = update => drafts.change(item, update)
+    return {
+        draft, unresolved, message, working, disabled: working || unresolved,
+        dirty: Object.keys(settingsPatch(item.view, base, draft)).length > 0,
+        change,
+        setTags: values => change(previous => changeFilterTags(previous, values)),
+        setMatch: value => change(previous => changeFilterMatch(previous, value)),
+        reset: () => change(previous => ({
+            ...previous, filter_tags: [], filter_match: null,
+            ...(isListingView(item.view) ? { filter_query: "", sort: "updated_at", order: "desc" } : {}),
+        })),
+        save: () => drafts.save(item, unresolved),
+        cancel: () => {
+            if (!unresolved || window.confirm("The settings update could still take effect. Close the draft?")) {
+                drafts.cancel(item.id)
+            }
+        },
+    }
 }

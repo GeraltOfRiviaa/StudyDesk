@@ -1,3 +1,5 @@
+import { loadOccurrenceWindows } from "./occurrencePages.js"
+
 export const MAX_EVENT_REMINDERS = 5
 export const MAX_REMINDER_MINUTES = 40320
 export const MINUTE = 60_000
@@ -8,57 +10,27 @@ export function reminderBounds(now) {
     // Include the end tick because the occurrence endpoint's upper bound is exclusive.
     return [now - DAY, now + MAX_REMINDER_MINUTES * MINUTE + REMINDER_REFRESH + 1]
 }
-
 function occurrenceKey(item) {
     return JSON.stringify([item.event_id, Date.parse(item.start_time)])
 }
 
-async function exceedsRangeLimit(error) {
-    if (!(error instanceof Response) || error.status !== 422) return false
-    const body = await error.clone().json().catch(() => null)
-    return typeof body?.detail === "string" && /^(Range (matches|expands to) more than |occurrence calculation exceeds )/.test(body.detail)
-}
-
-export async function loadReminderOccurrences(loadPage, now, signal) {
-    let requests = 0
-    const items = new Map()
-
-    async function readRange(start, end) {
-        const rangeStart = new Date(start).toISOString()
-        const rangeEnd = new Date(end).toISOString()
-        const seen = new Set()
-        let cursor
-        try {
-            do {
-                signal.throwIfAborted()
-                if (++requests > 100) throw new Error("Reminder occurrence request limit reached")
-                const page = await loadPage({ rangeStart, rangeEnd, cursor, signal })
-                signal.throwIfAborted()
-                for (const item of page.items) {
-                    const time = Date.parse(item.start_time)
-                    // The API includes overlaps. A reminder depends only on the occurrence's start.
-                    if (time >= start && time < end) items.set(occurrenceKey(item), item)
-                }
-                if (!page.hasMore) break
-                cursor = page.cursor
-                if (!cursor || seen.has(cursor)) throw new Error("Invalid reminder occurrence cursor")
-                seen.add(cursor)
-            } while (cursor)
-        } catch (error) {
+export function loadReminderOccurrences(loadPage, now, signal) {
+    const window = (start, end) => ({
+        start, end, rangeStart: new Date(start).toISOString(), rangeEnd: new Date(end).toISOString(),
+    })
+    return loadOccurrenceWindows(loadPage, window(...reminderBounds(now)), {
+        signal,
+        key: occurrenceKey,
+        keep(item, { start, end }) {
+            // The API includes overlaps. A reminder depends only on the occurrence's start.
+            const time = Date.parse(item.start_time)
+            return time >= start && time < end
+        },
+        split({ start, end }) {
             const middle = Math.floor(start + (end - start) / 2)
-            if (middle - start < DAY || !await exceedsRangeLimit(error)) throw error
-            // Replace partial parent pages with both complete child windows.
-            for (const [key, item] of items) {
-                const time = Date.parse(item.start_time)
-                if (time >= start && time < end) items.delete(key)
-            }
-            await readRange(start, middle)
-            await readRange(middle, end)
-        }
-    }
-
-    await readRange(...reminderBounds(now))
-    return [...items.values()]
+            return middle - start >= DAY ? [window(start, middle), window(middle, end)] : null
+        },
+    })
 }
 
 export function occurrenceReminders(occurrences) {

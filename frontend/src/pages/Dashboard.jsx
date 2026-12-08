@@ -10,7 +10,7 @@ import { useUser } from "@/context/AuthContext"
 import { useContainers } from "@/hooks/useContainers"
 import { useDashboardEditor } from "@/hooks/useDashboardEditor"
 import { useDashboardListingDrafts } from "@/hooks/useDashboardListingDrafts"
-import { isListingView } from "@/lib/dashboardSettings"
+import { hasFilterDraft } from "@/lib/dashboardSettings"
 import { InvalidDashboardLayout, MAX_CONTAINERS_PER_USER, planDashboardGesture } from "@/lib/dashboardLayout"
 
 function DashboardConfirmation({ title, description, onClose, action, onConfirm }) {
@@ -187,7 +187,7 @@ function Home() {
             {dialog?.kind === "settings" && (
                 <ContainerSettingsDialog item={dialog.item} working={editor.working} onClose={closeDialog}
                     onSave={editor.settings} onDirty={setSettingsDirty}
-                    listingDrafts={isListingView(dialog.item.view) ? listingDrafts : undefined}
+                    listingDrafts={hasFilterDraft(dialog.item.view) ? listingDrafts : undefined}
                     trigger={() => dialog.trigger.isConnected ? dialog.trigger : toolbarButton.current} />
             )}
             {cancelReview && (

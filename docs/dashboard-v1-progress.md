@@ -309,3 +309,46 @@ A single-view container opens one saved note, file, form, or event through the e
 
 - Item and summary failures expose independent retry controls. Session teardown aborts pending requests. A late response for a previous selection cannot replace the current item.
 - Notes display an existing description if the item response supplies one. The current note response has no description field. CP8 uses the existing API and database schema.
+
+### Verification
+
+- All 118 frontend regression tests passed, including 19 headless Chromium tests. Lint and the production build passed. Vite reported its existing chunk-size warning for a bundle over 500 kB.
+- Chromium coverage checks all four item types and tile sizes, width-driven presentation changes, both themes, tag contrast, and keyboard opening. It also checks metadata-only file and form reads, form completion and reset, and expiry of the next event occurrence. [Single-view presentation test](../frontend/tests/reliabilityBrowser.test.js#L1302)
+- The settings and deletion test covers Save and Cancel, item replacement during a pending read, a fresh modal draft, and layout preservation after deletion. [Single-view lifecycle test](../frontend/tests/reliabilityBrowser.test.js#L1487)
+- Visual review for the maintainer. Compare the compact initials, icons, and gear spacing with the mockup. On an expanded tile, compare the title and summary spacing using a long title in both themes. [Single-view design](design/dashboard/single-view.png)
+
+## CP9 — Monthly event calendars
+
+### Overview
+
+Calendar containers display a Monday-first month in the browser's local timezone. Each container retains its month, selected date, and filter draft across layout breakpoints. Compact tiles show event dots and wider, taller tiles can show truncated titles. The day dialog lists every occurrence, including those represented by the overflow count. The centered Add event button opens the existing editor with editable filter tags and, when eligible, the selected date.
+
+### Files and entry points
+
+| File | Important functions and callers |
+|---|---|
+| [DashboardCalendar.jsx](../frontend/src/components/dashboard/DashboardCalendar.jsx), [DashboardGrid.jsx](../frontend/src/components/dashboard/DashboardGrid.jsx) | `DashboardCalendar()` renders the navigation, calendar, and day dialog. `DashboardGrid()` keeps it mounted while the display slot moves between layouts. |
+| [useDashboardCalendar.js](../frontend/src/hooks/useDashboardCalendar.js), [dashboardCalendar.js](../frontend/src/lib/dashboardCalendar.js) | The hook scopes the query to the session, month, timezone, and filters. `calendarMonth()` calculates the UTC bounds of local days. `groupCalendarOccurrences()` places server results on the days they overlap. |
+| [occurrencePages.js](../frontend/src/lib/occurrencePages.js), [eventsApi.js](../frontend/src/api/eventsApi.js) | `loadOccurrenceWindows()` reads cursor pages, applies the request limit, and splits dense ranges. The fetch client passes the calendar tag filters with each page. Reminders use the same traversal with their existing start-only rule. |
+| [dashboardSettings.js](../frontend/src/lib/dashboardSettings.js), [accountQueries.js](../frontend/src/lib/accountQueries.js), [EventCreateModal.jsx](../frontend/src/components/events/EventCreateModal.jsx) | The calendar shares settings drafts and mutation refreshes with other views. The create modal accepts editable tag and date defaults. |
+
+### Execution flow
+
+1. Month or filter changes calculate a new query key. The frontend converts the month’s local start and end to UTC and requests occurrences. The backend applies filters, recurrence rules, and exclusions.
+2. The loader follows each cursor in order and publishes a complete result. Density errors can split a window at a local day boundary. Each child window starts at its first page, and duplicate occurrences are identified by event ID and UTC start.
+3. The calendar groups duration events on intersecting days and point events on their local start date. A duration ending at midnight occupies the preceding day. The day dialog opens an existing event through the shared modal; the footer opens the existing create form.
+4. Toolbar and Settings changes use the same draft. Save uses the container settings endpoint and Cancel restores the saved filters. Deleting the last filter tag resets matching to `null`.
+5. A mutation cancels any in-flight calendar load before refreshing Library queries. This refresh also updates relevant single-view tiles. Query and session cancellation discard responses for views or accounts that are no longer active.
+
+### Configuration and recovery
+
+- Each month load permits **100 occurrence requests**, including failed requests and all child-window pages. A completed 100th request can publish the month. When another request would be needed, the calendar shows an error and Retry starts a fresh load. Partial results are discarded.
+- The calendar shows titles when its scroll area is at least 560 px wide and each week has at least 56 px of height. Days have a 34 px minimum height, so all six weeks remain reachable by scrolling. If a local day still exceeds the server's occurrence limits, the user can retry or narrow the filters.
+- The calendar uses the existing API and database schema. Events retain their own recurrence timezone on the server. Calendar dates and displayed times use the browser’s local timezone.
+
+### Verification
+
+- All 127 frontend regression tests passed, including 21 headless Chromium tests. Lint and the production build passed. Vite reported its existing chunk-size warning for a bundle over 500 kB.
+- Unit coverage checks 4–6 week months, year boundaries, DST, overlap and midnight rules, cursor errors, and aborts. It also checks that split windows share the 100-request budget and that a mutation restarts a pending calendar read. [Calendar tests](../frontend/tests/dashboardCalendar.test.js)
+- Chromium coverage checks independent calendars, paging, filter Save and Cancel, deleted tags, display modes, themes, day-dialog focus, creation defaults, and refresh after event edits. The request-limit test verifies the error, absence of partial results, and Retry from the first page. [Calendar interaction test](../frontend/tests/reliabilityBrowser.test.js#L1568) [Request-limit test](../frontend/tests/reliabilityBrowser.test.js#L1822)
+- Visual review for the maintainer. Compare the minimum tile and an expanded six-week month against the mockup in both themes, including the current-week highlight, overflow count, and centered footer. [Calendar design](design/dashboard/calendar-view.png)

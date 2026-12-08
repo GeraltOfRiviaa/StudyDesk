@@ -9,7 +9,7 @@ import {
     changeDraft, dashboardDraft, dismissLayoutConflict, draftConflicts, draftItems, layoutBatch, rebaseDashboardDraft,
 } from "@/lib/dashboardDraft"
 import { MAX_CONTAINERS_PER_USER, sameRectangle } from "@/lib/dashboardLayout"
-import { containerSettings, isListingView, settingsConflict, settingsMatch, settingsPatch, withoutUnavailableTags } from "@/lib/dashboardSettings"
+import { containerSettings, hasFilterDraft, settingsConflict, settingsMatch, settingsPatch, withoutUnavailableTags } from "@/lib/dashboardSettings"
 import { toast } from "@/lib/toast"
 
 function savedBatch(snapshot, batch) {
@@ -228,7 +228,7 @@ export function useDashboardEditor(session, snapshot) {
                 desired = withoutUnavailableTags(desired, unavailable)
                 patch = settingsPatch(item.view, base, desired)
             }
-            if (isListingView(item.view) && "filter_tags" in patch) {
+            if (hasFilterDraft(item.view) && "filter_tags" in patch) {
                 try {
                     await verifyTags()
                 } catch {
@@ -256,7 +256,7 @@ export function useDashboardEditor(session, snapshot) {
             } catch (error) {
                 signal.throwIfAborted()
                 const failure = await containerFailure(error)
-                if (isListingView(item.view) && dispatched && failure.status === 400 && failure.detail === "Invalid tag ids") {
+                if (hasFilterDraft(item.view) && dispatched && failure.status === 400 && failure.detail === "Invalid tag ids") {
                     // The owner-scoped PATCH can reject a deletion that raced with preflight.
                     await verifyTags().catch(() => null)
                     const latest = await read().catch(() => null)
