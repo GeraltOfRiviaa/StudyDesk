@@ -76,6 +76,29 @@ For a direct backend launch, provision an existing absolute storage directory ou
 
 The Files API starts serving requests after startup reconciliation checks the MongoDB and uploads pair. Use one Linux Docker API worker with exclusive write access to the managed volume. Stop the API before replacing or restoring the paired database and volume. Restore both from the same coordinated backup. Matching collection UUIDs establish identity only. Allow RAM for the API, the incoming upload spools, and up to `FILE_VALIDATION_CONCURRENCY` validation processes. Multipart requests have a hard 11 MiB limit including the file and envelope.
 
+#### Migrate ownership of an existing local uploads volume
+
+The [backend image](backend/Dockerfile) runs as UID/GID `10001:10001`. An older Docker uploads volume can keep its previous ownership after an image rebuild. If the API reports that `/data/uploads` is unwritable, migrate the existing named volume in place.
+
+Stop Compose Watch first and use the same Compose project that owns the existing volume. Run these commands from the repository root in PowerShell.
+
+```powershell
+$apiContainer = docker compose -f docker-compose.dev.yml ps -a -q api
+if ($LASTEXITCODE -ne 0 -or -not $apiContainer) { throw 'Existing API container not found' }
+$uploadsMount = (docker inspect --format '{{json .Mounts}}' $apiContainer | ConvertFrom-Json) |
+    Where-Object { $_.Destination -eq '/data/uploads' -and $_.Type -eq 'volume' }
+if (-not $uploadsMount) { throw 'Existing uploads volume is not mounted at /data/uploads' }
+$uploadsMount.Name
+
+docker compose -f docker-compose.dev.yml stop api
+if ($LASTEXITCODE -ne 0) { throw 'Could not stop the API' }
+docker compose -f docker-compose.dev.yml run --rm --no-deps --user 0:0 --entrypoint chown api -hR 10001:10001 /data/uploads
+if ($LASTEXITCODE -ne 0) { throw 'Uploads volume ownership migration failed' }
+docker compose -f docker-compose.dev.yml up -d api
+```
+
+The one-off container mounts the same uploads volume and runs `chown` as root. The `-hR` flags update ownership recursively without following symlinks. After the ordinary API starts, check `docker compose -f docker-compose.dev.yml logs --tail 50 api` for successful startup reconciliation. Download an existing file and upload a small test file to verify both read and write access.
+
 ### Files API
 
 Files V1 supports uploads, previews, downloads, title and tag edits, links, and deletion. It currently supports PDF, PNG, and JPEG. Binary replacement, public sharing, additional formats, antivirus scanning, and multi-process operation are outside V1.
@@ -146,14 +169,9 @@ Kubelet calls `/health/live` and `/health/ready` on the API Pod. Startup allows 
 
 #### HTTPS Ingress and upload verification
 
-The school's wildcard DNS covers `studydesk.kube.sspu-opava.cz`. The [Ingress](deploy/kubernetes/ingress.yaml) uses class `nginx` and asks cert-manager to issue a certificate via `letsencrypt-prod` and store it in `studydesk.kube.sspu-opava.cz-tls`. Use the draft's community ingress-nginx annotations for the initial rollout. The live checks below establish whether the school Ingress accepts uploads at StudyDesk's file limit. [Cert-manager Ingress configuration](https://cert-manager.io/docs/usage/ingress/)
+The school's wildcard DNS covers `studydesk.kube.sspu-opava.cz`. The [Ingress](deploy/kubernetes/ingress.yaml) uses class `nginx` and asks cert-manager to issue a certificate via `letsencrypt-prod` and store it in `studydesk.kube.sspu-opava.cz-tls`. [Cert-manager Ingress configuration](https://cert-manager.io/docs/usage/ingress/)
 
-| Ingress controller | 11 MiB request body cap | HTTP-to-HTTPS redirect |
-| --- | --- | --- |
-| Community ingress-nginx | `nginx.ingress.kubernetes.io/proxy-body-size: "11m"` | `nginx.ingress.kubernetes.io/ssl-redirect: "true"` |
-| F5 NGINX Ingress Controller | `nginx.org/client-max-body-size: "11m"` | `nginx.org/ssl-redirect: "true"` |
-
-Use the matching annotation pair if the school identifies the controller and the live checks show a setting needs to change. The IngressClass lookup is optional. [Community ingress-nginx annotations](https://kubernetes.github.io/ingress-nginx/user-guide/nginx-configuration/annotations/#custom-max-body-size) · [F5 NGINX annotations](https://docs.f5.com/nginx-ingress-controller/configuration/ingress-resources/advanced-configuration-with-annotations/)
+The operator verified uploads through the F5 Ingress using `nginx.org/client-max-body-size: "11m"`. The cap allows the full multipart request, including the file and form overhead. The same Ingress uses `nginx.org/ssl-redirect: "true"` for HTTP-to-HTTPS redirects. [F5 NGINX annotations](https://docs.f5.com/nginx-ingress-controller/configuration/ingress-resources/advanced-configuration-with-annotations/)
 
 1. After deployment, open `https://studydesk.kube.sspu-opava.cz` and verify the browser trusts the certificate for that hostname. Use the first command below to check that HTTP redirects to the HTTPS address. The second command should return `307` with `Location: /api/files/?limit=1`, which preserves the HTTPS origin, `/api` prefix, and query string when the browser follows it.
 
@@ -178,6 +196,8 @@ If the build or smoke test fails, fix the failing step before starting a new run
 ### Network isolation and proxy trust (CP4)
 
 Apply the [NetworkPolicies](deploy/kubernetes/network-policies.yaml) separately from the workload bundle. They allow the frontend Pods to reach FastAPI on TCP 8000 and the API Pods to reach MongoDB on TCP 27017. The source labels identify Pods in the same namespace. The policies leave the frontend's incoming traffic and workload egress as configured. Pod labels continue to match when addresses change. Keep control of workload labels and Pod creation in the namespace, and verify enforcement by the cluster network plugin. Kubernetes permits traffic from a Pod's own node, including kubelet probes. [Kubernetes NetworkPolicies](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
+
+The operator confirmed both NetworkPolicies passed live verification in `studydesk`. The frontend could reach FastAPI and FastAPI could reach MongoDB. The temporary test Pod could not reach either protected destination after the policies were applied. Repeat the checks below after changing a selector or adding an allowed client.
 
 #### Apply and verify each policy
 
