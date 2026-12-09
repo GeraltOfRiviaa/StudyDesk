@@ -1,0 +1,26 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: studydesk
+  namespace: studydesk
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "11m"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - studydesk.kube.sspu-opava.cz
+      secretName: studydesk.kube.sspu-opava.cz-tls
+  rules:
+    - host: studydesk.kube.sspu-opava.cz
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  number: 8080

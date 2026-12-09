@@ -83,7 +83,7 @@ spec:
                   name: studydesk
                   key: JWT_SECRET
             - name: FRONTEND_ORIGINS
-              value: https://studydesk.example.invalid
+              value: https://studydesk.kube.sspu-opava.cz
             - name: AUTH_COOKIE_SECURE
               value: "true"
             - name: FORWARDED_ALLOW_IPS
