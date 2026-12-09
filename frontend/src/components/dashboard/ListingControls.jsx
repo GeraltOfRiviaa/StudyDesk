@@ -1,7 +1,9 @@
-import { Check, X } from "lucide-react"
+import { createPortal } from "react-dom"
+import { Check, Plus, X } from "lucide-react"
 import { FilterButton } from "@/components/buttons/FilterButton"
 import { Search } from "@/components/searches/Search"
 import { Button } from "@/components/ui/button"
+import { useItemModal } from "@/context/ItemsModalContext"
 
 export function ListingToolbar({ title, listing, children }) {
     const { draft, disabled } = listing
@@ -18,25 +20,36 @@ export function ListingToolbar({ title, listing, children }) {
     )
 }
 
-export function ListingDraftActions({ listing, children }) {
+export function ListingAddButton({ item, slot, disabled, initialTagIds, getInitialDate }) {
+    const { openItem } = useItemModal()
+    if (!slot) return null
+    // Render in the tile header while the listing retains its filter and calendar state.
+    return createPortal(
+        <Button type="button" size="icon-sm" disabled={disabled}
+            aria-label={`Add ${item.view === "calendar" ? "event" : "item"} to ${item.title}`}
+            onClick={() => openItem(item.type, null, "create", { initialTagIds, initialDate: getInitialDate?.() })}>
+            <Plus aria-hidden="true" />
+        </Button>,
+        slot,
+    )
+}
+
+export function ListingFooter({ listing, status }) {
     const { dirty, unresolved, working, cancel, save } = listing
     const active = dirty || unresolved
     const label = unresolved ? "Check settings" : "Save filters"
-    if (!active && !children) return null
+    if (!active && !status) return null
     return (
-        <div className={children ? "grid w-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1"
-            : "flex shrink-0 gap-1"}>
-            {active && <Button type="button" size="xs" variant="outline" aria-label="Cancel" disabled={working} onClick={cancel}
-                className={children ? "col-start-1 row-start-1 justify-self-start" : undefined}>
+        <footer data-dashboard-listing-footer className="@container/listing-footer flex min-h-7 shrink-0 items-center gap-1 px-2 py-0.5">
+            <div className="min-w-0 flex-1">{status}</div>
+            {active && <Button type="button" size="xs" variant="outline" aria-label="Cancel" disabled={working} onClick={cancel}>
                 <X aria-hidden="true" className="@min-[254px]/listing-footer:hidden" />
                 <span className="hidden @min-[254px]/listing-footer:inline">Cancel</span>
             </Button>}
-            {children}
-            {active && <Button type="button" size="xs" aria-label={label} disabled={working} onClick={save}
-                className={children ? "col-start-3 row-start-1 justify-self-end" : undefined}>
+            {active && <Button type="button" size="xs" aria-label={label} disabled={working} onClick={save}>
                 <Check aria-hidden="true" className="@min-[254px]/listing-footer:hidden" />
                 <span className="hidden @min-[254px]/listing-footer:inline">{label}</span>
             </Button>}
-        </div>
+        </footer>
     )
 }

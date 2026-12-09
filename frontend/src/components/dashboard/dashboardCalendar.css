@@ -1,15 +1,37 @@
+@container tile (width < 384px) {
+    .dashboard-calendar-navigation {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .dashboard-calendar-pickers {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .dashboard-calendar-navigation-actions {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .dashboard-calendar-pickers > button,
+    .dashboard-calendar-navigation-actions > button {
+        width: 100%;
+        min-width: 0;
+    }
+}
+
 .dashboard-calendar-scroll {
     container: dashboard-calendar / size;
 }
 
 .dashboard-calendar-scroll > [data-slot="calendar"],
 .dashboard-calendar-error {
-    /* Size the six rows from the viewport, including while a new month is loading. */
-    --calendar-day-height: max(40px, (100cqh - 68px) / 6);
+    /* Fit the month's actual weeks after the weekday header and each row's cell padding. */
+    --calendar-day-height: max(40px, (100cqh - 24px) / var(--calendar-weeks) - 4px);
 }
 
 .dashboard-calendar-week {
-    /* Padding weeks have no day buttons, so their height belongs on the row. */
     height: calc(var(--calendar-day-height) + 4px);
 }
 
@@ -60,5 +82,5 @@
 }
 
 .dashboard-calendar-error {
-    min-height: calc(24px + 6 * (var(--calendar-day-height) + 4px));
+    min-height: calc(24px + var(--calendar-weeks) * (var(--calendar-day-height) + 4px));
 }

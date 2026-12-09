@@ -11,9 +11,9 @@ import { refreshAccountQueries } from "@/lib/accountQueries"
 
 import { useDashboardListing } from "@/hooks/useDashboardListing"
 import { useDashboardListingHost } from "@/hooks/useDashboardListingHost"
-import { ListingToolbar, ListingDraftActions } from "./ListingControls"
+import { ListingAddButton, ListingFooter, ListingToolbar } from "./ListingControls"
 
-export function DashboardTable({ item, slot, listingDrafts, working }) {
+export function DashboardTable({ item, slot, headerSlot, listingDrafts, working }) {
     const { session } = useUser()
     const queryClient = useQueryClient()
     const listing = useDashboardListing(item, slot, listingDrafts, working)
@@ -25,6 +25,7 @@ export function DashboardTable({ item, slot, listingDrafts, working }) {
 
     return createPortal(
         <>
+            <ListingAddButton item={item} slot={headerSlot} disabled={working} initialTagIds={draft.filter_tags} />
             <ListingToolbar title={item.title} listing={listing}>
                 <BulkActionsButton size="sm" compact itemsMode selected={selection.selected}
                     disabled={working || initialLoading || initialError} onDeleteSettled={async completed => {
@@ -50,12 +51,11 @@ export function DashboardTable({ item, slot, listingDrafts, working }) {
                     {...results} onReload={() => { selection.stopAutoSelect(); sequence.restart() }}
                     onScroll={onScroll} />
             </div>
-            <footer data-dashboard-listing-footer className="@container/listing-footer flex min-h-7 shrink-0 items-center justify-between gap-1 px-2 py-0.5">
-                <span role="status" title={message} className="min-w-0 truncate text-xs text-muted-foreground">
+            <ListingFooter listing={listing} status={
+                <p role="status" title={message} className="truncate text-xs text-muted-foreground">
                     {message || `${selection.selected.length} selected · ${selection.rows.length} loaded`}
-                </span>
-                <ListingDraftActions listing={listing} />
-            </footer>
+                </p>
+            } />
         </>,
         host,
     )

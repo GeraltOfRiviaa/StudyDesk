@@ -20,12 +20,12 @@ const arrows = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowR
 const DashboardCalendar = lazy(() => import("./DashboardCalendar").then(module => ({ default: module.DashboardCalendar })))
 const listingViews = { table: DashboardTable, catalog: DashboardCatalog, calendar: DashboardCalendar }
 
-function ListingSlot({ id, register }) {
+function ListingSlot({ id, part, register }) {
     const ref = useCallback(node => {
-        register(id, node)
-        if (node) return () => register(id, null)
-    }, [id, register])
-    return <div ref={ref} className="h-full" />
+        register(part, id, node)
+        if (node) return () => register(part, id, null)
+    }, [id, part, register])
+    return <div ref={ref} className={part === "body" ? "h-full" : "flex"} />
 }
 
 function placementStyle(rectangle, config, invalid) {
@@ -43,7 +43,7 @@ function placementStyle(rectangle, config, invalid) {
 }
 
 function EditingGrid({ items, width, breakpoint, editing, working, onChange, onRejected, onSettings, onRemove,
-    registerSlot, listingDrafts, titleFor, onRename }) {
+    registerSlot, titleFor, onRename }) {
     const gesture = useRef(null)
     const [reset, setReset] = useState(0)
     const [preview, setPreview] = useState(null)
@@ -207,8 +207,8 @@ function EditingGrid({ items, width, breakpoint, editing, working, onChange, onR
                         onPointerDownCapture={event => captureGesture(event, item)}>
                         <DashboardContainer item={item} breakpoint={breakpoint} editing={editing} disabled={working}
                             titleValue={editing ? titleFor(item) : undefined} onRename={value => onRename(item, value)}
-                            slot={hasFilterDraft(item.view) ? <ListingSlot id={item.id} register={registerSlot} /> : undefined}
-                            initialTagIds={item.view === "table" ? listingDrafts.get(item).draft.filter_tags : undefined}
+                            slot={hasFilterDraft(item.view) ? <ListingSlot id={item.id} part="body" register={registerSlot} /> : undefined}
+                            headerSlot={hasFilterDraft(item.view) ? <ListingSlot id={item.id} part="header" register={registerSlot} /> : undefined}
                             grip={{ onKeyDown: event => handleGripKeys(event, item) }}
                             onSettings={event => onSettings(item, event)} onRemove={event => onRemove(item, event)} />
                     </div>
@@ -226,13 +226,15 @@ function EditingGrid({ items, width, breakpoint, editing, working, onChange, onR
     )
 }
 
-export function DashboardGrid({ width, breakpoint, containerRef, hasItems, ...props }) {
-    const [slots, setSlots] = useState({})
-    const registerSlot = useCallback((id, node) => setSlots(previous => {
-        if (node) return previous[id] === node ? previous : { ...previous, [id]: node }
-        const next = { ...previous }
+export function DashboardGrid({ width, breakpoint, containerRef, hasItems, listingDrafts, ...props }) {
+    const [slots, setSlots] = useState({ body: {}, header: {} })
+    const registerSlot = useCallback((part, id, node) => setSlots(previous => {
+        const current = previous[part]
+        if (node) return current[id] === node ? previous : { ...previous, [part]: { ...current, [id]: node } }
+        if (!current[id]) return previous
+        const next = { ...current }
         delete next[id]
-        return next
+        return { ...previous, [part]: next }
     }), [])
     return (
         <div ref={containerRef} className="relative" data-dashboard-grid={hasItems || undefined} data-breakpoint={breakpoint} data-editing={props.editing || undefined}>
@@ -243,7 +245,8 @@ export function DashboardGrid({ width, breakpoint, containerRef, hasItems, ...pr
                 const Listing = listingViews[item.view]
                 return (
                     <Suspense key={item.id} fallback={null}>
-                        <Listing item={item} slot={slots[item.id]} listingDrafts={props.listingDrafts} working={props.working}
+                        <Listing item={item} slot={slots.body[item.id]} headerSlot={slots.header[item.id]}
+                            listingDrafts={listingDrafts} working={props.working}
                             breakpoint={item.view === "calendar" ? breakpoint : undefined} />
                     </Suspense>
                 )

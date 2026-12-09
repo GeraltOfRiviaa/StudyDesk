@@ -1,16 +1,14 @@
 import { createPortal } from "react-dom"
-import { Plus } from "lucide-react"
 import { LibraryResults } from "@/components/library/LibraryResults"
 import { ListingTagBadges } from "@/components/library/ListingTagBadges"
-import { Button } from "@/components/ui/button"
 import { useItemModal } from "@/context/ItemsModalContext"
 import { useDashboardListing } from "@/hooks/useDashboardListing"
 import { useDashboardListingHost } from "@/hooks/useDashboardListingHost"
 import { useTagLookup } from "@/hooks/useTagLookup"
 import { ITEM_TYPES } from "@/lib/itemTypes"
-import { ListingDraftActions, ListingToolbar } from "./ListingControls"
+import { ListingAddButton, ListingFooter, ListingToolbar } from "./ListingControls"
 
-export function DashboardCatalog({ item, slot, listingDrafts, working }) {
+export function DashboardCatalog({ item, slot, headerSlot, listingDrafts, working }) {
     const listing = useDashboardListing(item, slot, listingDrafts, working)
     const { query, sequence, results, draft, message } = listing
     const { host, onScroll } = useDashboardListingHost(slot, sequence.id, true)
@@ -20,6 +18,7 @@ export function DashboardCatalog({ item, slot, listingDrafts, working }) {
 
     return createPortal(
         <>
+            <ListingAddButton item={item} slot={headerSlot} disabled={listing.disabled} initialTagIds={draft.filter_tags} />
             <ListingToolbar title={item.title} listing={listing} />
             <LibraryResults key={sequence.id} itemsMode query={query} rows={query.items} {...results}
                 onReload={sequence.restart} onScroll={onScroll} catalogCards={
@@ -46,16 +45,9 @@ export function DashboardCatalog({ item, slot, listingDrafts, working }) {
                         })}
                     </div>
                 } />
-            <footer data-dashboard-listing-footer className="@container/listing-footer shrink-0 border-t px-2 py-1">
-                {message && <p role="status" title={message} className="truncate text-center text-xs text-muted-foreground">{message}</p>}
-                <ListingDraftActions listing={listing}>
-                    <Button type="button" size="icon-sm" className="col-start-2 row-start-1" disabled={listing.disabled}
-                        aria-label={`Add item to ${item.title}`}
-                        onClick={() => openItem(item.type, null, "create", { initialTagIds: draft.filter_tags })}>
-                        <Plus aria-hidden="true" />
-                    </Button>
-                </ListingDraftActions>
-            </footer>
+            <ListingFooter listing={listing} status={message && (
+                <p role="status" title={message} className="truncate text-xs text-muted-foreground">{message}</p>
+            )} />
         </>,
         host,
     )

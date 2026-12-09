@@ -114,7 +114,7 @@
     --dashboard-resize-target: 40px;
 }
 
-/* Keep the resize target clear and the footer's Add button centered. */
+/* Keep the footer actions clear of the resize target. */
 [data-dashboard-grid][data-editing] [data-dashboard-listing-footer] {
     padding-inline: var(--dashboard-resize-target);
 }
