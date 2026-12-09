@@ -53,8 +53,7 @@ function Home() {
     const dock = useCallback(node => {
         const area = node?.closest("[data-dashboard-scroll]")
         if (!node || !area) return
-        // The dock is in flow at the end of the grid. Scroll padding also
-        // keeps focused controls clear of the dock while it is stuck.
+        // Reserve room for the dock below the grid and when scrolling to focused controls.
         const measure = () => {
             const height = `${node.offsetHeight}px`
             area.style.setProperty("--dashboard-dock-height", height)
@@ -237,7 +236,7 @@ function Home() {
                         )}
                         <div role="group" aria-label="Dashboard editing controls"
                             title={editor.editing && atCapacity ? "Your Dashboard has reached its 30-container limit." : undefined}
-                            className="flex w-fit max-w-full flex-wrap gap-1.5 p-[calc(0.375rem_+_1px)]">
+                            className="flex w-fit max-w-full flex-wrap justify-start gap-1.5">
                             {editor.editing && atCapacity && (
                                 <span id="dashboard-capacity" className="sr-only">Your Dashboard has reached its 30-container limit.</span>
                             )}
@@ -259,7 +258,7 @@ function Home() {
                                     </Button>
                                 </>
                             ) : (
-                                <Button type="button" variant="outline" size="icon-sm" ref={pencilButton}
+                                <Button type="button" variant="default" size="icon-lg" ref={pencilButton}
                                     aria-label="Edit dashboard" title="Edit dashboard" onClick={beginEditing}
                                     disabled={editor.working || !!dialog}>
                                     <Pencil aria-hidden="true" />

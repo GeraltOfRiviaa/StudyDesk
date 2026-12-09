@@ -808,13 +808,16 @@ test("Dashboard floating controls keep the last tile reachable and the native gu
             const header = document.querySelector("header")
             const grid = document.querySelector("[data-dashboard-grid]")
             const dock = document.querySelector(".dashboard-dock")
+            const button = dock?.querySelector('[aria-label="Dashboard editing controls"] button:last-of-type')
             const last = document.querySelector('[data-container-id="' + id + '"]')
-            if (!area || !grid || !dock || !last) return null
+            if (!area || !grid || !button || !last) return null
             const a = area.getBoundingClientRect()
             const g = grid.getBoundingClientRect()
             const d = dock.getBoundingClientRect()
-            return { left: a.left, right: a.right, top: a.top, bottom: a.bottom, headerBottom: header.getBoundingClientRect().bottom,
-                leftSpace: g.left - a.left, rightSpace: a.right - g.right, dockLeft: d.left, dockTop: d.top, dockBottom: d.bottom,
+            const h = header.getBoundingClientRect()
+            return { left: a.left, right: a.right, top: a.top, bottom: a.bottom, headerBottom: h.bottom, headerRight: h.right,
+                leftSpace: g.left - a.left, rightSpace: a.right - g.right, buttonRight: button.getBoundingClientRect().right,
+                dockTop: d.top, dockBottom: d.bottom,
                 lastBottom: last.getBoundingClientRect().bottom, gridWidth: g.width, overflow: area.scrollHeight > area.clientHeight,
                 outerWidth: document.documentElement.scrollWidth, pageWidth: window.innerWidth, scrollWidth: area.scrollWidth,
                 clientWidth: area.clientWidth, gutter: getComputedStyle(area).scrollbarGutter }
@@ -841,7 +844,7 @@ test("Dashboard floating controls keep the last tile reachable and the native gu
             assert.equal(before.left, 0)
             assert.equal(before.gutter, "stable both-edges")
             assert.ok(Math.abs(before.leftSpace - before.rightSpace) <= 1)
-            assert.ok(Math.abs(before.leftSpace - before.dockLeft) <= 1)
+            assert.ok(Math.abs(before.buttonRight - before.headerRight) <= 1)
             assert.equal(before.outerWidth, before.pageWidth)
             assert.equal(before.scrollWidth, before.clientWidth)
             assert.ok(await evaluate(() => {
@@ -858,10 +861,11 @@ test("Dashboard floating controls keep the last tile reachable and the native gu
                 const area = document.querySelector("[data-dashboard-scroll]")
                 area.scrollTop = area.scrollHeight
             })
-            await waitFor(async () => {
+            const editing = await waitFor(async () => {
                 const result = await measure()
-                return result.dockBottom <= 800 && result.lastBottom < result.dockTop
+                return result.dockBottom <= 800 && result.lastBottom < result.dockTop ? result : null
             }, "last tile clears the floating controls")
+            assert.ok(Math.abs(editing.buttonRight - editing.headerRight) <= 1)
             assert.ok(await evaluate(() => {
                 const area = document.querySelector("[data-dashboard-scroll]")
                 const before = area.scrollTop
@@ -881,6 +885,7 @@ test("Dashboard floating controls keep the last tile reachable and the native gu
                 return result.bottom === 1300 && !result.overflow ? result : null
             }, "scrollbar-free layout")
             assert.equal(tall.gridWidth, before.gridWidth)
+            assert.ok(Math.abs(tall.buttonRight - tall.headerRight) <= 1)
         }
         await ui.click("Toggle theme", "header button")
         await ui.click("Light", '[role="menuitem"]')

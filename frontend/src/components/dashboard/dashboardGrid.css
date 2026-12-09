@@ -164,21 +164,26 @@
     padding: var(--dashboard-inset) var(--dashboard-inset) var(--dashboard-dock-inset);
 }
 
+.dashboard-scroll-content:has(.dashboard-dock) {
+    /* Reserve space for the fixed dock so the last tile can scroll clear of it. */
+    padding-block-end: calc(var(--dashboard-dock-inset) + var(--dashboard-dock-height, 0px) + var(--dashboard-inset));
+}
+
 .dashboard-scroll-body {
     flex: 1;
     min-inline-size: 0;
 }
 
 .dashboard-dock {
-    position: sticky;
+    /* Use the same viewport inset as the app header, outside the scroll gutters. */
+    position: fixed;
     inset-block-end: var(--dashboard-dock-inset);
+    inset-inline-end: var(--dashboard-inset);
     z-index: 4;
     display: grid;
-    justify-items: start;
+    justify-items: end;
     gap: 0.375rem;
-    align-self: flex-start;
-    max-inline-size: min(100%, 26rem);
-    margin-block-start: var(--dashboard-inset);
+    max-inline-size: min(calc(100% - 2 * var(--dashboard-inset)), 26rem);
     pointer-events: none;
 }
 
