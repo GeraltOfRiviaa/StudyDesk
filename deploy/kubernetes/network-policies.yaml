@@ -1,0 +1,46 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: studydesk-api-ingress
+  namespace: studydesk
+  labels:
+    app.kubernetes.io/part-of: studydesk
+    app.kubernetes.io/component: api
+spec:
+  podSelector:
+    matchLabels:
+      app: studydesk-api
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: studydesk-web
+      ports:
+        - protocol: TCP
+          port: 8000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: studydesk-mongodb-ingress
+  namespace: studydesk
+  labels:
+    app.kubernetes.io/part-of: studydesk
+    app.kubernetes.io/component: mongodb
+spec:
+  # Match the MongoDB StatefulSet's Pod label used by the Rancher Service.
+  podSelector:
+    matchLabels:
+      workload.user.cattle.io/workloadselector: apps.statefulset-studydesk-mongodb
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: studydesk-api
+      ports:
+        - protocol: TCP
+          port: 27017

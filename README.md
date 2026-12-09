@@ -175,6 +175,175 @@ The workflow uses GitHub’s built-in `GITHUB_TOKEN` and labels both images with
 
 If the build or smoke test fails, fix the failing step before starting a new run. If publishing fails or a digest is missing, check the run logs and both package tags in GHCR. A push can finish even if the digest lookup fails. After fixing the cause, use **Re-run all jobs** on the original run to rebuild, verify, and publish both images with the original commit and tag. The rerun can replace a tag from the partial publish. Use the two digests from the completed run.
 
+### Network isolation and proxy trust (CP4)
+
+Apply the [NetworkPolicies](deploy/kubernetes/network-policies.yaml) separately from the workload bundle. They allow the frontend Pods to reach FastAPI on TCP 8000 and the API Pods to reach MongoDB on TCP 27017. The source labels identify Pods in the same namespace. The policies leave the frontend's incoming traffic and workload egress as configured. Pod labels continue to match when addresses change. Keep control of workload labels and Pod creation in the namespace, and verify enforcement by the cluster network plugin. Kubernetes permits traffic from a Pod's own node, including kubelet probes. [Kubernetes NetworkPolicies](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
+
+#### Apply and verify each policy
+
+1. In Rancher or with the commands below, confirm that the MongoDB Service selector and StatefulSet Pod template both use `workload.user.cattle.io/workloadselector=apps.statefulset-studydesk-mongodb`. Check that the selected Pods are the MongoDB Service endpoints. Check the same mapping for the `api` Service and its StatefulSet.
+
+   ```powershell
+   kubectl -n studydesk get svc mongodb -o 'jsonpath={.spec.selector}'
+   kubectl -n studydesk get statefulset mongodb -o 'jsonpath={.spec.template.metadata.labels}'
+   kubectl -n studydesk get endpointslice -l 'kubernetes.io/service-name=mongodb' -o wide
+   kubectl -n studydesk get endpointslice -l 'kubernetes.io/service-name=api' -o wide
+   ```
+
+2. Before applying the MongoDB policy, open **Execute Shell** on the MongoDB container in Rancher. Connect to `127.0.0.1:27017` with `mongosh --host 127.0.0.1 --port 27017` and your existing authentication and TLS options. Use an interactive password prompt when the server requires a password. Run `db.adminCommand({ ping: 1 })` and confirm it returns `ok: 1`. Execute Shell opens a process inside the Pod, and a loopback connection keeps administration independent of the Service policy. Repeat this check after applying the MongoDB policy.
+
+3. Before applying either policy, start a temporary Pod without the frontend or API label. Run the same connectivity check before and after each policy. Check each Service and each selected Pod IP from step 1. `Check-Cp4Port` prints exit code `0` for a successful TCP connection. A timeout or rejected connection after an established baseline indicates the path was blocked. A DNS error or an unavailable destination makes the result inconclusive.
+
+   ```powershell
+   kubectl -n studydesk run cp4-netcheck --restart=Never --image=python:3.12-slim --command -- sleep 900
+   kubectl -n studydesk wait --for=condition=Ready pod/cp4-netcheck --timeout=90s
+
+   function Check-Cp4Port($address, $port) {
+       kubectl -n studydesk exec cp4-netcheck -- python -c 'import socket, sys; socket.create_connection((sys.argv[1], int(sys.argv[2])), 3).close()' $address $port
+       '{0}:{1} exit {2}' -f $address, $port, $LASTEXITCODE
+   }
+   Check-Cp4Port api 8000
+   Check-Cp4Port mongodb 27017
+   ```
+
+   Also call `Check-Cp4Port` with each current backend Pod IP on port `8000` and each MongoDB Pod IP on port `27017`. Use the current addresses from the EndpointSlices when repeating the check. The temporary Pod's labels must stay outside the live Service selectors.
+
+4. Apply the API policy first. The temporary Pod should lose access to the API while the real frontend still gets `204` from the liveness endpoint. Verify the API Pod stays ready.
+
+   ```powershell
+   kubectl -n studydesk apply -f deploy/kubernetes/network-policies.yaml -l 'app.kubernetes.io/component=api'
+   kubectl -n studydesk exec deployment/web -c web -- wget -S -T 5 -O /dev/null http://api:8000/health/live
+   kubectl -n studydesk wait --for=condition=Ready pod/api-0 --timeout=60s
+   ```
+
+5. Apply the MongoDB policy. Repeat the checks from the temporary Pod to confirm that both protected paths are blocked. Run a fresh MongoDB ping from the API Pod to verify a new connection succeeds, and repeat the Rancher Execute Shell ping inside the MongoDB container.
+
+   ```powershell
+   kubectl -n studydesk apply -f deploy/kubernetes/network-policies.yaml -l 'app.kubernetes.io/component=mongodb'
+   @'
+   import os
+   from pymongo import MongoClient
+   from pymongo.errors import PyMongoError
+
+   try:
+       with MongoClient(os.environ["MONGO_URL"], timeoutMS=3000) as client:
+           client.admin.command("ping")
+   except PyMongoError:
+       raise SystemExit("MongoDB ping failed")
+   print("MongoDB ping OK")
+   '@ | kubectl -n studydesk exec -i api-0 -c api -- python -
+   ```
+
+   Check API readiness again. Follow the [public HTTPS upload checks](#https-ingress-and-upload-verification), including login, upload and download. A PDF preview request with `Range: bytes=0-0` should return `206`.
+
+If an allowed connection or health check fails, delete only the affected policy and recheck the path.
+
+- For the API policy, run `kubectl -n studydesk delete networkpolicy studydesk-api-ingress`.
+- For the MongoDB policy, run `kubectl -n studydesk delete networkpolicy studydesk-mongodb-ingress`.
+- After verification, delete the temporary Pod with `kubectl -n studydesk delete pod cp4-netcheck --ignore-not-found`.
+
+For future backup or monitoring access, give the dedicated workload its own label and add a separate MongoDB ingress peer on TCP 27017. For a client in another namespace, put its `namespaceSelector` and `podSelector` together in the same peer entry so both conditions must match. Give each client a MongoDB account with permissions limited to its job.
+
+#### Investigate forwarded headers without enabling trust
+
+The web proxy clears `X-Forwarded-For` and `X-Forwarded-Proto`. With `FORWARDED_ALLOW_IPS` empty, FastAPI uses the socket peer for the login and registration rate limits, so public requests share the web proxy's bucket. Password changes and account deletions use account-level limits. Keep trust disabled until School Ingress header sanitization is verified and both proxy hops have restricted paths that survive Pod IP changes. Other workloads share the cluster Pod CIDRs and can reach the web Service directly under the current policies. An observed forwarded value is evidence about the tested request only. [Uvicorn proxy configuration](https://github.com/Kludex/uvicorn/blob/main/docs/deployment/index.md)
+
+For a short diagnostic window, the commands below mount a temporary copy of the running NGINX configuration. Confirm the web Deployment has no existing mount at `/etc/nginx/conf.d/default.conf`. The conditional log includes only anonymous `GET /api/auth/user` requests carrying the random probe token. It records the peer and forwarding headers as escaped JSON while leaving the HTTP response and normal routing in place. Keep the token and probe logs private. [NGINX conditional access logging](https://nginx.org/en/docs/http/ngx_http_log_module.html)
+
+```powershell
+$cp4Token = python -c 'import secrets; print(secrets.token_hex(32))'
+if ($LASTEXITCODE -ne 0 -or $cp4Token -cnotmatch '^[a-f0-9]{64}$') {
+    throw 'Could not generate the temporary probe token'
+}
+$liveConfig = (kubectl -n studydesk exec deployment/web -c web -- cat /etc/nginx/conf.d/default.conf) -join "`n"
+if ($LASTEXITCODE -ne 0 -or -not $liveConfig.StartsWith('server {')) {
+    throw 'Could not read the expected frontend configuration'
+}
+
+$probeLog = @'
+map "$request_method|$uri|$http_x_studydesk_cp4_probe|$http_cookie|$http_authorization" $cp4_observe {
+    default 0;
+    "~^GET[|]/api/auth/user[|]__CP4_TOKEN__[|][|]$" 1;
+}
+log_format cp4_proxy escape=json '{"cp4_case":"$arg_cp4_case","peer":"$remote_addr","xff":"$http_x_forwarded_for","real_ip":"$http_x_real_ip","forwarded":"$http_forwarded","proto":"$http_x_forwarded_proto"}';
+'@
+$probeConfig = $probeLog.Replace('__CP4_TOKEN__', $cp4Token) + "`n" +
+    $liveConfig.Replace('server {', @'
+server {
+    access_log /var/log/nginx/access.log combined;
+    access_log /var/log/nginx/access.log cp4_proxy if=$cp4_observe;
+'@)
+$mountProbe = @'
+spec:
+  template:
+    spec:
+      containers:
+        - name: web
+          volumeMounts:
+            - name: cp4-proxy-probe
+              mountPath: /etc/nginx/conf.d/default.conf
+              subPath: default.conf
+              readOnly: true
+      volumes:
+        - name: cp4-proxy-probe
+          secret:
+            secretName: studydesk-cp4-proxy-probe
+'@
+
+$probeFile = [IO.Path]::GetTempFileName()
+try {
+    [IO.File]::WriteAllText($probeFile, $probeConfig)
+    kubectl -n studydesk create secret generic studydesk-cp4-proxy-probe "--from-file=default.conf=$probeFile"
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create the temporary probe Secret' }
+    [IO.File]::WriteAllText($probeFile, $mountProbe)
+    kubectl -n studydesk patch deployment web --type=strategic --patch-file $probeFile
+    if ($LASTEXITCODE -ne 0) { throw 'Could not mount the probe configuration' }
+    kubectl -n studydesk rollout status deployment/web --timeout=90s
+} finally {
+    Remove-Item -LiteralPath $probeFile
+}
+```
+
+Send these requests from one tester network, then repeat from a second known egress network with distinct case names. Each anonymous request should return `401`. The forged address is a reserved example address. Inspect web logs for the JSON `cp4_case` field and API logs for the same query value. Compare incoming values with the tester's egress IP and check that FastAPI continues to see a frontend Pod as the peer. Keep trust disabled if the probe header is stripped, the peer is ambiguous, or the findings are otherwise inconclusive. Use these read-only requests for the live check to preserve the shared login rate limit.
+
+```powershell
+$probeUrl = 'https://studydesk.kube.sspu-opava.cz/api/auth/user'
+$probeHeader = "X-StudyDesk-CP4-Probe: $cp4Token"
+curl.exe -sS -o NUL -w '%{http_code}\n' -H $probeHeader "${probeUrl}?cp4_case=baseline-a"
+curl.exe -sS -o NUL -w '%{http_code}\n' -H $probeHeader -H 'X-Forwarded-For: 198.51.100.27' -H 'X-Real-IP: 198.51.100.27' -H 'Forwarded: for=198.51.100.27;proto=http' -H 'X-Forwarded-Proto: http' "${probeUrl}?cp4_case=forged-a"
+kubectl -n studydesk logs deployment/web -c web --since=15m | Select-String '"cp4_case"'
+kubectl -n studydesk logs api-0 -c api --since=15m | Select-String 'cp4_case='
+```
+
+Remove the mount before deleting the Secret, even if the diagnostic rollout failed. Wait for the ordinary web Pod to become ready so it uses the NGINX configuration from the image again.
+
+```powershell
+$removeProbe = @'
+spec:
+  template:
+    spec:
+      containers:
+        - name: web
+          volumeMounts:
+            - mountPath: /etc/nginx/conf.d/default.conf
+              $patch: delete
+      volumes:
+        - name: cp4-proxy-probe
+          $patch: delete
+'@
+$probeFile = [IO.Path]::GetTempFileName()
+try {
+    [IO.File]::WriteAllText($probeFile, $removeProbe)
+    kubectl -n studydesk patch deployment web --type=strategic --patch-file $probeFile
+    if ($LASTEXITCODE -ne 0) { throw 'Could not remove the probe mount' }
+    kubectl -n studydesk rollout status deployment/web --timeout=90s
+    if ($LASTEXITCODE -ne 0) { throw 'Check the web rollout before deleting the probe Secret' }
+    kubectl -n studydesk delete secret studydesk-cp4-proxy-probe
+} finally {
+    Remove-Item -LiteralPath $probeFile
+}
+```
+
 ### Backend regression tests
 
 From `backend`, with `requirements.txt` installed, run:
