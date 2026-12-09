@@ -1,0 +1,138 @@
+"""Exercise the local production Compose stack through its published web port."""
+
+import json
+import re
+from http.client import HTTPConnection
+from http.cookiejar import CookieJar
+from pathlib import Path
+from secrets import token_hex
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, Request, build_opener
+
+
+ORIGIN = "http://127.0.0.1:8080"
+PDF = Path(__file__).resolve().parents[1] / "smoke.pdf"
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class Session:
+    def __init__(self):
+        self.opener = build_opener(HTTPCookieProcessor(CookieJar()), NoRedirect())
+
+    def request(self, path, *, status=200, method="GET", body=None, headers=None):
+        request = Request(ORIGIN + path, data=body, headers=headers or {}, method=method)
+        try:
+            response = self.opener.open(request, timeout=100)
+        except HTTPError as error:
+            response = error
+        with response:
+            assert response.status == status, f"{method} {path}: expected {status}, got {response.status}"
+            return response.headers, response.read()
+
+
+def check_routes(session):
+    _, index = session.request("/index.html")
+    asset = re.search(rb'<script[^>]+src="(/assets/[^"]+)"', index)
+    assert asset, "Expected a compiled JavaScript asset in index.html"
+    session.request(asset[1].decode())
+
+    html = {"Accept": "text/html"}
+    form = "/forms/000000000000000000000001"
+    pages = (
+        "/", "/library?sort=updated_at", "/settings/change/password", f"{form}/questions",
+        f"{form}/test", f"{form}/results", f"{form}/results/000000000000000000000002",
+    )
+    for path in pages:
+        headers, body = session.request(path, headers=html)
+        assert headers.get_content_type() == "text/html" and body == index, path
+
+    for path in ("/assets/missing.js", "/api", "/api/health/live", "/api/health/ready"):
+        session.request(path, status=404, headers=html)
+    headers, _ = session.request("/api/no-such-route", status=404, headers=html)
+    assert headers.get_content_type() == "application/json"
+    headers, _ = session.request("/api/files?limit=1", status=307)
+    assert headers["Location"] == "/api/files/?limit=1", headers["Location"]
+    _, schema = session.request("/api/openapi.json")
+    assert json.loads(schema)["servers"][0]["url"] == "/api"
+
+
+def login(session):
+    username = f"smoke_{token_hex(5)}"
+    password = token_hex(16)
+    session.request("/api/auth/register", status=201, method="POST", headers={
+        "Origin": ORIGIN, "Content-Type": "application/json",
+    }, body=json.dumps({"username": username, "email": f"{username}@example.com", "password": password}).encode())
+    headers, _ = session.request("/api/auth/login", method="POST", headers={
+        "Origin": ORIGIN, "Content-Type": "application/x-www-form-urlencoded",
+    }, body=urlencode({"username": username, "password": password}).encode())
+    cookie = headers["Set-Cookie"]
+    assert all(value in cookie for value in ("access_token=", "HttpOnly", "Path=/", "SameSite=lax"))
+    session.request("/api/auth/logout", status=403, method="POST", headers={"Origin": "https://foreign.invalid"})
+    _, body = session.request("/api/auth/user")
+    assert json.loads(body)["username"] == username
+
+
+def upload_pdf(session, pdf):
+    boundary = token_hex(16)
+    body = (
+        f'--{boundary}\r\nContent-Disposition: form-data; name="metadata"\r\n\r\n'
+        f'{{"title":"Production smoke test"}}\r\n--{boundary}\r\n'
+        'Content-Disposition: form-data; name="file"; filename="smoke.pdf"\r\n'
+        'Content-Type: application/pdf\r\n\r\n'
+    ).encode() + pdf + f"\r\n--{boundary}--\r\n".encode()
+    assert len(body) > 1024 * 1024, "The fixture needs to exceed NGINX's default 1 MiB body limit"
+    _, result = session.request("/api/files/", status=201, method="POST", headers={
+        "Origin": ORIGIN, "Content-Type": f"multipart/form-data; boundary={boundary}",
+    }, body=body)
+    return f"/api/files/{json.loads(result)['id']}"
+
+
+def check_file(session, path, pdf):
+    headers, content = session.request(f"{path}/download")
+    assert content == pdf and headers["Content-Disposition"].startswith("attachment")
+
+    preview = f"{path}/preview"
+    Session().request(preview, status=401, headers={"Range": "bytes=0-0"})
+    headers, content = session.request(preview, status=206, headers={"Range": "bytes=0-0"})
+    assert content == pdf[:1] and headers["Content-Range"] == f"bytes 0-0/{len(pdf)}"
+    assert headers["Accept-Ranges"] == "bytes" and headers["Content-Length"] == "1"
+    assert headers.get_content_type() == "application/pdf" and headers["Content-Disposition"].startswith("inline")
+    assert headers["X-Frame-Options"] == "DENY" and "no-store" in headers["Cache-Control"]
+    headers, _ = session.request(preview, status=416, headers={"Range": f"bytes={len(pdf)}-"})
+    assert headers["Content-Range"] == f"bytes */{len(pdf)}"
+    _, content = session.request(preview, headers={"Range": "bytes=0-0", "If-Range": '"unknown"'})
+    assert content == pdf
+
+
+def check_request_limit():
+    # NGINX can reject the declared size before a client has sent the multipart body.
+    connection = HTTPConnection("127.0.0.1", 8080, timeout=5)
+    try:
+        connection.putrequest("POST", "/api/files/")
+        connection.putheader("Content-Type", "multipart/form-data; boundary=smoke")
+        connection.putheader("Content-Length", str(11 * 1024 * 1024 + 1))
+        connection.endheaders()
+        assert connection.getresponse().status == 413
+    finally:
+        connection.close()
+
+
+def main():
+    session = Session()
+    check_routes(session)
+    login(session)
+    pdf = PDF.read_bytes()
+    check_file(session, upload_pdf(session, pdf), pdf)
+    check_request_limit()
+    session.request("/api/auth/logout", method="POST", headers={"Origin": ORIGIN})
+    session.request("/api/auth/user", status=401)
+    print("Production routes, cookie auth, CSRF, uploads, downloads and PDF ranges passed.")
+
+
+if __name__ == "__main__":
+    main()

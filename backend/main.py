@@ -3,10 +3,12 @@ from contextlib import asynccontextmanager, suppress
 from typing import Annotated, Literal
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Depends, Query, Request
+from fastapi import FastAPI, Depends, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from pymongo import timeout as mongo_timeout
+from pymongo.errors import PyMongoError
 
 from core.auth_config import (
     CSRF_REQUEST_HEADER,
@@ -25,7 +27,7 @@ from core.indexes import initialize_indexes
 from core.limiter import AuthLimiter
 from core.pagination import HAS_MORE_HEADER, NEXT_CURSOR_HEADER, InvalidCursor
 from core.search import ItemSort, TagMatch, filtered_list
-from core.storage import verify_storage
+from core.storage import StorageError, inspect_storage_identity, verify_storage
 from database import db
 from models.users import UserPublic
 from models.types import PyObjectId, Title, PaginatedItems, TypesEnum
@@ -113,6 +115,24 @@ async def invalid_cursor_response(_request: Request, _error: InvalidCursor) -> J
     return JSONResponse({"detail": "Invalid cursor"}, status_code=422)
 
 
+async def health_live() -> Response:
+    return Response(status_code=204)
+
+
+async def health_ready(request: Request) -> Response:
+    state = request.app.state
+    try:
+        # Bound the ping and directory lookup without changing application query timeouts.
+        async with asyncio.timeout(2):
+            with mongo_timeout(1):
+                await db.command("ping")
+            # Compare with the startup identity in case the mount disappeared or was replaced.
+            identity = await run_in_threadpool(inspect_storage_identity, state.file_settings.root)
+    except (TimeoutError, PyMongoError, OSError, StorageError):
+        return Response(status_code=503)
+    return Response(status_code=204 if identity == state.file_storage_identity else 503)
+
+
 def create_app() -> FastAPI:
     origins = load_frontend_origins()
     app = FastAPI(lifespan=lifespan, swagger_ui_parameters={"persistAuthorization": True})
@@ -128,6 +148,8 @@ def create_app() -> FastAPI:
     app.include_router(form_responses.router)
     app.include_router(events.router)
     app.include_router(containers.router)
+    app.get("/health/live", status_code=204, include_in_schema=False)(health_live)
+    app.get("/health/ready", status_code=204, include_in_schema=False)(health_ready)
     app.get("/library", response_model=PaginatedItems, response_model_exclude_unset=True)(get_items)
 
     app.middleware("http")(protect_browser_writes)
