@@ -11,6 +11,7 @@ import { ItemModalLayout } from "@/components/items/shared/ItemModalLayout"
 import { ItemRelationsFields } from "@/components/items/shared/ItemRelationsFields"
 import { ItemViewModeSwitch } from "@/components/items/shared/ItemViewModeSwitch"
 import { Button } from "@/components/ui/button"
+import { buttonVariants } from "@/components/ui/button-variants"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
@@ -53,15 +54,16 @@ function FilePreview({ file, content, disabled }) {
                 {canOpen && !isPdf ? (
                     <FileImageViewer url={preview.url} filename={file.filename} onDownload={download} downloading={downloading} disabled={disabled} />
                 ) : canOpen && !disabled ? (
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        nativeButton={false}
-                        render={<a href={filePreviewUrl(file.id)} target="_blank" rel="noopener noreferrer" />}
+                    <a
+                        data-slot="button"
+                        className={buttonVariants({ variant: "outline", size: "sm" })}
+                        href={filePreviewUrl(file.id)}
+                        target="_blank"
+                        rel="noopener noreferrer"
                     >
                         <ExternalLink aria-hidden="true" />
                         Open preview
-                    </Button>
+                    </a>
                 ) : (
                     <Button type="button" variant="outline" size="sm" disabled>Open preview</Button>
                 )}

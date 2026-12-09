@@ -1,7 +1,6 @@
-import { CalendarDays, GripVertical, LayoutGrid, Plus, Settings, Table2, Trash2 } from "lucide-react"
+import { CalendarDays, GripVertical, LayoutGrid, Settings, Table2, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { useItemModal } from "@/context/ItemsModalContext"
 import { hasFilterDraft, MAX_CONTAINER_TEXT } from "@/lib/dashboardSettings"
 import { DashboardSingle } from "./DashboardSingle"
 
@@ -14,7 +13,7 @@ export function ContainerTitleInput({ title, value, onChange, disabled }) {
 function ContainerFrame({ title, titleInput, Icon, headerActions, children, footer, listing = false }) {
     return (
         <article className="@container/tile flex h-full flex-col overflow-hidden rounded-xl border bg-card text-card-foreground">
-            <header className="flex shrink-0 items-center gap-2 border-b px-3 py-2 @min-[360px]/tile:px-4">
+            <header className="flex shrink-0 items-center gap-2 border-b py-2 ps-3 pe-2 @min-[360px]/tile:ps-4">
                 <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
                 {titleInput ?? <h2 className="min-w-0 flex-1 truncate font-semibold" title={title}>{title}</h2>}
                 {headerActions}
@@ -51,11 +50,10 @@ function CalendarView({ item, titleInput, actions, slot }) {
 
 const views = { table: TableView, catalog: CatalogView, single: DashboardSingle, calendar: CalendarView }
 
-export function DashboardContainer({ item, breakpoint, editing, disabled, grip, onSettings, onRemove, slot, initialTagIds,
+export function DashboardContainer({ item, breakpoint, editing, disabled, grip, onSettings, onRemove, slot, headerSlot,
     titleValue, onRename }) {
     const View = views[item.view]
     const single = item.view === "single"
-    const { openItem } = useItemModal()
     const actions = (
         <div className="flex shrink-0 items-center gap-1">
             {editing && (
@@ -63,12 +61,6 @@ export function DashboardContainer({ item, breakpoint, editing, disabled, grip, 
                     title="Drag to move. Use arrow keys to move or Shift+arrow to resize."
                     data-dashboard-grip disabled={disabled} {...grip}>
                     <GripVertical aria-hidden="true" />
-                </Button>
-            )}
-            {item.view === "table" && (
-                <Button type="button" size="icon-sm" aria-label={`Add item to ${item.title}`} disabled={disabled}
-                    onClick={() => openItem(item.type, null, "create", { initialTagIds })}>
-                    <Plus aria-hidden="true" />
                 </Button>
             )}
             {single && !editing && (
@@ -83,6 +75,7 @@ export function DashboardContainer({ item, breakpoint, editing, disabled, grip, 
                     <Trash2 aria-hidden="true" />
                 </Button>
             )}
+            {headerSlot}
         </div>
     )
     const { w, h } = item.layout[breakpoint]

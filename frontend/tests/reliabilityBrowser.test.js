@@ -738,6 +738,13 @@ function dashboardActions({ command, evaluate }) {
     })
     const breakpoint = name => waitFor(() => evaluate(name =>
         document.querySelector("[data-dashboard-grid]")?.dataset.breakpoint === name, name), name)
+    const headerAddAtRight = (tile, label) => evaluate((tile, label) => {
+        const buttons = [...document.querySelectorAll(tile + " button")].filter(button => button.ariaLabel === label)
+        const header = buttons[0]?.closest("header")
+        if (buttons.length !== 1 || !header) return false
+        const filter = document.querySelector(tile + ' button[aria-label="Filters"]')
+        return !!filter && Math.abs(buttons[0].getBoundingClientRect().right - filter.getBoundingClientRect().right) <= 1
+    }, tile, label)
     const coordinate = (containerId, x, y) => waitFor(() => evaluate((containerId, x, y) => {
         const item = document.querySelector('[data-container-id="' + containerId + '"]')
         const grid = item?.parentElement
@@ -776,7 +783,7 @@ function dashboardActions({ command, evaluate }) {
         const width = document.querySelector("[data-dashboard-grid]").getBoundingClientRect().width
         return Math.round(x * (width + 12) / columns)
     }, x, columns)
-    return { dialog, click, input, key, filterTags, filterOption, text, toast, viewport, breakpoint, coordinate, drag, xAt }
+    return { dialog, click, input, key, filterTags, filterOption, text, toast, viewport, breakpoint, headerAddAtRight, coordinate, drag, xAt }
 }
 
 test("Dashboard floating controls keep the last tile reachable and the native gutter stable in Chrome", {
@@ -1794,12 +1801,14 @@ test("Dashboard tables keep paging, scroll and selection across widths and seed 
         await ui.viewport(340)
         await ui.breakpoint("mobile")
         await within("42 selected")
+        assert.ok(await ui.headerAddAtRight(selector, `Add item to ${first.title}`), "mobile table header add is right-aligned")
         await waitFor(async () => await visibleTagCount() === 1, "one visible tag badge")
         assert.ok(await evaluate(selector => document.querySelector(selector + " [data-table-rows]").scrollTop, selector) >= previous - 2)
         await ui.viewport(1800)
         await ui.breakpoint("desktop")
         await waitFor(async () => await visibleTagCount() === 3, "three visible tag badges")
         await within("42 selected")
+        assert.ok(await ui.headerAddAtRight(selector, `Add item to ${first.title}`), "desktop table header add is right-aligned")
         await ui.click("Edit dashboard")
         await ui.drag(first.id, first.id, { resize: true, deltaY: 100 })
         await waitFor(() => evaluate(selector => Math.round(document.querySelector(selector).getBoundingClientRect().height) === 388,
@@ -1816,7 +1825,7 @@ test("Dashboard tables keep paging, scroll and selection across widths and seed 
             dark)
 
         for (const tile of [first, files, forms]) {
-            await ui.click(`Add item to ${tile.title}`)
+            await ui.click(`Add item to ${tile.title}`, `[data-container-id="${tile.id}"] header button`)
             const controls = ui.dialog + " button"
             await waitFor(() => evaluate(dialog => !!document.querySelector(dialog + ' button[aria-label^="Remove Twin"]'), ui.dialog),
                 "editable preselected tag")
@@ -1943,13 +1952,10 @@ test("Dashboard catalogs keep independent pages and anchor cards across widths i
         }
         await ui.viewport(345)
         await ui.breakpoint("mobile")
+        assert.ok(await ui.headerAddAtRight(tile, `Add item to ${notes.title}`), "catalog header add is right-aligned")
         assert.ok(await evaluate(tile => {
-            const root = document.querySelector(tile)
-            const add = root.querySelector("footer button").getBoundingClientRect()
-            const footer = root.querySelector("footer").getBoundingClientRect()
-            const scroll = root.querySelector("[data-catalog-scroll]")
-            return Math.abs(add.left + add.width / 2 - (footer.left + footer.width / 2)) <= 2 &&
-                scroll.clientHeight > 0 && scroll.scrollHeight > scroll.clientHeight
+            const scroll = document.querySelector(tile + " [data-catalog-scroll]")
+            return scroll.clientHeight > 0 && scroll.scrollHeight > scroll.clientHeight
         }, tile))
         const cardBackground = () => evaluate(area =>
             getComputedStyle(document.querySelector(area + " [data-catalog-card] button")).backgroundColor, area)
@@ -2248,6 +2254,13 @@ test("Dashboard single shortcut hover stays separate from its gear in Chrome", {
         await command("Input.dispatchMouseEvent", { type: "mouseReleased", ...gearPoint, button: "left", clickCount: 1 })
         await ui.text("Container settings")
         await ui.click("Cancel", ui.dialog + " button")
+
+        const singleAddCount = () => evaluate(() => document.querySelectorAll('[data-single-view] button[aria-label^="Add "]').length)
+        assert.equal(await singleAddCount(), 0)
+        await ui.click("Edit dashboard")
+        await waitFor(() => evaluate(() => !!document.querySelector("[data-dashboard-grid][data-editing]")), "editing mode")
+        assert.equal(await singleAddCount(), 0)
+        await ui.click("Cancel", "[data-dashboard-scroll] button")
 
         for (const [width, breakpoint] of [[1250, "desktop"], [760, "tablet"], [320, "mobile"]]) {
             await ui.viewport(width)
@@ -2848,7 +2861,8 @@ test("Dashboard calendars page month data, preview independent filters and open 
         await ui.click("Close", ui.dialog + " button")
         await waitFor(() => evaluate(selector => document.activeElement?.matches(selector), day(first, "2026-03-29")),
             "restore focus to the date")
-        await ui.click("Add event to Course calendar")
+        assert.ok(await ui.headerAddAtRight(tile(first), "Add event to Course calendar"), "calendar header add is right-aligned")
+        await ui.click("Add event to Course calendar", tile(first) + " header button")
         await waitFor(() => evaluate(() => document.querySelector('[role=dialog] input[name=date]')?.value === ""),
             "past date does not seed the create form")
         await ui.click("Cancel", ui.dialog + " button")
@@ -2911,7 +2925,7 @@ test("Dashboard calendars page month data, preview independent filters and open 
         }, tile(first)), "select a future day")
         await ui.text("No events on this day.")
         await ui.click("Close", ui.dialog + " button")
-        await ui.click("Add event to Course calendar")
+        await ui.click("Add event to Course calendar", tile(first) + " header button")
         await waitFor(() => evaluate(date =>
             document.querySelector('[role=dialog] input[name=date]')?.value === date &&
             !!document.querySelector('[role=dialog] [aria-label^="Remove Course"]'), chosen),
@@ -2956,7 +2970,7 @@ test("Dashboard calendar selectors keep the month layout stable across four, fiv
     skip: !executable, timeout: 75_000,
 }, async () => {
     const tile = dashboardItem(159, "Calendar layout", "calendar",
-        gridRect(0, 0, 8, 7), gridRect(0, 0, 4, 4), gridRect(0, 0, 2, 4), "event")
+        gridRect(0, 0, 8, 7), gridRect(0, 0, 3, 4), gridRect(0, 0, 2, 4), "event")
     Object.assign(tile, { filter_tags: [id(1)], filter_match: "any" })
     const { fixture } = editableDashboardFixture([tile])
     let holdMonth = null
@@ -2979,6 +2993,27 @@ test("Dashboard calendar selectors keep the month layout stable across four, fiv
         const monthTrigger = buttons + '[aria-label="Month"]'
         const shown = date => waitFor(() => evaluate((root, date) =>
             document.querySelector(root + " [data-calendar-day]")?.dataset.calendarDay === date, root, date), date)
+        const emptyMonthReady = async () => {
+            await waitFor(() => evaluate(root =>
+                !!document.querySelector(root + ' [data-calendar-day][aria-label$=", 0 events"]'), root), "loaded empty month")
+            assert.equal(await evaluate(root => document.querySelector(root).textContent.includes("No events this month"), root), false)
+        }
+        const checkCompactNavigation = async () => {
+            assert.ok(await evaluate(root => {
+                const navigation = document.querySelector(root + " .dashboard-calendar-navigation")
+                const bounds = navigation.getBoundingClientRect()
+                const style = getComputedStyle(navigation)
+                const [pickers, actions] = [...navigation.children].map(row =>
+                    [...row.querySelectorAll("button")].map(button => button.getBoundingClientRect()))
+                return pickers.length === 2 && actions.length === 4 && pickers[0].bottom < actions[0].top &&
+                    [pickers, actions].every(row => {
+                        const [first] = row
+                        return Math.abs(first.left - bounds.left - parseFloat(style.paddingLeft)) <= 1 &&
+                            Math.abs(bounds.right - row.at(-1).right - parseFloat(style.paddingRight)) <= 1 &&
+                            row.every(button => Math.abs(button.width - first.width) <= 1 && button.top === first.top)
+                    })
+            }, root), "both compact navigation rows fill the tile width")
+        }
         const geometry = () => evaluate(root => {
             const tile = document.querySelector(root)
             const body = tile.querySelector("[data-calendar-scroll]")
@@ -2991,7 +3026,7 @@ test("Dashboard calendar selectors keep the month layout stable across four, fiv
             return {
                 grid: dimensions(grid), cell: dimensions(day),
                 rowHeights: [...grid.tBodies[0].rows].map(row => row.getBoundingClientRect().height),
-                footer: dimensions(tile.querySelector("footer")),
+                addButton: dimensions(tile.querySelector('header button[aria-label="Add event to Calendar layout"]')),
                 navigation: dimensions(tile.querySelector('[aria-label="Navigate Calendar layout"]')),
                 overflow: [body.scrollWidth - body.clientWidth, body.scrollHeight - body.clientHeight],
             }
@@ -3014,6 +3049,7 @@ test("Dashboard calendar selectors keep the month layout stable across four, fiv
                     headings: headingCells.map(bounds),
                     labels: headingCells.map(cell => cell.innerText.trim()),
                     rows: rows.map(row => [...row.cells].map(bounds)),
+                    emptyWeeks: rows.filter(row => !row.querySelector("[data-calendar-day]")).length,
                     highlighted: currentWeek && [...currentWeek.cells].every(cell =>
                         getComputedStyle(cell).backgroundColor !== "rgba(0, 0, 0, 0)"),
                     buttonsAligned: rows.every(row => [...row.cells].every((cell, index) => {
@@ -3029,8 +3065,8 @@ test("Dashboard calendar selectors keep the month layout stable across four, fiv
             assert.deepEqual(layout.labels, labels)
             assert.equal(layout.headings.length, 7)
             assert.ok(layout.headings.every(([, width]) => Math.abs(width - layout.gridWidth / 7) < 1))
-            assert.equal(layout.rows.length, 6)
-            assert.deepEqual(layout.rows, Array.from({ length: 6 }, () => layout.headings))
+            assert.equal(layout.emptyWeeks, 0)
+            assert.deepEqual(layout.rows, layout.rows.map(() => layout.headings))
             assert.ok(layout.highlighted, "the current week has a background across all seven cells")
             assert.ok(layout.buttonsAligned, "weekday headings and day buttons align")
             const { nodes } = await command("Accessibility.getFullAXTree")
@@ -3084,9 +3120,9 @@ test("Dashboard calendar selectors keep the month layout stable across four, fiv
         await controls.key("Enter")
         await controls.selectMonth(root, 2)
         await shown("2027-02-01")
-        await ui.text("No events this month")
+        await emptyMonthReady()
         const desktop = await geometry()
-        assert.equal(desktop.rowHeights.length, 6)
+        assert.equal(desktop.rowHeights.length, 4)
         assert.ok(desktop.rowHeights.every(height => height === desktop.rowHeights[0]))
         assert.deepEqual(desktop.overflow, [0, 0])
 
@@ -3097,12 +3133,12 @@ test("Dashboard calendar selectors keep the month layout stable across four, fiv
             await waitFor(() => completeMonth && evaluate(root => !!document.querySelector(root + ' [aria-label="Loading occurrences"]'), root),
                 "pending month with its calendar grid")
             const pending = await geometry()
-            assert.deepEqual({ ...pending, cell: pending.cell.slice(1) }, { ...desktop, cell: desktop.cell.slice(1) })
-            assert.equal(await evaluate(root => [...document.querySelectorAll(root + " tbody tr")]
-                .filter(row => row.querySelector("[data-calendar-day]")).length, root), occupiedWeeks)
+            assert.equal(pending.rowHeights.length, occupiedWeeks)
+            assert.ok(Math.abs(pending.grid[2] - desktop.grid[2]) <= 1, "the populated weeks fill the desktop calendar")
+            assert.deepEqual(pending.overflow, [0, 0])
             completeMonth()
             completeMonth = null
-            await ui.text("No events this month")
+            await emptyMonthReady()
             assert.deepEqual(await geometry(), pending)
         }
 
@@ -3139,25 +3175,35 @@ test("Dashboard calendar selectors keep the month layout stable across four, fiv
         await ui.breakpoint("tablet")
         assert.equal(await evaluate(selector => document.querySelector(selector).textContent, monthTrigger),
             await controls.monthName(2, "long"))
+        await checkCompactNavigation()
         await ui.viewport(320)
         await ui.breakpoint("mobile")
         assert.equal(await evaluate(selector => document.querySelector(selector).textContent, monthTrigger),
             await controls.monthName(2, "short"))
+        await checkCompactNavigation()
         const mobile = await geometry()
-        assert.equal(mobile.overflow[0], 0)
-        assert.ok(mobile.overflow[1] > 0)
+        assert.deepEqual(mobile.overflow, [0, 0], "the four-week month fits without scrolling")
+        assert.ok(await evaluate(root => {
+            const body = document.querySelector(root + " [data-calendar-scroll]")
+            const bounds = body.getBoundingClientRect()
+            const grid = body.querySelector('[role="grid"]').getBoundingClientRect()
+            return Math.abs(grid.left - bounds.left - (bounds.right - grid.right)) <= 1 &&
+                bounds.bottom - grid.bottom >= 7 && bounds.bottom - grid.bottom <= 9
+        }, root), "a fitting calendar has even side spacing and bottom padding")
         await controls.selectMonth(root, 5, "short")
         await shown("2027-05-01")
         const mobileMay = await geometry()
-        assert.deepEqual(mobileMay.overflow, mobile.overflow)
-        assert.deepEqual(mobileMay.footer, mobile.footer)
+        assert.equal(mobileMay.overflow[0], 0)
+        assert.ok(mobileMay.overflow[1] > 0, "the remaining dates in a six-week month are reachable by scrolling")
+        assert.deepEqual(mobileMay.addButton, mobile.addButton)
         assert.ok(await evaluate(root => {
             const tile = document.querySelector(root)
             const body = tile.querySelector("[data-calendar-scroll]")
             body.scrollTop = body.scrollHeight
             const last = tile.querySelector('[data-calendar-day="2027-05-31"]').getBoundingClientRect()
             const bounds = body.getBoundingClientRect()
-            return body.scrollTop > 0 && last.top >= bounds.top && last.bottom <= bounds.bottom
+            const bottomGap = bounds.bottom - last.bottom
+            return body.scrollTop > 0 && last.top >= bounds.top && bottomGap >= 8 && bottomGap <= 11
         }, root), "last day fits in scrolled body")
         await evaluate(root => document.querySelector(root + ' [data-calendar-day="2027-05-31"]').focus(), root)
         await controls.key("ArrowLeft")
@@ -3200,7 +3246,8 @@ test("Dashboard calendar reports the 100-request limit and retries from the firs
         const errorSize = await measure()
         recover = true
         await ui.click("Retry")
-        await ui.text("No events this month")
+        await waitFor(() => evaluate(() => !!document.querySelector('[data-calendar-day][aria-label$=", 0 events"]')),
+            "loaded empty month after retry")
         assert.deepEqual(await measure(), errorSize)
         assert.equal(cursors.length, 101)
         assert.equal(cursors.at(-1), null)
@@ -4814,7 +4861,20 @@ test("Note and File update modals view saved items and confirm discarded changes
         id: id(1100), type: "file", title: "Image fixture", filename: "long".repeat(26) + ".png",
         mime_type: "image/png", size: png.length, tags: [fixture.tags[0].id], created_at: stamp, updated_at: stamp,
     }
-    const pdf = { ...image, id: id(1101), title: "PDF fixture", filename: "fixture.pdf", mime_type: "application/pdf", size: 12, tags: [] }
+    // Serve a valid one-page PDF so Chromium keeps the preview open in its native viewer.
+    let pdfContent = "%PDF-1.4\n"
+    const pdfObjects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] >>",
+    ]
+    const offsets = pdfObjects.map((body, index) => {
+        const offset = pdfContent.length
+        pdfContent += `${index + 1} 0 obj\n${body}\nendobj\n`
+        return String(offset).padStart(10, "0") + " 00000 n \n"
+    })
+    pdfContent += `xref\n0 4\n0000000000 65535 f \n${offsets.join("")}trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n${pdfContent.length}\n%%EOF\n`
+    const pdf = { ...image, id: id(1101), title: "PDF fixture", filename: "fixture.pdf", mime_type: "application/pdf", size: pdfContent.length, tags: [] }
     const noteTag = fixture.tags[2]
     const note = { id: id(1102), type: "note", title: "Linked reference", content: "**Saved note**",
         tags: [noteTag.id], created_at: stamp, updated_at: stamp }
@@ -4845,8 +4905,18 @@ test("Note and File update modals view saved items and confirm discarded changes
             return res.end(png)
         }
         if (route === pathFor(pdf) + "/preview") {
-            res.writeHead(206, { "Content-Type": pdf.mime_type, "Content-Range": "bytes 0-0/12" })
-            return res.end("%")
+            if (req.headers.range === "bytes=0-0") {
+                res.writeHead(206, { "Content-Type": pdf.mime_type, "Content-Range": `bytes 0-0/${pdf.size}` })
+                return res.end(pdfContent[0])
+            }
+            res.writeHead(200, {
+                "Content-Type": pdf.mime_type,
+                "Content-Length": pdf.size,
+                "Content-Disposition": 'inline; filename="fixture.pdf"',
+                "Content-Security-Policy": "frame-ancestors 'none'",
+                "X-Frame-Options": "DENY",
+            })
+            return res.end(pdfContent)
         }
         if (route === pathFor(pdf) + "/download") {
             pdfDownloads++
@@ -5047,10 +5117,45 @@ test("Note and File update modals view saved items and confirm discarded changes
         await ui.click(pdf.title, "button")
         await opened(pdf.title)
         await view(true)
-        await waitFor(() => evaluate((dialog, expected) => {
-            const link = document.querySelector(dialog + ' a[target="_blank"]')
+        const previewLink = dialog + ' a[target="_blank"]'
+        const previewPath = "/fixture-api" + pathFor(pdf) + "/preview"
+        const previewUrl = new URL(previewPath, libraryUrl).href
+        await waitFor(() => evaluate((selector, expected) => {
+            const link = document.querySelector(selector)
             return link?.getAttribute("href") === expected && link.textContent.trim() === "Open preview"
-        }, dialog, "/fixture-api" + pathFor(pdf) + "/preview"), "PDF preview action")
+        }, previewLink, previewPath), "PDF preview link")
+        assert.ok(await evaluate(selector => {
+            const link = document.querySelector(selector)
+            return !link.hasAttribute("role") && link.relList.contains("noopener") && link.relList.contains("noreferrer")
+        }, previewLink))
+
+        async function verifyPreviewTab(activation) {
+            const tab = await waitFor(async () => (await command("Target.getTargets")).targetInfos.find(target =>
+                target.type === "page" && target.url === previewUrl), `PDF tab after ${activation}`)
+            await command("Target.closeTarget", { targetId: tab.targetId })
+            await waitFor(async () => (await command("Target.getTargets")).targetInfos.every(target =>
+                target.targetId !== tab.targetId), "closed PDF preview tab")
+            assert.equal(await evaluate(() => location.href), libraryUrl)
+            await openedInView(evaluate, dialog, pdf.title)
+        }
+
+        // Trusted browser input exercises native new-tab navigation with default pop-up settings.
+        const point = await evaluate(selector => {
+            const link = document.querySelector(selector)
+            link.scrollIntoView({ block: "center" })
+            const rect = link.getBoundingClientRect()
+            return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+        }, previewLink)
+        await command("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount: 1 })
+        await command("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount: 1 })
+        await verifyPreviewTab("click")
+        assert.ok(await evaluate(selector => {
+            const link = document.querySelector(selector)
+            link.focus()
+            return document.activeElement === link
+        }, previewLink))
+        await ui.key("Enter", 13)
+        await verifyPreviewTab("Enter")
         await evaluate(() => {
             document.addEventListener("click", event => {
                 if (!event.target.download) return

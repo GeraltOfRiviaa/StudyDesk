@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { Temporal } from "@js-temporal/polyfill"
-import { ChevronDown, ChevronLeft, ChevronRight, Plus } from "lucide-react"
+import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react"
 import { DayButton, TZDate, Week } from "react-day-picker"
 import { FilterButton } from "@/components/buttons/FilterButton"
 import { Button } from "@/components/ui/button"
@@ -18,7 +18,7 @@ import { useTagLookup } from "@/hooks/useTagLookup"
 import { eligibleEventDate } from "@/lib/dashboardCalendar"
 import { dashboardFilterControls } from "@/lib/dashboardSettings"
 import { OccurrenceRequestLimit } from "@/lib/occurrencePages"
-import { ListingDraftActions } from "./ListingControls"
+import { ListingAddButton, ListingFooter } from "./ListingControls"
 import "./dashboardCalendar.css"
 
 const DayContents = createContext(null)
@@ -79,8 +79,9 @@ function CalendarNavigation({ title, month, mobile, changeMonth, today, filters,
     const next = current.year < 9999 || current.month < 12
 
     return (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 px-2 py-1" role="group" aria-label={`Navigate ${title}`}>
-            <div className="flex items-center gap-1">
+        <div className="dashboard-calendar-navigation flex shrink-0 flex-wrap items-center justify-between gap-1 px-2 py-1"
+            role="group" aria-label={`Navigate ${title}`}>
+            <div className="dashboard-calendar-pickers flex items-center gap-1">
                 <Select items={months} value={String(current.month)} modal={false} onValueChange={value => {
                     if (value) changeMonth(current.with({ month: Number(value) }).toString())
                 }}>
@@ -94,7 +95,7 @@ function CalendarNavigation({ title, month, mobile, changeMonth, today, filters,
                 </Select>
                 <CalendarYearPicker year={current.year} onSelect={year => changeMonth(current.with({ year }).toString())} />
             </div>
-            <div className="flex items-center gap-1">
+            <div className="dashboard-calendar-navigation-actions flex items-center gap-1">
                 <Button type="button" size="icon-sm" variant="outline" aria-label="Previous month" disabled={!previous}
                     onClick={() => changeMonth(current.subtract({ months: 1 }).toString())}><ChevronLeft /></Button>
                 <Button type="button" size="sm" variant="outline" onClick={today}>Today</Button>
@@ -218,7 +219,7 @@ function CalendarDayDialog({ open, date, day, query, timezone, colorFor, close, 
     )
 }
 
-export function DashboardCalendar({ item, slot, listingDrafts, working, breakpoint }) {
+export function DashboardCalendar({ item, slot, headerSlot, listingDrafts, working, breakpoint }) {
     const { today, timezone } = useCalendarClock()
     const [month, setMonth] = useState(() => monthStart(today))
     const [selected, setSelected] = useState(null)
@@ -229,7 +230,7 @@ export function DashboardCalendar({ item, slot, listingDrafts, working, breakpoi
     const { openItem } = useItemModal()
     const filters = dashboardFilterControls(item, listingDrafts, working)
     const { draft } = filters
-    const { query } = useDashboardCalendar(month, timezone, draft, !!slot)
+    const { model, query } = useDashboardCalendar(month, timezone, draft, !!slot)
     const { host, onScroll } = useDashboardListingHost(slot, month)
     const tags = useTagLookup((query.data?.rows ?? []).map(row => row.tags?.[0]).filter(Boolean))
     const colors = new Map(tags.map(tag => [tag.id, tag.color]))
@@ -261,14 +262,20 @@ export function DashboardCalendar({ item, slot, listingDrafts, working, breakpoi
 
     return createPortal(
         <>
+            <ListingAddButton item={item} slot={headerSlot} disabled={filters.disabled} initialTagIds={draft.filter_tags}
+                getInitialDate={() => eligibleEventDate(selected, month, calendarClock().today)} />
             <CalendarNavigation title={item.title} month={month} mobile={mobile} changeMonth={changeMonth}
                 today={() => changeMonth(monthStart(calendarClock().today))} filters={filters} navigationRef={navigationRef} />
             <div ref={measure} data-listing-scroll data-calendar-scroll onScroll={onScroll}
-                className="dashboard-calendar-scroll min-h-0 flex-1 overflow-y-auto px-1 [scrollbar-gutter:stable]">
-                <div className="flex h-5 items-center justify-center text-xs text-muted-foreground" role="status">
-                    {query.isPending && <Spinner aria-label="Loading occurrences" className="size-3" />}
-                    {ready && !query.data.rows.length && "No events this month"}
-                </div>
+                style={{ "--calendar-weeks": model.weeks }}
+                className="dashboard-calendar-scroll relative min-h-0 flex-1 overflow-y-auto px-1 pb-2">
+                {query.isPending && (
+                    <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center">
+                        <div className="rounded-full bg-card p-1.5 text-muted-foreground shadow-sm">
+                            <Spinner aria-label="Loading occurrences" />
+                        </div>
+                    </div>
+                )}
                 {query.isError ? (
                     <div className="dashboard-calendar-error space-y-2 p-2 text-center text-sm" role="status">
                         <p>{query.error instanceof OccurrenceRequestLimit
@@ -283,7 +290,7 @@ export function DashboardCalendar({ item, slot, listingDrafts, working, breakpoi
                         <Calendar timeZone="UTC" month={utcDate(month)} today={utcDate(today)} weekStartsOn={1}
                             aria-label={monthLabel.format(utcDate(month))} onMonthChange={date => changeMonth(monthStart(dayString(date)))}
                             startMonth={utcDate("0001-01-01")} endMonth={utcDate("9999-12-01")}
-                            fixedWeeks hideNavigation components={dayComponents} classNames={calendarClasses} formatters={formatters}
+                            hideNavigation components={dayComponents} classNames={calendarClasses} formatters={formatters}
                             onDayClick={(date, _modifiers, event) => {
                                 setSelected(dayString(date))
                                 dayTrigger.current = event.currentTarget
@@ -292,16 +299,9 @@ export function DashboardCalendar({ item, slot, listingDrafts, working, breakpoi
                     </DayContents.Provider>
                 )}
             </div>
-            <footer data-dashboard-listing-footer className="@container/listing-footer shrink-0 border-t px-2 py-1">
-                {filters.message && <p role="status" title={filters.message} className="truncate text-center text-xs">{filters.message}</p>}
-                <ListingDraftActions listing={filters}>
-                    <Button type="button" size="icon-sm" className="col-start-2 row-start-1" disabled={filters.disabled}
-                        aria-label={`Add event to ${item.title}`}
-                        onClick={() => openItem("event", null, "create", {
-                            initialTagIds: draft.filter_tags, initialDate: eligibleEventDate(selected, month, calendarClock().today),
-                        })}><Plus aria-hidden="true" /></Button>
-                </ListingDraftActions>
-            </footer>
+            <ListingFooter listing={filters} status={filters.message && (
+                <p role="status" title={filters.message} className="truncate text-xs">{filters.message}</p>
+            )} />
             <CalendarDayDialog open={dayOpen} date={selected} day={query.data?.days.get(selected)}
                 query={query} timezone={timezone} colorFor={colorFor} close={() => setDayOpen(false)}
                 finalFocus={() => eventToOpen.current ? false : dayTrigger.current?.isConnected ? dayTrigger.current : navigationRef.current}

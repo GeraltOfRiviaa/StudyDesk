@@ -40,10 +40,10 @@ function Navbar({ canLogout }) {
 
     return (
 
-        <header className="flex justify-between items-center md:grid md:grid-cols-[1fr_auto_1fr] h-fit min-h-12.5 shrink-0  border-2 p-2 rounded-md bg-card ">
+        <header className="flex justify-between items-center lg:grid lg:grid-cols-[1fr_auto_1fr] h-fit min-h-12.5 shrink-0  border-2 p-2 rounded-md bg-card ">
             {/* Left: logo */}
             <div className="min-w-0">
-                <Button variant="ghost" size="sm" render={<button type="button" />}>
+                <Button variant="ghost" size="sm" type="button">
                     <Link to="/">
                         <div className="flex flex-row font-bold text-lg">
                             <h2>Study</h2>
@@ -54,7 +54,8 @@ function Navbar({ canLogout }) {
             </div>
 
             {/* Mobile menu (hidden on md+) */}
-            <div className="flex flex-row gap-2.5 items-center md:hidden">
+            <div className="flex flex-row gap-2.5 items-center lg:hidden">
+                {!loading ? <p className="max-w-60 truncate">Hello {user_username}!</p> : <Spinner />}
                 <ModeToggle/>
                 <DropdownMenu>
                     <DropdownMenuTrigger render={<Button type="button" variant="default" size="sm" className="px-2" aria-label="Navigation menu">
@@ -84,19 +85,19 @@ function Navbar({ canLogout }) {
             </div>
 
             {/* Desktop nav buttons (hidden on mobile) */}
-            <div className="flex-row gap-2.5 items-center hidden md:flex shrink-0 whitespace-nowrap">
+            <div className="flex-row gap-2.5 items-center hidden lg:flex shrink-0 whitespace-nowrap">
                 {createItems.map(({ type, label }) => (
-                    <Button key={type} type="button" variant="ghost" size="xs" className="font-semibold"
+                    <Button key={type} type="button" variant="ghost" size="lg" className="font-semibold"
                         onClick={() => openCreate(type)}>
                         {label}
                     </Button>
                 ))}
-                <Button variant="ghost" size="xs" className="font-semibold" render={<button type="button" ></button>}>
+                <Button variant="ghost" size="lg" className="font-semibold" render={<button type="button" ></button>}>
                     <Link to="/library">
                         Library
                     </Link>
                 </Button>
-                <Button variant="ghost" size="xs" className="font-semibold" render={<button type="button"></button>}>
+                <Button variant="ghost" size="lg" className="font-semibold" render={<button type="button"></button>}>
                     <Link to="/settings">
                         Settings
                     </Link>
@@ -104,9 +105,9 @@ function Navbar({ canLogout }) {
             </div>
 
             {/* Desktop right: username + avatar (hidden on mobile) */}
-            <div className="hidden md:flex min-w-0 flex-row gap-2.5 items-center justify-end">
-                <ModeToggle/>
+            <div className="hidden lg:flex min-w-0 flex-row gap-2.5 items-center justify-end">
                 {!loading ? <p className="max-w-60 truncate">Hello {user_username}!</p> : <Spinner />}
+                <ModeToggle/>
                 <DropdownMenu>
                     <DropdownMenuTrigger render={<Button variant="ghost" size="icon" type="button"><AvatarWithBadge username={user_username}></AvatarWithBadge></Button>} />
                     <DropdownMenuContent className="w-32">
