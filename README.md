@@ -118,7 +118,7 @@ docker build --target prod -t studydesk-web:prod frontend
 
 The [frontend Dockerfile](frontend/Dockerfile) compiles React with `VITE_API_URL=/api` and copies the build into NGINX. The value is public and embedded at build time. The Kubernetes deployment uses the same bundle for every public domain. The [backend Dockerfile](backend/Dockerfile) runs one non-root Uvicorn worker. Supply `MONGO_URL` and `JWT_SECRET` at runtime. Environment files are excluded from both build contexts.
 
-The browser sends API calls to the web origin, including cookies. [NGINX](frontend/nginx.conf) serves assets and HTML navigation for the routes in `frontend/src/App.jsx`. It forwards `/api/...` to `api:8000` and removes the prefix on the upstream request. Uvicorn knows the public `/api` mount, so API redirects and OpenAPI URLs retain it. FastAPI still checks the browser origin on writes and controls file ranges. NGINX streams uploads and responses with an `11 MiB` request-body cap. Any future HTTPS Ingress should forward all paths, including `/api/...`, to the `web` Service on port `8080`. Its body size limit must allow the same `11 MiB` envelope.
+The browser sends API calls to the web origin, including cookies. [NGINX](frontend/nginx.conf) serves assets and HTML navigation for the routes in `frontend/src/App.jsx`. It forwards `/api/...` to `api:8000` and removes the prefix on the upstream request. Uvicorn knows the public `/api` mount, so API redirects and OpenAPI URLs retain it. FastAPI still checks the browser origin on writes and controls file ranges. NGINX streams uploads and responses with an `11 MiB` request-body cap. The school Ingress terminates HTTPS and forwards all paths, including `/api/...`, to `web:8080` over HTTP. NGINX returns relative API redirects so the browser keeps the public HTTPS origin.
 
 #### Local production smoke test
 
@@ -132,15 +132,38 @@ python scripts/smoke_production.py
 
 The smoke test checks HTML deep links, API routing, cookie auth, CSRF, uploads, downloads and PDF byte ranges through NGINX. It creates a disposable account and generates a PDF for the upload. In a browser, sign in with a separate disposable account, refresh the Library and a form page, and open a PDF preview in a new tab. To verify persistence, upload a file, run `docker compose -f docker-compose.prod-smoke.yml restart api`, and download the same file after the API is healthy. Stop the smoke stack with `docker compose -f docker-compose.prod-smoke.yml down`. Its volumes remain available for reuse.
 
-#### Rancher rollout prerequisites
+#### Rancher rollout
 
-Render the [Kubernetes manifests](deploy/kubernetes/kustomization.yaml) offline with `kubectl kustomize deploy/kubernetes`. The output targets the existing `studydesk` namespace. Replace the placeholder image references and set `FRONTEND_ORIGINS` to the exact public HTTPS origin before rollout. The API reads `MONGO_URL` and `JWT_SECRET` from the existing `studydesk` Secret and mounts the 5 GiB `studydesk-uploads` PVC at `/data/uploads`. `AUTH_COOKIE_SECURE` is enabled. Until the trusted proxy chain is configured, login and registration rate limits share the NGINX source IP.
+Render the [Kubernetes bundle](deploy/kubernetes/kustomization.yaml) offline with `kubectl kustomize deploy/kubernetes`. It includes the workloads and Ingress for the existing `studydesk` namespace. For a first rollout, import `workloads.yaml` in Rancher and complete the Ceph check below before importing the rendered bundle to enable public traffic.
+
+Both workloads use their GHCR `v1` images with `imagePullPolicy: Always`. The API reads `MONGO_URL` and `JWT_SECRET` from the existing `studydesk` Secret and mounts the 5 GiB `studydesk-uploads` PVC at `/data/uploads`. `FRONTEND_ORIGINS` is `https://studydesk.kube.sspu-opava.cz` and `AUTH_COOKIE_SECURE` is enabled. Keep `FORWARDED_ALLOW_IPS` empty until the trusted proxy chain can be configured securely. Until then, login and registration rate limits share the NGINX source IP.
 
 Kubelet calls `/health/live` and `/health/ready` on the API Pod. Startup allows roughly ten minutes for storage verification, index setup and reconciliation. Liveness checks that the process is responding. Readiness uses a bounded MongoDB ping and confirms that the uploads directory still has its startup identity. The web Pod checks `/index.html` independently. NGINX keeps API health probes internal.
 
 **Ceph release gate.** Inspect the bound PVC, its StorageClass and CSI driver during rollout. The manifest requests UID/GID `10001` and `fsGroup: 10001`. Confirm the actual API Pod identity with `kubectl -n studydesk exec api-0 -- id` and directory permissions with `kubectl -n studydesk exec api-0 -- ls -ldn /data/uploads`. Wait for the first Pod to become ready before enabling traffic. Its startup calls `verify_storage()` as the runtime user, which creates, writes, reads and removes a temporary file on the mounted Ceph volume. If the mount is unwritable, startup fails. Resolve the ownership or group-write permissions with the storage administrator, then repeat the rollout check. A local Docker volume exercise cannot verify Ceph permissions.
 
 **Single writer.** Keep the backend at one StatefulSet replica and one Uvicorn worker. Scaling above either limit or force-deleting its Pod is unsafe. A replacement could overlap with the original writer, and upload reservations, file recovery and account locks depend on exclusive access. Use graceful termination and confirm the old process has stopped before any manual recovery that could start a replacement. Take coordinated backups of MongoDB and the uploads volume. Stop the API before restoring the pair.
+
+#### HTTPS Ingress and upload verification
+
+The school's wildcard DNS covers `studydesk.kube.sspu-opava.cz`. The [Ingress](deploy/kubernetes/ingress.yaml) uses class `nginx` and asks cert-manager to issue a certificate via `letsencrypt-prod` and store it in `studydesk.kube.sspu-opava.cz-tls`. Use the draft's community ingress-nginx annotations for the initial rollout. The live checks below establish whether the school Ingress accepts uploads at StudyDesk's file limit. [Cert-manager Ingress configuration](https://cert-manager.io/docs/usage/ingress/)
+
+| Ingress controller | 11 MiB request body cap | HTTP-to-HTTPS redirect |
+| --- | --- | --- |
+| Community ingress-nginx | `nginx.ingress.kubernetes.io/proxy-body-size: "11m"` | `nginx.ingress.kubernetes.io/ssl-redirect: "true"` |
+| F5 NGINX Ingress Controller | `nginx.org/client-max-body-size: "11m"` | `nginx.org/ssl-redirect: "true"` |
+
+Use the matching annotation pair if the school identifies the controller and the live checks show a setting needs to change. The IngressClass lookup is optional. [Community ingress-nginx annotations](https://kubernetes.github.io/ingress-nginx/user-guide/nginx-configuration/annotations/#custom-max-body-size) · [F5 NGINX annotations](https://docs.f5.com/nginx-ingress-controller/configuration/ingress-resources/advanced-configuration-with-annotations/)
+
+1. After deployment, open `https://studydesk.kube.sspu-opava.cz` and verify the browser trusts the certificate for that hostname. Use the first command below to check that HTTP redirects to the HTTPS address. The second command should return `307` with `Location: /api/files/?limit=1`, which preserves the HTTPS origin, `/api` prefix, and query string when the browser follows it.
+
+   ```powershell
+   curl.exe -sS -D - -o NUL http://studydesk.kube.sspu-opava.cz/library
+   curl.exe -sS -D - -o NUL 'https://studydesk.kube.sspu-opava.cz/api/files?limit=1'
+   ```
+
+2. Sign in through the public HTTPS site. Open browser DevTools on the **Network** tab and upload a valid PDF through the Library. Choose a PDF close to the **10 MiB** file limit (`10,485,760` bytes). Confirm `POST /api/files/` returns `201`. Record the file size in bytes and the status, then download the file and compare it with the original. The **11 MiB** request cap covers the file plus multipart fields and boundaries.
+3. If the upload returns `413`, record the size and timestamp. Look for the request in the frontend NGINX access log in Rancher and compare it with any available school Ingress logs. If it never reached the web Pod, ask the school administrator to check the effective request limit for this host. If needed, test smaller valid files to record the largest size that succeeds and repeat the near-limit upload after a setting changes.
 
 ### Publish production images (CP2)
 
