@@ -443,6 +443,38 @@ test("Library sorting syncs headers and menus and restarts the item cursor in Ch
     })
 })
 
+test("Dashboard centers empty and load-error messages in Chrome", {
+    skip: !executable, timeout: 45_000,
+}, async () => {
+    const fixture = makeFixture()
+    fixture.authStatus = 200
+    let fail = true
+    fixture.containerResponse = (_res, send) => fail
+        ? send({ detail: "Fixture failure" }, 503)
+        : send({ items: [], layout_versions: layoutVersions })
+
+    await withReliabilityBrowser(fixture.middleware, async ({ command, evaluate }, libraryUrl) => {
+        const checkCentered = (selector, group) => waitFor(() => evaluate((selector, group) => {
+            const message = document.querySelector(selector)
+            if (!message) return false
+            const { left, right, top, bottom } = message.closest(".dashboard-scroll-body").getBoundingClientRect()
+            const card = message.parentElement
+            const frame = (group ? message : card).getBoundingClientRect()
+            const first = group ? card.firstElementChild.getBoundingClientRect() : frame
+            const last = group ? card.lastElementChild.getBoundingClientRect() : frame
+            return Math.abs(frame.left + frame.right - left - right) <= 4
+                && Math.abs(first.top + last.bottom - top - bottom) <= 4
+        }, selector, group), "centered Dashboard message " + selector)
+
+        await command("Page.navigate", { url: new URL("/", libraryUrl).href })
+        await checkCentered("[data-dashboard-scroll] [role=alert]", false)
+        fail = false
+        await evaluate(() => [...document.querySelectorAll("[data-dashboard-scroll] button")]
+            .find(button => button.textContent === "Retry").click())
+        await checkCentered("[data-dashboard-scroll] h2", true)
+    })
+})
+
 test("Dashboard uses saved layouts and isolates pending snapshots across sessions in Chrome", {
     skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
     timeout: 60_000,
