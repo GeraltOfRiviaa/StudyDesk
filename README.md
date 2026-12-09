@@ -130,7 +130,7 @@ docker compose -f docker-compose.prod-smoke.yml up --build --wait --wait-timeout
 python scripts/smoke_production.py
 ```
 
-The smoke test checks HTML deep links, API routing, cookie auth, CSRF, uploads, downloads and PDF byte ranges through NGINX. It creates a disposable account and uploads the repository's `smoke.pdf`. In a browser, sign in with a separate disposable account, refresh the Library and a form page, and open a PDF preview in a new tab. To verify persistence, upload a file, run `docker compose -f docker-compose.prod-smoke.yml restart api`, and download the same file after the API is healthy. Stop the smoke stack with `docker compose -f docker-compose.prod-smoke.yml down`. Its volumes remain available for reuse.
+The smoke test checks HTML deep links, API routing, cookie auth, CSRF, uploads, downloads and PDF byte ranges through NGINX. It creates a disposable account and generates a PDF for the upload. In a browser, sign in with a separate disposable account, refresh the Library and a form page, and open a PDF preview in a new tab. To verify persistence, upload a file, run `docker compose -f docker-compose.prod-smoke.yml restart api`, and download the same file after the API is healthy. Stop the smoke stack with `docker compose -f docker-compose.prod-smoke.yml down`. Its volumes remain available for reuse.
 
 #### Rancher rollout prerequisites
 
@@ -141,6 +141,16 @@ Kubelet calls `/health/live` and `/health/ready` on the API Pod. Startup allows 
 **Ceph release gate.** Inspect the bound PVC, its StorageClass and CSI driver during rollout. The manifest requests UID/GID `10001` and `fsGroup: 10001`. Confirm the actual API Pod identity with `kubectl -n studydesk exec api-0 -- id` and directory permissions with `kubectl -n studydesk exec api-0 -- ls -ldn /data/uploads`. Wait for the first Pod to become ready before enabling traffic. Its startup calls `verify_storage()` as the runtime user, which creates, writes, reads and removes a temporary file on the mounted Ceph volume. If the mount is unwritable, startup fails. Resolve the ownership or group-write permissions with the storage administrator, then repeat the rollout check. A local Docker volume exercise cannot verify Ceph permissions.
 
 **Single writer.** Keep the backend at one StatefulSet replica and one Uvicorn worker. Scaling above either limit or force-deleting its Pod is unsafe. A replacement could overlap with the original writer, and upload reservations, file recovery and account locks depend on exclusive access. Use graceful termination and confirm the old process has stopped before any manual recovery that could start a replacement. Take coordinated backups of MongoDB and the uploads volume. Stop the API before restoring the pair.
+
+### Publish production images (CP2)
+
+Once the [workflow](.github/workflows/publish-images.yml) is on the default branch, open **Actions → Publish StudyDesk images → Run workflow** on GitHub. Select the branch you intend to publish and enter the `version` input. It defaults to `v1` and accepts version tags such as `v1.1`, `v1.2.3`, and `v2.0.0-rc.1` (up to 128 characters). Use a new tag for each new release.
+
+The workflow builds and smoke-tests both `linux/amd64` production images before logging in to GHCR. It pushes the same tag to `ghcr.io/geraltofriviaa/studydesk-backend` and `ghcr.io/geraltofriviaa/studydesk-frontend`. The run’s **Summary** lists the source commit, tagged images, and digest-pinned references. Both digests are required for a complete release.
+
+The workflow uses GitHub’s built-in `GITHUB_TOKEN` and labels both images with the StudyDesk repository URL. If GHCR denies access to an existing package, open that package’s **Package settings**, confirm its linked repository, and give `GeraltOfRiviaa/StudyDesk` **Write** access under **Manage Actions access**. [GitHub package permissions](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
+
+If the build or smoke test fails, fix the failing step before starting a new run. If publishing fails or a digest is missing, check the run logs and both package tags in GHCR. A push can finish even if the digest lookup fails. After fixing the cause, use **Re-run all jobs** on the original run to rebuild, verify, and publish both images with the original commit and tag. The rerun can replace a tag from the partial publish. Use the two digests from the completed run.
 
 ### Backend regression tests
 

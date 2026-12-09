@@ -1,0 +1,112 @@
+name: Publish StudyDesk images
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Image version tag (for example v1 or v1.2.3-rc.1)
+        type: string
+        required: true
+        default: v1
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: publish-studydesk-images-${{ inputs.version }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  VERSION: ${{ inputs.version }}
+  BACKEND_IMAGE: ghcr.io/geraltofriviaa/studydesk-backend
+  FRONTEND_IMAGE: ghcr.io/geraltofriviaa/studydesk-frontend
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Validate version tag
+        run: |
+          export LC_ALL=C
+          version_pattern='^v[0-9]+([.][0-9]+){0,2}(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$'
+          if [[ ${#VERSION} -gt 128 || ! $VERSION =~ $version_pattern ]]; then
+            echo '::error::Use a version tag such as v1, v1.2.3, or v1.2.3-rc.1 (up to 128 characters).'
+            exit 1
+          fi
+
+      - name: Check out the selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build both production images
+        run: |
+          labels=(
+            --label org.opencontainers.image.source=https://github.com/GeraltOfRiviaa/StudyDesk
+            --label "org.opencontainers.image.revision=$GITHUB_SHA"
+          )
+          docker build --platform linux/amd64 --target prod "${labels[@]}" \
+            --tag "$BACKEND_IMAGE:$VERSION" backend
+          docker build --platform linux/amd64 --target prod "${labels[@]}" \
+            --build-arg VITE_API_URL=/api --tag "$FRONTEND_IMAGE:$VERSION" frontend
+
+      - name: Smoke-test the exact images to publish
+        run: |
+          export STUDYDESK_SMOKE_JWT_SECRET
+          STUDYDESK_SMOKE_JWT_SECRET=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+          override=$(mktemp "$RUNNER_TEMP/studydesk-compose.XXXXXX")
+          cat > "$override" <<EOF
+          services:
+            api:
+              image: "$BACKEND_IMAGE:$VERSION"
+            web:
+              image: "$FRONTEND_IMAGE:$VERSION"
+          EOF
+
+          # Use volumes unique to this run and the images already built in this job.
+          compose=(docker compose --project-name "studydesk-publish-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            -f docker-compose.prod-smoke.yml -f "$override")
+          cleanup() {
+            if (( $? != 0 )); then
+              "${compose[@]}" logs --no-color --tail 80 >&2 || true
+            fi
+            "${compose[@]}" down --volumes || true
+            rm -f -- "$override"
+          }
+          trap cleanup EXIT
+
+          "${compose[@]}" pull mongodb
+          "${compose[@]}" up --no-build --pull never --wait --wait-timeout 660
+          python3 scripts/smoke_production.py
+
+      - name: Publish images and report digests
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            printf '### StudyDesk images `%s`\n\n' "$VERSION"
+            printf 'Source commit `%s`\n\n' "$GITHUB_SHA"
+            printf '| Tag | Digest-pinned image |\n| --- | --- |\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          report_failure() {
+            if (( $? != 0 )); then
+              printf '\nPublication incomplete. Check the failed command and confirm both GHCR tags before using this version.\n' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          }
+          trap report_failure EXIT
+
+          printf '%s\n' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          for image in "$BACKEND_IMAGE" "$FRONTEND_IMAGE"; do
+            ref="$image:$VERSION"
+            docker push "$ref"
+            digest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$ref" \
+              | jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))')
+            # Record each confirmed push before attempting the next package.
+            printf '| `%s` | `%s@%s` |\n' "$ref" "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          done

@@ -4,7 +4,6 @@ import json
 import re
 from http.client import HTTPConnection
 from http.cookiejar import CookieJar
-from pathlib import Path
 from secrets import token_hex
 from urllib.error import HTTPError
 from urllib.parse import urlencode
@@ -12,7 +11,28 @@ from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, Request, bu
 
 
 ORIGIN = "http://127.0.0.1:8080"
-PDF = Path(__file__).resolve().parents[1] / "smoke.pdf"
+
+
+def make_smoke_pdf():
+    objects = (
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] >>",
+    )
+    pdf = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(pdf))
+        pdf.extend(f"{number} 0 obj\n".encode() + body + b"\nendobj\n")
+
+    # PDF comments keep the fixture valid while exercising uploads larger than 1 MiB.
+    pdf.extend(b"% upload fixture padding\n" * 50_000)
+    xref_offset = len(pdf)
+    pdf.extend(b"xref\n0 4\n0000000000 65535 f \n")
+    for offset in offsets:
+        pdf.extend(f"{offset:010d} 00000 n \n".encode())
+    pdf.extend(f"trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n".encode())
+    return bytes(pdf)
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -126,7 +146,7 @@ def main():
     session = Session()
     check_routes(session)
     login(session)
-    pdf = PDF.read_bytes()
+    pdf = make_smoke_pdf()
     check_file(session, upload_pdf(session, pdf), pdf)
     check_request_limit()
     session.request("/api/auth/logout", method="POST", headers={"Origin": ORIGIN})
