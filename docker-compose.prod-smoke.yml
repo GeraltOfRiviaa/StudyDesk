@@ -1,0 +1,49 @@
+name: studydesk-prod-smoke
+
+services:
+  web:
+    build:
+      context: ./frontend
+      target: prod
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  api:
+    build:
+      context: ./backend
+      target: prod
+    environment:
+      MONGO_URL: mongodb://mongodb:27017/?directConnection=true
+      JWT_SECRET: ${STUDYDESK_SMOKE_JWT_SECRET:?Generate a disposable smoke-test JWT secret}
+      FRONTEND_ORIGINS: http://127.0.0.1:8080
+      AUTH_COOKIE_SECURE: "false"
+      FILE_STORAGE_ROOT: /data/uploads
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 3
+      start_period: 10m
+
+  mongodb:
+    image: mongodb/mongodb-community-server:8.0-ubi8
+    volumes:
+      - mongo:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 10s
+
+volumes:
+  mongo:
+  uploads:

@@ -107,15 +107,40 @@ Login permits 10 attempts per minute per IP, and registration permits 5 per 10 m
 
 Passwords created through registration or password change must have at least eight characters and fit within bcrypt’s 72-byte UTF-8 limit. Google sign-in is postponed. The seven-day JWT is carried in an HTTP-only cookie. Logout clears the browser cookie. A copied token can still be valid until it expires, including after a password change. Deleting the account invalidates its tokens because authenticated requests check that the account exists.
 
-### Production frontend
+### Production deployment (CP1)
 
-Pass a public HTTP(S) API URL or a same-origin API prefix such as `/api` when building the image:
+Build the two production targets from their respective contexts:
 
 ```text
-docker build --target prod --build-arg VITE_API_URL=/api -t studydesk-web:prod frontend
+docker build --target prod -t studydesk-api:prod backend
+docker build --target prod -t studydesk-web:prod frontend
 ```
 
-Vite embeds this public setting in the bundle. Rebuild the image to change it. For `/api`, configure your HTTPS ingress to route that prefix to FastAPI and strip the prefix. The Nginx image serves assets and supports direct HTML navigation on the declared app routes. Missing assets and misrouted API requests receive HTTP 404. Set the API’s exact allowed frontend origin and secure-cookie settings as above.
+The [frontend Dockerfile](frontend/Dockerfile) compiles React with `VITE_API_URL=/api` and copies the build into NGINX. The value is public and embedded at build time. The Kubernetes deployment uses the same bundle for every public domain. The [backend Dockerfile](backend/Dockerfile) runs one non-root Uvicorn worker. Supply `MONGO_URL` and `JWT_SECRET` at runtime. Environment files are excluded from both build contexts.
+
+The browser sends API calls to the web origin, including cookies. [NGINX](frontend/nginx.conf) serves assets and HTML navigation for the routes in `frontend/src/App.jsx`. It forwards `/api/...` to `api:8000` and removes the prefix on the upstream request. Uvicorn knows the public `/api` mount, so API redirects and OpenAPI URLs retain it. FastAPI still checks the browser origin on writes and controls file ranges. NGINX streams uploads and responses with an `11 MiB` request-body cap. Any future HTTPS Ingress should forward all paths, including `/api/...`, to the `web` Service on port `8080`. Its body size limit must allow the same `11 MiB` envelope.
+
+#### Local production smoke test
+
+Use Docker Desktop in Linux container mode. The [smoke Compose file](docker-compose.prod-smoke.yml) uses its own project, MongoDB 8.0 and named data volumes. It publishes only NGINX at `http://127.0.0.1:8080` and configures that exact origin with HTTP cookies. Generate a disposable JWT secret in the current PowerShell session:
+
+```powershell
+$env:STUDYDESK_SMOKE_JWT_SECRET = python -c "import secrets; print(secrets.token_hex(32))"
+docker compose -f docker-compose.prod-smoke.yml up --build --wait --wait-timeout 660
+python scripts/smoke_production.py
+```
+
+The smoke test checks HTML deep links, API routing, cookie auth, CSRF, uploads, downloads and PDF byte ranges through NGINX. It creates a disposable account and uploads the repository's `smoke.pdf`. In a browser, sign in with a separate disposable account, refresh the Library and a form page, and open a PDF preview in a new tab. To verify persistence, upload a file, run `docker compose -f docker-compose.prod-smoke.yml restart api`, and download the same file after the API is healthy. Stop the smoke stack with `docker compose -f docker-compose.prod-smoke.yml down`. Its volumes remain available for reuse.
+
+#### Rancher rollout prerequisites
+
+Render the [Kubernetes manifests](deploy/kubernetes/kustomization.yaml) offline with `kubectl kustomize deploy/kubernetes`. The output targets the existing `studydesk` namespace. Replace the placeholder image references and set `FRONTEND_ORIGINS` to the exact public HTTPS origin before rollout. The API reads `MONGO_URL` and `JWT_SECRET` from the existing `studydesk` Secret and mounts the 5 GiB `studydesk-uploads` PVC at `/data/uploads`. `AUTH_COOKIE_SECURE` is enabled. Until the trusted proxy chain is configured, login and registration rate limits share the NGINX source IP.
+
+Kubelet calls `/health/live` and `/health/ready` on the API Pod. Startup allows roughly ten minutes for storage verification, index setup and reconciliation. Liveness checks that the process is responding. Readiness uses a bounded MongoDB ping and confirms that the uploads directory still has its startup identity. The web Pod checks `/index.html` independently. NGINX keeps API health probes internal.
+
+**Ceph release gate.** Inspect the bound PVC, its StorageClass and CSI driver during rollout. The manifest requests UID/GID `10001` and `fsGroup: 10001`. Confirm the actual API Pod identity with `kubectl -n studydesk exec api-0 -- id` and directory permissions with `kubectl -n studydesk exec api-0 -- ls -ldn /data/uploads`. Wait for the first Pod to become ready before enabling traffic. Its startup calls `verify_storage()` as the runtime user, which creates, writes, reads and removes a temporary file on the mounted Ceph volume. If the mount is unwritable, startup fails. Resolve the ownership or group-write permissions with the storage administrator, then repeat the rollout check. A local Docker volume exercise cannot verify Ceph permissions.
+
+**Single writer.** Keep the backend at one StatefulSet replica and one Uvicorn worker. Scaling above either limit or force-deleting its Pod is unsafe. A replacement could overlap with the original writer, and upload reservations, file recovery and account locks depend on exclusive access. Use graceful termination and confirm the old process has stopped before any manual recovery that could start a replacement. Take coordinated backups of MongoDB and the uploads volume. Stop the API before restoring the pair.
 
 ### Backend regression tests
 
