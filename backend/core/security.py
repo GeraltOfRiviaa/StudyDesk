@@ -1,6 +1,7 @@
 from asyncio import Lock
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from secrets import token_hex
 from weakref import WeakValueDictionary
 
 import bcrypt
@@ -28,8 +29,6 @@ users_collection = db["users"]
 JWT_ALGORITHM = "HS256"
 SESSION_DURATION = timedelta(days=7)
 BCRYPT_ROUNDS = 12
-# A hash of discarded random bytes at the same cost as new passwords.
-_DUMMY_PASSWORD_HASH = "$2b$12$A9f739fREMyQfl2ah7EEDuBcTYHBBvnkLkJIb13DmVxv0B7EQbADS"
 _account_write_locks: WeakValueDictionary[str, Lock] = WeakValueDictionary()
 
 
@@ -63,8 +62,8 @@ def _check_login_password(password: str, hashed: str | None) -> bool:
         except ValueError:
             pass
 
-    # A missing hash, malformed hash or oversized password must not make a failed login cheap.
-    _check_password("studydesk-login-probe", _DUMMY_PASSWORD_HASH)
+    # Spend one bcrypt operation at the current cost when a real password check is unavailable.
+    _hash_password(token_hex(32))
     return False
 
 

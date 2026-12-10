@@ -325,19 +325,28 @@ class AuthenticationTests(unittest.TestCase):
         with (
             self.client(headers={"Origin": ORIGIN}) as (_, client),
             patch.object(security.bcrypt, "checkpw", wraps=bcrypt.checkpw) as check,
+            patch.object(security.bcrypt, "hashpw", wraps=bcrypt.hashpw) as hash_password,
         ):
-            for username, password, hashes in (
-                ("student", "wrong", [real_hash]),
-                ("missing", "wrong", [security._DUMMY_PASSWORD_HASH]),
-                ("passwordless", "wrong", [security._DUMMY_PASSWORD_HASH]),
-                ("malformed", "wrong", ["malformed hash", security._DUMMY_PASSWORD_HASH]),
-                ("student", "a" * 73, [security._DUMMY_PASSWORD_HASH]),
+            for username, password, stored_hashes, expects_dummy_work in (
+                ("student", "wrong", [real_hash], False),
+                ("missing", "wrong", [], True),
+                ("passwordless", "wrong", [], True),
+                ("malformed", "wrong", ["malformed hash"], True),
+                ("student", "a" * 73, [], True),
             ):
                 with self.subTest(username=username, password_length=len(password)):
                     check.reset_mock()
+                    hash_password.reset_mock()
                     response = self.login(client, username, password)
                     self.assertEqual((response.status_code, response.json()), (401, {"detail": "Could not log in the user"}))
-                    self.assertEqual([call.args[1] for call in check.call_args_list], [hash_.encode() for hash_ in hashes])
+                    self.assertNotIn("set-cookie", response.headers)
+                    self.assertEqual([call.args[1] for call in check.call_args_list], [value.encode() for value in stored_hashes])
+                    if expects_dummy_work:
+                        hash_password.assert_called_once()
+                        _, salt = hash_password.call_args.args
+                        self.assertEqual(int(salt.split(b"$")[2]), security.BCRYPT_ROUNDS)
+                    else:
+                        hash_password.assert_not_called()
 
     def test_login_normalizes_only_bucket_key_and_ignores_forwarding(self):
         case_variant_id = ObjectId()
