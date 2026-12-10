@@ -10,16 +10,16 @@ File and Note update modals open in View mode. The shared **View** switch opens 
 
 | File | Functions and responsibilities |
 | --- | --- |
-| [`frontend/src/components/items/shared/ItemViewModeSwitch.jsx`](../frontend/src/components/items/shared/ItemViewModeSwitch.jsx#L3) | `ItemViewModeSwitch` renders the existing switch with the Note label and styling. Note and File supply its checked state, change callback, and disabled state. |
-| [`frontend/src/hooks/useItemViewMode.js`](../frontend/src/hooks/useItemViewMode.js#L3) | `useItemViewMode` starts in View. `onViewModeChange` checks whether a write blocks the switch, confirms a dirty draft, and invokes the modal's reset callback before rendering View. `canDiscardDraft` also supplies the existing navigation guards with the confirmation decision. |
-| [`frontend/src/components/files/FileUpdateModal.jsx`](../frontend/src/components/files/FileUpdateModal.jsx#L77) | `FileUpdateModal` renders both modes. The existing [`FilePreview`](../frontend/src/components/files/FileUpdateModal.jsx#L29) uses the content hook for the image viewer, PDF preview, and download. [`reconcile`](../frontend/src/components/files/FileUpdateModal.jsx#L120) updates saved field defaults after a partial write and keeps outstanding edits available. |
-| [`frontend/src/components/notes/NoteUpdateModal.jsx`](../frontend/src/components/notes/NoteUpdateModal.jsx#L23) | `UpdateNote` applies the shared controls to the Markdown view and existing editor. [`resetDraft`](../frontend/src/components/notes/NoteUpdateModal.jsx#L86) restores confirmed metadata and requests a link read if an earlier link write may have partially succeeded. |
-| [`frontend/tests/reliabilityBrowser.test.js`](../frontend/tests/reliabilityBrowser.test.js#L4806) | The Note and File modal regression exercises both modes through the Library against a mock API. |
+| [`frontend/src/components/items/shared/ItemViewModeSwitch.jsx`](../../frontend/src/components/items/shared/ItemViewModeSwitch.jsx#L3) | `ItemViewModeSwitch` renders the existing switch with the Note label and styling. Note and File supply its checked state, change callback, and disabled state. |
+| [`frontend/src/hooks/useItemViewMode.js`](../../frontend/src/hooks/useItemViewMode.js#L3) | `useItemViewMode` starts in View. `onViewModeChange` checks whether a write blocks the switch, confirms a dirty draft, and invokes the modal's reset callback before rendering View. `canDiscardDraft` also supplies the existing navigation guards with the confirmation decision. |
+| [`frontend/src/components/files/FileUpdateModal.jsx`](../../frontend/src/components/files/FileUpdateModal.jsx#L77) | `FileUpdateModal` renders both modes. The existing [`FilePreview`](../../frontend/src/components/files/FileUpdateModal.jsx#L29) uses the content hook for the image viewer, PDF preview, and download. [`reconcile`](../../frontend/src/components/files/FileUpdateModal.jsx#L120) updates saved field defaults after a partial write and keeps outstanding edits available. |
+| [`frontend/src/components/notes/NoteUpdateModal.jsx`](../../frontend/src/components/notes/NoteUpdateModal.jsx#L23) | `UpdateNote` applies the shared controls to the Markdown view and existing editor. [`resetDraft`](../../frontend/src/components/notes/NoteUpdateModal.jsx#L86) restores confirmed metadata and requests a link read if an earlier link write may have partially succeeded. |
+| [`frontend/tests/reliabilityBrowser.test.js`](../../frontend/tests/reliabilityBrowser.test.js#L4806) | The Note and File modal regression exercises both modes through the Library against a mock API. |
 
 ### Execution flow and recovery
 
-1. A Library row, Dashboard item, or clickable link opens the update modal through [`ItemsModalRenderer`](../frontend/src/components/items/ItemsModalRenderer.jsx#L147). Each opening mounts a new modal, so it starts in View. The modal loads links separately from the item details. React Hook Form registers the links field before applying the response so header badges populate even while the selector is hidden.
-2. The File modal keeps its [`useFileContent(file, signal)`](../frontend/src/hooks/useFileContent.js#L14) state across mode changes. The existing hook checks the PDF preview URL or loads the image, and provides download and retry actions. The metadata uses the existing formatting functions. A failed link read offers **Retry links** in either File mode, independently of the preview status.
+1. A Library row, Dashboard item, or clickable link opens the update modal through [`ItemsModalRenderer`](../../frontend/src/components/items/ItemsModalRenderer.jsx#L147). Each opening mounts a new modal, so it starts in View. The modal loads links separately from the item details. React Hook Form registers the links field before applying the response so header badges populate even while the selector is hidden.
+2. The File modal keeps its [`useFileContent(file, signal)`](../../frontend/src/hooks/useFileContent.js#L14) state across mode changes. The existing hook checks the PDF preview URL or loads the image, and provides download and retry actions. The metadata uses the existing formatting functions. A failed link read offers **Retry links** in either File mode, independently of the preview status.
 3. Switching to Edit shows the existing fields. On the way back to View, declining confirmation keeps the current draft. Accepting discards field edits. File resets to the defaults confirmed by the last load or recovery. Note restores its latest confirmed fields and reloads links if synchronization failed after the metadata write.
 4. Save and Delete continue through the existing write handlers and query refresh logic. The switch is disabled while either action runs. A successful save updates the shared data and closes the modal. A partial save keeps the editor open with its existing feedback. Close and linked-item navigation continue through the modal provider's guard.
 
@@ -48,11 +48,11 @@ Events open in View with the saved description, dates and times, recurrence, and
 
 | File | Functions and responsibilities |
 | --- | --- |
-| [`frontend/src/components/events/EventUpdateModal.jsx`](../frontend/src/components/events/EventUpdateModal.jsx#L30) | `EventEditor` connects the shared mode switch to the Event form, link query, header, and recovery handlers. [`resetDraft`](../frontend/src/components/events/EventUpdateModal.jsx#L75) restores confirmed values and resets the time-editing anchor. |
-| [`frontend/src/components/events/EventView.jsx`](../frontend/src/components/events/EventView.jsx#L5) | `EventView` formats the saved schedule using the existing date, timezone, recurrence, and reminder utilities. |
-| [`frontend/src/lib/eventReminders.js`](../frontend/src/lib/eventReminders.js#L8) | `REMINDER_PRESETS` and `reminderLabel` supply the same labels to `EventView` and the controls in [`frontend/src/components/events/EventFields.jsx`](../frontend/src/components/events/EventFields.jsx#L111). |
-| [`frontend/src/components/items/shared/ItemModalFooter.jsx`](../frontend/src/components/items/shared/ItemModalFooter.jsx#L6) | `ItemModalFooter` uses the caller's `viewMode` to hide the editor buttons. It renders supplied item actions and omits the footer when there is nothing to render. |
-| [`frontend/src/components/notes/NoteUpdateModal.jsx`](../frontend/src/components/notes/NoteUpdateModal.jsx#L160) and [`frontend/src/components/files/FileUpdateModal.jsx`](../frontend/src/components/files/FileUpdateModal.jsx#L215) | The Note and File update modals pass their current mode to the shared footer. |
+| [`frontend/src/components/events/EventUpdateModal.jsx`](../../frontend/src/components/events/EventUpdateModal.jsx#L30) | `EventEditor` connects the shared mode switch to the Event form, link query, header, and recovery handlers. [`resetDraft`](../../frontend/src/components/events/EventUpdateModal.jsx#L75) restores confirmed values and resets the time-editing anchor. |
+| [`frontend/src/components/events/EventView.jsx`](../../frontend/src/components/events/EventView.jsx#L5) | `EventView` formats the saved schedule using the existing date, timezone, recurrence, and reminder utilities. |
+| [`frontend/src/lib/eventReminders.js`](../../frontend/src/lib/eventReminders.js#L8) | `REMINDER_PRESETS` and `reminderLabel` supply the same labels to `EventView` and the controls in [`frontend/src/components/events/EventFields.jsx`](../../frontend/src/components/events/EventFields.jsx#L111). |
+| [`frontend/src/components/items/shared/ItemModalFooter.jsx`](../../frontend/src/components/items/shared/ItemModalFooter.jsx#L6) | `ItemModalFooter` uses the caller's `viewMode` to hide the editor buttons. It renders supplied item actions and omits the footer when there is nothing to render. |
+| [`frontend/src/components/notes/NoteUpdateModal.jsx`](../../frontend/src/components/notes/NoteUpdateModal.jsx#L160) and [`frontend/src/components/files/FileUpdateModal.jsx`](../../frontend/src/components/files/FileUpdateModal.jsx#L215) | The Note and File update modals pass their current mode to the shared footer. |
 
 ### Execution flow and recovery
 
@@ -68,7 +68,7 @@ CP2 uses the existing API, database structures, and settings. The shared footer'
 | Check | Result |
 | --- | --- |
 | `node --test tests/eventFields.test.js tests/eventReminders.test.js` | 21 passed. Covers validation, timezone and daylight saving calculations, recurrence, exclusions, and reminder scheduling. |
-| Targeted [Chromium scenarios](../frontend/tests/reliabilityBrowser.test.js#L5233) | 7 passed. Covers Event presentation and editing, the Note and File footer changes, Calendar and reminder entry points, Library links, and the existing Form footer. Includes keyboard switching, narrow-screen overflow, draft confirmation, partial-write recovery, and pending links from creation. Chrome used temporary profiles and the local mock API outside the managed shell, following the CP1 workaround. |
+| Targeted [Chromium scenarios](../../frontend/tests/reliabilityBrowser.test.js#L5233) | 7 passed. Covers Event presentation and editing, the Note and File footer changes, Calendar and reminder entry points, Library links, and the existing Form footer. Includes keyboard switching, narrow-screen overflow, draft confirmation, partial-write recovery, and pending links from creation. Chrome used temporary profiles and the local mock API outside the managed shell, following the CP1 workaround. |
 | `npm run lint` and `npm run build` | Both passed. Vite reported its large-chunk warning. |
 
 ### Developer visual approval
@@ -86,12 +86,12 @@ Forms open in View with their saved description, question count, optional time l
 
 | File | Functions and responsibilities |
 | --- | --- |
-| [`frontend/src/components/forms/FormUpdateModal.jsx`](../frontend/src/components/forms/FormUpdateModal.jsx#L37) | `FormEditor` manages the View switch, edit draft, and action navigation. [`confirmResultsReset`](../frontend/src/components/forms/FormUpdateModal.jsx#L98) submits the confirmed history revision and keeps it available after an uncertain reset. |
-| [`frontend/src/components/forms/FormView.jsx`](../frontend/src/components/forms/FormView.jsx#L4) | `FormView(form, history)` displays saved details and formats the complete average and latest score. |
-| [`frontend/src/components/forms/FormHistoryStatus.jsx`](../frontend/src/components/forms/FormHistoryStatus.jsx#L3) | `FormHistoryStatus` gives the modal and Results page the same loading, retry, and cursor-reload states. |
-| [`frontend/src/hooks/useFormResults.js`](../frontend/src/hooks/useFormResults.js#L44) | `useFormResultHistory` follows all pages under the existing account-and-form query key. [`useFormResultsReset`](../frontend/src/hooks/useFormResults.js#L99) submits the revision, locks concurrent reset requests, and refreshes the result queries. |
-| [`frontend/src/pages/FormResults.jsx`](../frontend/src/pages/FormResults.jsx#L42) | `History` keeps the results table, chart, and links to attempt review. |
-| [`frontend/src/components/items/shared/ItemModalFooter.jsx`](../frontend/src/components/items/shared/ItemModalFooter.jsx#L6) | `ItemModalFooter` renders edit buttons and caller-supplied actions. Note, File, Event, and Form create modals supply Cancel through `actions`. |
+| [`frontend/src/components/forms/FormUpdateModal.jsx`](../../frontend/src/components/forms/FormUpdateModal.jsx#L37) | `FormEditor` manages the View switch, edit draft, and action navigation. [`confirmResultsReset`](../../frontend/src/components/forms/FormUpdateModal.jsx#L98) submits the confirmed history revision and keeps it available after an uncertain reset. |
+| [`frontend/src/components/forms/FormView.jsx`](../../frontend/src/components/forms/FormView.jsx#L4) | `FormView(form, history)` displays saved details and formats the complete average and latest score. |
+| [`frontend/src/components/forms/FormHistoryStatus.jsx`](../../frontend/src/components/forms/FormHistoryStatus.jsx#L3) | `FormHistoryStatus` gives the modal and Results page the same loading, retry, and cursor-reload states. |
+| [`frontend/src/hooks/useFormResults.js`](../../frontend/src/hooks/useFormResults.js#L44) | `useFormResultHistory` follows all pages under the existing account-and-form query key. [`useFormResultsReset`](../../frontend/src/hooks/useFormResults.js#L99) submits the revision, locks concurrent reset requests, and refreshes the result queries. |
+| [`frontend/src/pages/FormResults.jsx`](../../frontend/src/pages/FormResults.jsx#L42) | `History` keeps the results table, chart, and links to attempt review. |
+| [`frontend/src/components/items/shared/ItemModalFooter.jsx`](../../frontend/src/components/items/shared/ItemModalFooter.jsx#L6) | `ItemModalFooter` renders edit buttons and caller-supplied actions. Note, File, Event, and Form create modals supply Cancel through `actions`. |
 
 ### Execution flow and recovery
 
@@ -108,7 +108,7 @@ CP3 reuses the existing page size, result revisions, and API routes. It introduc
 | Check | Result |
 | --- | --- |
 | `node --test --test-concurrency=1 tests/formResults.test.js tests/formsApi.test.js tests/questionBuilder.test.js` | 21 passed. Covers score aggregation, result revisions and cursor validation, result cache refresh, and metadata or question write recovery. |
-| Targeted [Chromium scenarios](../frontend/tests/reliabilityBrowser.test.js#L4266) | 9 passed. Covers empty and paginated Form statistics, refresh after completing a test or editing questions, reset conflict and retry, existing Form actions, narrow footers, and creation and confirmation Cancel buttons. Chrome ran against the local mock API with temporary profiles outside the managed shell. |
+| Targeted [Chromium scenarios](../../frontend/tests/reliabilityBrowser.test.js#L4266) | 9 passed. Covers empty and paginated Form statistics, refresh after completing a test or editing questions, reset conflict and retry, existing Form actions, narrow footers, and creation and confirmation Cancel buttons. Chrome ran against the local mock API with temporary profiles outside the managed shell. |
 | `npm run lint` and `npm run build` | Both passed. Vite reported its large-chunk warning. |
 
 ### Developer visual approval
@@ -122,11 +122,11 @@ CP3 reuses the existing page size, result revisions, and API routes. It introduc
 
 | Flow | Browser coverage |
 | --- | --- |
-| Item opening | The [Dashboard Single scenario](../frontend/tests/reliabilityBrowser.test.js#L2298) checks default View mode for all four types. The [Calendar scenario](../frontend/tests/reliabilityBrowser.test.js#L2695) and [reminder scenario](../frontend/tests/reliabilityBrowser.test.js#L5783) check Event entry points. Library rows and clickable header links are exercised in the item scenarios. |
-| Note and File | The [Note and File scenario](../frontend/tests/reliabilityBrowser.test.js#L4806) checks Markdown, file metadata, image preview, the PDF link and download action, saved header tags and links, discard prompts, and recovery after partial link writes. |
-| Event | The [Event presentation](../frontend/tests/reliabilityBrowser.test.js#L5233) and [Event editor](../frontend/tests/reliabilityBrowser.test.js#L5384) scenarios check saved timezone and recurrence, multi-day dates, reminders, draft guards, exclusion and restoration, and partial-write recovery. |
-| Form | The [Form history](../frontend/tests/reliabilityBrowser.test.js#L4266) and [Form metadata](../frontend/tests/reliabilityBrowser.test.js#L4542) scenarios check scores across all pages, header tags and links, mode-specific actions, reset confirmation and recovery, draft guards, and uncertain metadata saves. The test-taking and question-builder scenarios verify refreshing the scores after completed tests and question changes. |
-| Close and Cancel | The update scenarios exercise **X** and edit-only Save and Delete, while the [creation scenario](../frontend/tests/reliabilityBrowser.test.js#L3210) and reset and test confirmations exercise their retained **Cancel** actions. |
+| Item opening | The [Dashboard Single scenario](../../frontend/tests/reliabilityBrowser.test.js#L2298) checks default View mode for all four types. The [Calendar scenario](../../frontend/tests/reliabilityBrowser.test.js#L2695) and [reminder scenario](../../frontend/tests/reliabilityBrowser.test.js#L5783) check Event entry points. Library rows and clickable header links are exercised in the item scenarios. |
+| Note and File | The [Note and File scenario](../../frontend/tests/reliabilityBrowser.test.js#L4806) checks Markdown, file metadata, image preview, the PDF link and download action, saved header tags and links, discard prompts, and recovery after partial link writes. |
+| Event | The [Event presentation](../../frontend/tests/reliabilityBrowser.test.js#L5233) and [Event editor](../../frontend/tests/reliabilityBrowser.test.js#L5384) scenarios check saved timezone and recurrence, multi-day dates, reminders, draft guards, exclusion and restoration, and partial-write recovery. |
+| Form | The [Form history](../../frontend/tests/reliabilityBrowser.test.js#L4266) and [Form metadata](../../frontend/tests/reliabilityBrowser.test.js#L4542) scenarios check scores across all pages, header tags and links, mode-specific actions, reset confirmation and recovery, draft guards, and uncertain metadata saves. The test-taking and question-builder scenarios verify refreshing the scores after completed tests and question changes. |
+| Close and Cancel | The update scenarios exercise **X** and edit-only Save and Delete, while the [creation scenario](../../frontend/tests/reliabilityBrowser.test.js#L3210) and reset and test confirmations exercise their retained **Cancel** actions. |
 
 ### Results and limitations
 

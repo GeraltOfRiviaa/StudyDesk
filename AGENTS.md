@@ -133,7 +133,7 @@ Always base the walkthrough on the actual implemented code, not the original pla
 Before implementing or modifying database-related functionality, consult:
 
 - `docs/database-schema.md` — Database collections, fields, relationships and implementation guidelines.
-- `docs/database-schema.png` — Original visual database design.
+- `docs/design/database-schema.png` — Original visual database design.
 
 The schema describes both implemented and planned functionality. Always inspect the current backend models and collection mappings before making changes.
 

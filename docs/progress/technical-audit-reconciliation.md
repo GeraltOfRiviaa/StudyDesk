@@ -1,6 +1,6 @@
 # StudyDesk technical audit reconciliation
 
-This report covers the finding IDs assigned to Checkpoints 1–6. It records implementation evidence separately from checks that need a deployed environment. Checkpoints 1–5 were manually verified before Checkpoint 6, and their retained regressions were rerun.
+This historical report covers the finding IDs assigned to Checkpoints 1–6. It records implementation evidence separately from checks that need a deployed environment. Checkpoints 1–5 were manually verified before Checkpoint 6, and their retained regressions were rerun.
 
 | Checkpoint | Finding | Status | Implementation and verification evidence |
 | --- | --- | --- | --- |
@@ -26,7 +26,7 @@ This report covers the finding IDs assigned to Checkpoints 1–6. It records imp
 ## Remaining items
 
 - **Unresolved** · The previously identified dangling link requires a separately approved data repair. Checkpoint 6 used disposable databases and made no change to that record.
-- **Deferred at the time of this audit** · Google sign-in, Files, Events, Forms, Dashboard containers, physical file cleanup, Form Response deletion workflows, and specialized calendar indexes. See the [current Events documentation](Database%20Queries.md#events).
+- **Deferred at the time of this audit** · Google sign-in, Files, Events, Forms, Dashboard containers, physical file cleanup, Form Response deletion workflows, and specialized calendar indexes. See the [current Events documentation](../features/events.md#api).
 - **Intentionally deferred** · Server-side JWT revocation and cross-process locking. A copied JWT can be valid until expiry, and per-user write locks and rate counters coordinate a single API process.
 - Case-insensitive substring regex can scan owner-scoped candidates. Cursor traversal assumes an unchanged dataset for stable membership across pages. MongoDB Search was removed from the design.
 
@@ -45,4 +45,4 @@ An isolated Compose project verified the local Vite fallback, API startup, regis
 
 The production image built with `VITE_API_URL=/api` and failed with the documented configuration error when the value was omitted. A fresh Nginx container returned 200 for direct routes and a built asset, and 404 for missing assets and misrouted API requests. The build reported a chunk-size warning.
 
-Live GitHub Codespaces port forwarding and a deployed production ingress require those environments. The deployment instructions document both configurations.
+Live GitHub Codespaces port forwarding and a deployed production ingress require those environments. See [Codespaces](../development.md#codespaces) and [production deployment](../deployment.md) for the current instructions.

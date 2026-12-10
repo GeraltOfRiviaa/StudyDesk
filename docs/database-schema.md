@@ -2,7 +2,7 @@
 
 ## Purpose and status
 
-This document transcribes the MongoDB database design diagram. It is a design reference, not a guarantee that every collection or field is implemented. Check the current backend models and collection mappings before making changes.
+This reference records the MongoDB design and current implementation details. The [original database diagram](design/database-schema.png) preserves the design history. Check the backend models and collection mappings before making changes.
 
 ### Naming differences
 
@@ -11,7 +11,7 @@ This document transcribes the MongoDB database design diagram. It is a design re
 | `archive` | `files` |
 | `master_tags` | `tags` |
 
-The diagram's container types are `note`, `archive`, `calendar`, and `form`. The current item and container models use `note`, `file`, `event`, and `form`. The Dashboard backend includes container CRUD, responsive layouts, and reference cleanup using the existing baseline index. See the [Dashboard checkpoint log](dashboard-v1-progress.md).
+The diagram's container types are `note`, `archive`, `calendar`, and `form`. The current item and container models use `note`, `file`, `event`, and `form`. The Dashboard backend includes container CRUD, responsive layouts, and reference cleanup using the existing baseline index. See the [Dashboard checkpoint log](progress/dashboard-v1.md).
 
 ## Collections
 
@@ -61,7 +61,7 @@ Only `title` and `tags` are user-editable. Public file models omit `storage_path
 
 ### events
 
-Events V1 uses one MongoDB document for an event or an entire repeating series. The backend calculates occurrences on demand from the original event and exposes authenticated CRUD, occurrence, and exclusion routes. See the [Events API](Database%20Queries.md#events).
+Events V1 uses one MongoDB document for an event or an entire repeating series. The backend calculates occurrences on demand from the original event and exposes authenticated CRUD, occurrence, and exclusion routes. See the [Events API](features/events.md#api).
 
 | Field | Type | Description |
 |---|---|---|
@@ -263,7 +263,7 @@ Each entry under `containers.layout` (`desktop`, `tablet`, `mobile`) is an indep
 
 The API requires strict integers, nonnegative coordinates, positive dimensions, a maximum height of 900 units, and right and bottom edges at or below 27,000. Layout writes check collisions within each breakpoint for the current owner. Creation requires all three rectangles and their current version tokens. A layout patch replaces the submitted rectangles and preserves omitted breakpoints. The API allows up to 30 containers per owner.
 
-Dashboard renders 12 desktop, 6 tablet, and 2 mobile columns. It switches to tablet at a measured grid width of 640 px and desktop at 1,024 px. View-specific pixel sizing, the 100-unit tile height limit, and the 3,000-row editing limit are frontend rules. Saved rectangles that exceed presentation limits remain readable. Proposed repairs require an explicit Save, and tiles without a valid placement appear in the recovery list. [Dashboard geometry](dashboard-v1-progress.md#cp101--responsive-grid-geometry-validation-and-layout-recovery)
+Dashboard renders 12 desktop, 6 tablet, and 2 mobile columns. It switches to tablet at a measured grid width of 640 px and desktop at 1,024 px. View-specific pixel sizing, the 100-unit tile height limit, and the 3,000-row editing limit are frontend rules. Saved rectangles that exceed presentation limits remain readable. Proposed repairs require an explicit Save, and tiles without a valid placement appear in the recovery list. [Dashboard geometry](progress/dashboard-v1.md#cp101--responsive-grid-geometry-validation-and-layout-recovery)
 
 ## Relationships
 
@@ -307,9 +307,9 @@ MongoDB indexes the individual values of each `tags` or `filter_tags` array. The
 
 Tag sorting computes the first owned tag name by joining to the tags collection after the item filters. The key stays in the query and cursor. Catalog listings project the existing event and form descriptions from the same item aggregation.
 
-Title search uses case-insensitive substring regex. The owner prefix can limit the candidates, and the regex is evaluated against those titles. Calendar and recurrence indexes are deferred until their actual queries are implemented.
+Title search uses case-insensitive substring regex. The owner prefix can limit the candidates, and the regex is evaluated against those titles. The occurrence API calculates schedules from owner-scoped Event candidates. The current baseline does not include dedicated calendar or recurrence indexes. [Occurrences](features/events.md#api)
 
-Run the [read-only deployment preflight](../README.md#database-index-deployment) before starting the updated API against an existing database.
+Run the [read-only deployment preflight](deployment.md#database-index-deployment) before starting the updated API against an existing database.
 
 ## Implementation guidance (agreed design direction)
 
