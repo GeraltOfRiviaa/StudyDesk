@@ -9,7 +9,7 @@ StudyDesk is a modular workspace for students to organize study material, plan t
 
 [Open StudyDesk](https://studydesk.kube.sspu-opava.cz/)
 
-<!-- Main application screenshot: add docs/screenshots/hero.png and insert a Markdown image here. -->
+<img width="2525" height="1312" alt="hero" src="https://github.com/user-attachments/assets/b9f10985-638e-4e0b-a2b5-e462f2e03c3d" />
 
 ## About the project
 
@@ -30,11 +30,21 @@ The **Library** is the central browser for everything you own. The **Dashboard**
 
 ## Screenshots
 
-<!-- Dashboard: add docs/screenshots/dashboard.png and insert a Markdown image here. -->
-<!-- Library: add docs/screenshots/library.png and insert a Markdown image here. -->
-<!-- Notes: add docs/screenshots/notes.png and insert a Markdown image here. -->
-<!-- Forms: add docs/screenshots/forms.png and insert a Markdown image here. -->
-<!-- Calendar: add docs/screenshots/calendar.png and insert a Markdown image here. -->
+
+
+<img width="2524" height="1308" alt="dashboard" src="https://github.com/user-attachments/assets/835fc606-f26a-48f9-bc06-58488bc7590b" />
+
+
+<img width="2524" height="1308" alt="library" src="https://github.com/user-attachments/assets/46adabb2-fdc5-473b-8b86-950c6693489f" />
+
+
+<img width="2524" height="1307" alt="notes" src="https://github.com/user-attachments/assets/e9507978-cc13-465b-b466-961ffc5f589b" />
+
+
+<img width="2523" height="1308" alt="forms" src="https://github.com/user-attachments/assets/c20afba4-c6ba-41a0-9f16-580bcc01f514" />
+
+<img width="2522" height="1307" alt="calendar" src="https://github.com/user-attachments/assets/82258755-c397-495b-8153-ca0ded37ba95" />
+
 
 See the [screenshot checklist](docs/screenshots/README.md) and [design references](docs/design/README.md).
 
