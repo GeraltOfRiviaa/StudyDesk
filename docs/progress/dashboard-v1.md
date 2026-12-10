@@ -10,21 +10,21 @@ CP1 defines the container document, create and patch inputs, and public response
 
 | File | Responsibility |
 |---|---|
-| [backend/models/container.py](../backend/models/container.py) | Container configurations, responsive geometry, patch merging, and BSON and public representations |
-| [backend/models/types.py](../backend/models/types.py) | Shared ObjectId, tag, UTC timestamp, and match validation types |
-| [backend/models/event.py](../backend/models/event.py), [backend/core/search.py](../backend/core/search.py) | Use the shared types through existing Event and Library interfaces |
-| [backend/tests/test_containers.py](../backend/tests/test_containers.py), [backend/tests/test_indexes.py](../backend/tests/test_indexes.py) | Model, BSON, public projection, and startup index regressions |
-| [docs/database-schema.md](database-schema.md), [docs/Database Schema Validation.md](Database%20Schema%20Validation.md), [README.md](../README.md) | Current schema, application validation rules, and Dashboard status |
+| [backend/models/container.py](../../backend/models/container.py) | Container configurations, responsive geometry, patch merging, and BSON and public representations |
+| [backend/models/types.py](../../backend/models/types.py) | Shared ObjectId, tag, UTC timestamp, and match validation types |
+| [backend/models/event.py](../../backend/models/event.py), [backend/core/search.py](../../backend/core/search.py) | Use the shared types through existing Event and Library interfaces |
+| [backend/tests/test_containers.py](../../backend/tests/test_containers.py), [backend/tests/test_indexes.py](../../backend/tests/test_indexes.py) | Model, BSON, public projection, and startup index regressions |
+| [docs/database-schema.md](../database-schema.md), [draft database validators](../design/draft-database-validators.md), [project README](../../README.md) | Database reference, draft validators, and project overview |
 
 ### Functions and execution flow
 
 | Entry point | Caller and responsibility |
 |---|---|
-| [`ContainerCreate`](../backend/models/container.py#L137) | Validates a complete create configuration, including its initial layouts. With tags and an omitted match, it defaults to `any`. |
-| [`ContainerSettings.validate_configuration()`](../backend/models/container.py#L90) | Shared validation for create settings, stored, and public models. Checks item/view compatibility, settings, and reference rules. |
-| [`ResponsiveContainerLayout.validate_for_view(view)`](../backend/models/container.py#L67) | Checks each rectangle against its breakpoint's column count and the selected view's size limits. |
-| [`ContainerUpdate.apply_to(stored)`](../backend/models/container.py#L182) | Merges supplied fields into a saved `ContainerDB`, preserves omitted breakpoints, and validates the merged result. |
-| [`ContainerDB.to_mongo()`](../backend/models/container.py#L156) and [`ContainerPublic`](../backend/models/container.py#L143) | Convert model IDs to BSON for persistence and project saved documents or model instances to public string IDs without the owner ID. |
+| [`ContainerCreate`](../../backend/models/container.py#L137) | Validates a complete create configuration, including its initial layouts. With tags and an omitted match, it defaults to `any`. |
+| [`ContainerSettings.validate_configuration()`](../../backend/models/container.py#L90) | Shared validation for create settings, stored, and public models. Checks item/view compatibility, settings, and reference rules. |
+| [`ResponsiveContainerLayout.validate_for_view(view)`](../../backend/models/container.py#L67) | Checks each rectangle against its breakpoint's column count and the selected view's size limits. |
+| [`ContainerUpdate.apply_to(stored)`](../../backend/models/container.py#L182) | Merges supplied fields into a saved `ContainerDB`, preserves omitted breakpoints, and validates the merged result. |
+| [`ContainerDB.to_mongo()`](../../backend/models/container.py#L156) and [`ContainerPublic`](../../backend/models/container.py#L143) | Convert model IDs to BSON for persistence and project saved documents or model instances to public string IDs without the owner ID. |
 
 1. The complete create model receives all three rectangles. It checks each rectangle and the configuration. CP2 uses its full dump, including defaults, to construct the stored model.
 2. An update input can supply a complete replacement rectangle for any breakpoint. `apply_to()` merges it with the saved settings and validates against the saved type and view. Omitted nullable values preserve the saved values. Explicit null clears a match or item reference where the view allows it.
@@ -32,7 +32,7 @@ CP1 defines the container document, create and patch inputs, and public response
 
 ### Configuration and errors
 
-- The [database schema](database-schema.md#containers) records the filter defaults and 100-tag limit. CP10.1 supersedes the earlier Dashboard geometry.
+- The [database schema](../database-schema.md#containers) records the filter defaults and 100-tag limit. CP10.1 supersedes the earlier Dashboard geometry.
 - A null `filter_match` applies no tag restriction. The value `none` matches only untagged items. CP1 added `sort=tags` to the table and catalog models. CP3 implements the ordering and cursor behavior described below.
 - Invalid inputs raise Pydantic validation errors. The model's merge runs in memory and leaves the original document unchanged. CP2 is responsible for coordinating writes and validating conditions that require a database.
 
@@ -55,11 +55,11 @@ The authenticated `/containers` API creates, lists, reads, updates, and deletes 
 
 | File | Important functions and callers |
 |---|---|
-| [backend/main.py](../backend/main.py#L128), [backend/routers/containers.py](../backend/routers/containers.py#L109) | The application mounts the router. Routes authenticate and validate requests, and write routes acquire the existing account lock before calling core functions. The router declares OpenAPI schemas and examples. |
-| [backend/models/container.py](../backend/models/container.py#L131) | `ContainerCreateRequest` validates settings before layout generation. `ContainerSettingsUpdate` is the settings-only patch. `ContainerLayoutBatch` validates IDs, rectangles, and version coverage. |
-| [backend/core/containers.py](../backend/core/containers.py#L138) | `create_container()` checks capacity and references. `save_layouts()` loads the owner's snapshot under the account lock, uses `_batch_moves()` to plan the save, and persists the steps. `_reconcile()` resolves a write whose acknowledgment was lost. |
-| [backend/core/container_layout.py](../backend/core/container_layout.py#L39) | `initial_layout()` chooses the first position for each new rectangle. `plan_breakpoint()` simulates and validates every move for one breakpoint. Neither function writes to MongoDB. |
-| [backend/tests/test_container_api.py](../backend/tests/test_container_api.py), [backend/tests/test_container_layout.py](../backend/tests/test_container_layout.py), [backend/tests/test_file_deletion.py](../backend/tests/test_file_deletion.py#L79) | API and planner regressions, plus the repaired demo-reset tests using a mock HTTP client. |
+| [backend/main.py](../../backend/main.py#L128), [backend/routers/containers.py](../../backend/routers/containers.py#L109) | The application mounts the router. Routes authenticate and validate requests, and write routes acquire the existing account lock before calling core functions. The router declares OpenAPI schemas and examples. |
+| [backend/models/container.py](../../backend/models/container.py#L131) | `ContainerCreateRequest` validates settings before layout generation. `ContainerSettingsUpdate` is the settings-only patch. `ContainerLayoutBatch` validates IDs, rectangles, and version coverage. |
+| [backend/core/containers.py](../../backend/core/containers.py#L138) | `create_container()` checks capacity and references. `save_layouts()` loads the owner's snapshot under the account lock, uses `_batch_moves()` to plan the save, and persists the steps. `_reconcile()` resolves a write whose acknowledgment was lost. |
+| [backend/core/container_layout.py](../../backend/core/container_layout.py#L39) | `initial_layout()` chooses the first position for each new rectangle. `plan_breakpoint()` simulates and validates every move for one breakpoint. Neither function writes to MongoDB. |
+| [backend/tests/test_container_api.py](../../backend/tests/test_container_api.py), [backend/tests/test_container_layout.py](../../backend/tests/test_container_layout.py), [backend/tests/test_file_deletion.py](../../backend/tests/test_file_deletion.py#L79) | API and planner regressions, plus the repaired demo-reset tests using a mock HTTP client. |
 
 ### Execution flow
 
@@ -92,11 +92,11 @@ The backend now provides tag-sorted Library pages, opt-in catalog descriptions, 
 
 | File | Important functions and callers |
 |---|---|
-| [backend/main.py](../backend/main.py#L80), [backend/core/search.py](../backend/core/search.py#L113), [backend/core/pagination.py](../backend/core/pagination.py#L61), [backend/models/types.py](../backend/models/types.py#L177) | `get_items()` passes catalog projection and sorting to `filtered_list()`. `filtered_item_page()` uses the computed tag sort key and the shared cursor codec. |
-| [backend/routers/events.py](../backend/routers/events.py#L92), [backend/core/events.py](../backend/core/events.py#L121), [backend/core/event_occurrences.py](../backend/core/event_occurrences.py#L65) | The occurrences route filters candidates before expanding them. The next-occurrence route uses the same schedule engine to find the first future start for one event. |
-| [backend/core/containers.py](../backend/core/containers.py#L186), [backend/core/container_writes.py](../backend/core/container_writes.py#L37), [backend/core/async_work.py](../backend/core/async_work.py#L12) | `_write_settings()` remembers an uncertain patch inside the cancellation guard. `settle_pending_write()` is called under the account lock before container writes and reference deletion. |
-| [backend/core/items.py](../backend/core/items.py#L115), [backend/core/bulk.py](../backend/core/bulk.py#L54), [backend/core/file_deletion.py](../backend/core/file_deletion.py#L63), [backend/core/tags.py](../backend/core/tags.py#L146), [backend/core/accounts.py](../backend/core/accounts.py#L15) | Existing deletion entry points use the shared write barrier and cleanup operations. Note deletion translates an interrupted database operation to `503`. |
-| [backend/tests/test_pagination.py](../backend/tests/test_pagination.py), [backend/tests/test_event_api.py](../backend/tests/test_event_api.py), [backend/tests/test_form_api.py](../backend/tests/test_form_api.py), [backend/tests/test_container_api.py](../backend/tests/test_container_api.py) | Cover API payloads, paging, next starts, latest completed results, deletion paths, and recovery after lost acknowledgments. |
+| [backend/main.py](../../backend/main.py#L80), [backend/core/search.py](../../backend/core/search.py#L113), [backend/core/pagination.py](../../backend/core/pagination.py#L61), [backend/models/types.py](../../backend/models/types.py#L177) | `get_items()` passes catalog projection and sorting to `filtered_list()`. `filtered_item_page()` uses the computed tag sort key and the shared cursor codec. |
+| [backend/routers/events.py](../../backend/routers/events.py#L92), [backend/core/events.py](../../backend/core/events.py#L121), [backend/core/event_occurrences.py](../../backend/core/event_occurrences.py#L65) | The occurrences route filters candidates before expanding them. The next-occurrence route uses the same schedule engine to find the first future start for one event. |
+| [backend/core/containers.py](../../backend/core/containers.py#L186), [backend/core/container_writes.py](../../backend/core/container_writes.py#L37), [backend/core/async_work.py](../../backend/core/async_work.py#L12) | `_write_settings()` remembers an uncertain patch inside the cancellation guard. `settle_pending_write()` is called under the account lock before container writes and reference deletion. |
+| [backend/core/items.py](../../backend/core/items.py#L115), [backend/core/bulk.py](../../backend/core/bulk.py#L54), [backend/core/file_deletion.py](../../backend/core/file_deletion.py#L63), [backend/core/tags.py](../../backend/core/tags.py#L146), [backend/core/accounts.py](../../backend/core/accounts.py#L15) | Existing deletion entry points use the shared write barrier and cleanup operations. Note deletion translates an interrupted database operation to `503`. |
+| [backend/tests/test_pagination.py](../../backend/tests/test_pagination.py), [backend/tests/test_event_api.py](../../backend/tests/test_event_api.py), [backend/tests/test_form_api.py](../../backend/tests/test_form_api.py), [backend/tests/test_container_api.py](../../backend/tests/test_container_api.py) | Cover API payloads, paging, next starts, latest completed results, deletion paths, and recovery after lost acknowledgments. |
 
 ### Execution flow
 
@@ -128,12 +128,12 @@ The authenticated home route shows the user's saved Dashboard containers. It sup
 
 | File | Important functions and callers |
 |---|---|
-| [frontend/src/pages/Dashboard.jsx](../frontend/src/pages/Dashboard.jsx#L9) | `Home()` runs the container query, renders the appropriate state, and keeps dashboard scrolling inside the authenticated shell. |
-| [frontend/src/hooks/useContainers.js](../frontend/src/hooks/useContainers.js#L6), [frontend/src/api/containersApi.js](../frontend/src/api/containersApi.js#L4) | `useContainers()` scopes the cache to the current session. `fetchContainers({ signal })` requests the snapshot through the shared cookie client and checks the response. |
-| [frontend/src/lib/dashboardLayout.js](../frontend/src/lib/dashboardLayout.js#L37), [frontend/src/components/dashboard/DashboardGrid.jsx](../frontend/src/components/dashboard/DashboardGrid.jsx#L12) | `validateDashboardSnapshot()` checks all three layouts. `DashboardGrid()` measures its width and sends a fresh list of rectangles from `dashboardGridItems()` to React Grid Layout. |
-| [frontend/src/components/dashboard/DashboardContainer.jsx](../frontend/src/components/dashboard/DashboardContainer.jsx#L4), [dashboardGrid.css](../frontend/src/components/dashboard/dashboardGrid.css), [frontend/package.json](../frontend/package.json) | `DashboardContainer()` dispatches to four placeholder views. `ContainerFrame()` provides a shared header, scrolling body, and optional footer. The frontend pins React Grid Layout 2.4.0. |
-| [backend/models/container.py](../backend/models/container.py#L31), [backend/core/container_layout.py](../backend/core/container_layout.py#L39) | The current height and row limits are enforced by rectangle validation. The existing `initial_layout()` and `plan_breakpoint()` use the shared row limit for new placement and temporary moves. |
-| [backend/core/container_layout_migration.py](../backend/core/container_layout_migration.py#L126) | `migrate_layouts(collection, apply=False)` preflights every owner and reports the affected owners, containers, breakpoint layouts, and movements. Passing `apply=True` writes the planned movements. |
+| [frontend/src/pages/Dashboard.jsx](../../frontend/src/pages/Dashboard.jsx#L9) | `Home()` runs the container query, renders the appropriate state, and keeps dashboard scrolling inside the authenticated shell. |
+| [frontend/src/hooks/useContainers.js](../../frontend/src/hooks/useContainers.js#L6), [frontend/src/api/containersApi.js](../../frontend/src/api/containersApi.js#L4) | `useContainers()` scopes the cache to the current session. `fetchContainers({ signal })` requests the snapshot through the shared cookie client and checks the response. |
+| [frontend/src/lib/dashboardLayout.js](../../frontend/src/lib/dashboardLayout.js#L37), [frontend/src/components/dashboard/DashboardGrid.jsx](../../frontend/src/components/dashboard/DashboardGrid.jsx#L12) | `validateDashboardSnapshot()` checks all three layouts. `DashboardGrid()` measures its width and sends a fresh list of rectangles from `dashboardGridItems()` to React Grid Layout. |
+| [frontend/src/components/dashboard/DashboardContainer.jsx](../../frontend/src/components/dashboard/DashboardContainer.jsx#L4), [dashboardGrid.css](../../frontend/src/components/dashboard/dashboardGrid.css), [frontend/package.json](../../frontend/package.json) | `DashboardContainer()` dispatches to four placeholder views. `ContainerFrame()` provides a shared header, scrolling body, and optional footer. The frontend pins React Grid Layout 2.4.0. |
+| [backend/models/container.py](../../backend/models/container.py#L31), [backend/core/container_layout.py](../../backend/core/container_layout.py#L39) | The current height and row limits are enforced by rectangle validation. The existing `initial_layout()` and `plan_breakpoint()` use the shared row limit for new placement and temporary moves. |
+| [backend/core/container_layout_migration.py](../../backend/core/container_layout_migration.py#L126) | `migrate_layouts(collection, apply=False)` preflights every owner and reports the affected owners, containers, breakpoint layouts, and movements. Passing `apply=True` writes the planned movements. |
 
 ### Execution flow
 
@@ -169,7 +169,7 @@ docker compose -f docker-compose.dev.yml run --rm --no-deps api python -m core.c
 
 - The backend suite ran on Windows with Python 3.14 and disposable standalone MongoDB 8.3.7. It passed 209 tests and skipped 43 platform-gated tests, with zero failures. The new tests cover the API boundaries, a three-container calendar cycle on a full grid at each breakpoint, and migration preflight and interrupted writes.
 - A disposable MongoDB CLI run verified dry-run, apply, and a final dry-run with zero movements. Migration testing used disposable data only.
-- The [Dashboard browser test](../frontend/tests/reliabilityBrowser.test.js#L252) verified independent breakpoint positions, the full grid height, intentional gaps, tile-width styling, both themes, and read-only interactions. It also checked loading, retry, an empty Dashboard, and query isolation across account switches and logout. The existing account-deletion test now selects the Settings button's current `Delete` label.
+- The [Dashboard browser test](../../frontend/tests/reliabilityBrowser.test.js#L252) verified independent breakpoint positions, the full grid height, intentional gaps, tile-width styling, both themes, and read-only interactions. It also checked loading, retry, an empty Dashboard, and query isolation across account switches and logout. The existing account-deletion test now selects the Settings button's current `Delete` label.
 - The full frontend regression suite passed all 103 tests, including 10 headless Chrome tests.
 - Frontend lint and the production build passed. Vite reported a bundle-size warning for a chunk over 500 kB.
 
@@ -183,13 +183,13 @@ CP5 introduced layout editing at all three breakpoints, direct swaps, immediate 
 
 | File | Important functions and callers |
 |---|---|
-| [frontend/src/pages/Dashboard.jsx](../frontend/src/pages/Dashboard.jsx#L31) | `Home()` renders the edit toolbar, opens dialogs, and warns before leaving with unsaved changes. |
-| [frontend/src/components/dashboard/DashboardGrid.jsx](../frontend/src/components/dashboard/DashboardGrid.jsx#L55), [DashboardContainer.jsx](../frontend/src/components/dashboard/DashboardContainer.jsx#L68), [dashboardGrid.css](../frontend/src/components/dashboard/dashboardGrid.css), [frontend/src/lib/dashboardLayout.js](../frontend/src/lib/dashboardLayout.js#L58) | `DashboardGrid()` binds pointer, touch, and keyboard controls. `planDashboardGesture()` checks ordinary moves, resizes, and both endpoints of a swap. |
-| [frontend/src/lib/dashboardDraft.js](../frontend/src/lib/dashboardDraft.js#L32), [frontend/src/hooks/useDashboardEditor.js](../frontend/src/hooks/useDashboardEditor.js#L30) | `layoutBatch()` groups edits by container and breakpoint. `useDashboardEditor()` manages the saved baseline, mutation guard, and recovery. `rebaseDashboardDraft()` reapplies valid targets after a fresh server read. |
-| [frontend/src/components/dashboard/ContainerDialogs.jsx](../frontend/src/components/dashboard/ContainerDialogs.jsx#L51), [frontend/src/lib/dashboardSettings.js](../frontend/src/lib/dashboardSettings.js#L38) | Create and remove dialogs send membership changes. `ContainerSettingsDialog()` holds a local draft, reuses Library controls, and sends supported fields that changed. |
-| [frontend/src/api/containersApi.js](../frontend/src/api/containersApi.js#L9), [frontend/src/hooks/useContainers.js](../frontend/src/hooks/useContainers.js#L6) | The shared cookie client calls the existing endpoints. The query key includes the owner and session version. |
-| [FilterButton.jsx](../frontend/src/components/buttons/FilterButton.jsx), [TagSelector.jsx](../frontend/src/components/tags/TagSelector.jsx), [libraryFilterOptions.js](../frontend/src/lib/libraryFilterOptions.js) | Library and Dashboard share filter labels and tag selection. Dashboard settings pass the container filter limit to the picker. |
-| [Library.jsx](../frontend/src/pages/Library.jsx#L153), [accountQueries.js](../frontend/src/lib/accountQueries.js#L1) | Library bulk deletion invalidates the session's container cache because saved references may have been cleared. |
+| [frontend/src/pages/Dashboard.jsx](../../frontend/src/pages/Dashboard.jsx#L31) | `Home()` renders the edit toolbar, opens dialogs, and warns before leaving with unsaved changes. |
+| [frontend/src/components/dashboard/DashboardGrid.jsx](../../frontend/src/components/dashboard/DashboardGrid.jsx#L55), [DashboardContainer.jsx](../../frontend/src/components/dashboard/DashboardContainer.jsx#L68), [dashboardGrid.css](../../frontend/src/components/dashboard/dashboardGrid.css), [frontend/src/lib/dashboardLayout.js](../../frontend/src/lib/dashboardLayout.js#L58) | `DashboardGrid()` binds pointer, touch, and keyboard controls. `planDashboardGesture()` checks ordinary moves, resizes, and both endpoints of a swap. |
+| [frontend/src/lib/dashboardDraft.js](../../frontend/src/lib/dashboardDraft.js#L32), [frontend/src/hooks/useDashboardEditor.js](../../frontend/src/hooks/useDashboardEditor.js#L30) | `layoutBatch()` groups edits by container and breakpoint. `useDashboardEditor()` manages the saved baseline, mutation guard, and recovery. `rebaseDashboardDraft()` reapplies valid targets after a fresh server read. |
+| [frontend/src/components/dashboard/ContainerDialogs.jsx](../../frontend/src/components/dashboard/ContainerDialogs.jsx#L51), [frontend/src/lib/dashboardSettings.js](../../frontend/src/lib/dashboardSettings.js#L38) | Create and remove dialogs send membership changes. `ContainerSettingsDialog()` holds a local draft, reuses Library controls, and sends supported fields that changed. |
+| [frontend/src/api/containersApi.js](../../frontend/src/api/containersApi.js#L9), [frontend/src/hooks/useContainers.js](../../frontend/src/hooks/useContainers.js#L6) | The shared cookie client calls the existing endpoints. The query key includes the owner and session version. |
+| [FilterButton.jsx](../../frontend/src/components/buttons/FilterButton.jsx), [TagSelector.jsx](../../frontend/src/components/tags/TagSelector.jsx), [libraryFilterOptions.js](../../frontend/src/lib/libraryFilterOptions.js) | Library and Dashboard share filter labels and tag selection. Dashboard settings pass the container filter limit to the picker. |
+| [Library.jsx](../../frontend/src/pages/Library.jsx#L153), [accountQueries.js](../../frontend/src/lib/accountQueries.js#L1) | Library bulk deletion invalidates the session's container cache because saved references may have been cleared. |
 
 ### Execution flow
 
@@ -209,7 +209,7 @@ CP5 introduced layout editing at all three breakpoints, direct swaps, immediate 
 ### Verification
 
 - All 39 existing container API, layout-planner, and container model tests passed against disposable standalone MongoDB.
-- All 110 frontend regression tests passed, including 12 headless Chromium tests. [Dashboard editing tests](../frontend/tests/dashboardEditing.test.js) cover anchor swaps, blocked moves, draft recovery, membership changes, and settings payloads. [Chromium tests](../frontend/tests/reliabilityBrowser.test.js#L541) exercise mouse and touch swaps, keyboard movement, resizing, navigation guards, settings, duplicate submissions, and recovery after stale versions and interrupted saves.
+- All 110 frontend regression tests passed, including 12 headless Chromium tests. [Dashboard editing tests](../../frontend/tests/dashboardEditing.test.js) cover anchor swaps, blocked moves, draft recovery, membership changes, and settings payloads. [Chromium tests](../../frontend/tests/reliabilityBrowser.test.js#L541) exercise mouse and touch swaps, keyboard movement, resizing, navigation guards, settings, duplicate submissions, and recovery after stale versions and interrupted saves.
 - Frontend lint and the production build passed. Vite reported a chunk-size warning for a bundle over 500 kB.
 
 ## CP6 — Live Dashboard tables
@@ -222,11 +222,11 @@ Table containers list one item type through the Library endpoint. Search, filter
 
 | File | Important functions and callers |
 |---|---|
-| [DashboardGrid.jsx](../frontend/src/components/dashboard/DashboardGrid.jsx#L140), [DashboardTable.jsx](../frontend/src/components/dashboard/DashboardTable.jsx#L31), [dashboardGrid.css](../frontend/src/components/dashboard/dashboardGrid.css) | `DashboardGrid()` registers a display slot per table. `DashboardTable()` keeps its own query and selection and renders its controls and rows into a stable portal host. Styles adapt the columns and badges to the tile width. |
-| [useDashboardListingDrafts.js](../frontend/src/hooks/useDashboardListingDrafts.js#L6), [useDashboardEditor.js](../frontend/src/hooks/useDashboardEditor.js#L415) | The in-container controls update the draft. The editor checks and saves it through the settings endpoint and readback flow. CP7 generalized the table draft hook for catalogs. |
-| [tagLookup.js](../frontend/src/api/tagLookup.js#L21), [dashboardSettings.js](../frontend/src/lib/dashboardSettings.js#L33), [TagsUpdateModal.jsx](../frontend/src/components/tags/TagsUpdateModal.jsx#L48) | Tag lookups verify ownership and availability in batches of 100. `withoutUnavailableTags()` removes confirmed unavailable IDs from filter state. Individual tag deletion refreshes saved container metadata. |
-| [useLibrary.js](../frontend/src/hooks/useLibrary.js#L18), [useLibrarySelection.js](../frontend/src/hooks/useLibrarySelection.js#L9), [LibraryResults.jsx](../frontend/src/components/library/LibraryResults.jsx#L48), [LibraryRow.jsx](../frontend/src/components/library/LibraryRow.jsx#L12) | The global Library and table containers share cursor loading, typed-ID selection, and row rendering. The compact variant shows title and tags. |
-| [ItemModalProvider.jsx](../frontend/src/providers/ItemModalProvider.jsx#L27), [ItemsModalRenderer.jsx](../frontend/src/components/items/ItemsModalRenderer.jsx#L58) | `openItem()` copies the effective tag IDs for a create opening. The renderer passes them to the Note, File, and Form create editors as editable defaults. |
+| [DashboardGrid.jsx](../../frontend/src/components/dashboard/DashboardGrid.jsx#L140), [DashboardTable.jsx](../../frontend/src/components/dashboard/DashboardTable.jsx#L31), [dashboardGrid.css](../../frontend/src/components/dashboard/dashboardGrid.css) | `DashboardGrid()` registers a display slot per table. `DashboardTable()` keeps its own query and selection and renders its controls and rows into a stable portal host. Styles adapt the columns and badges to the tile width. |
+| [useDashboardListingDrafts.js](../../frontend/src/hooks/useDashboardListingDrafts.js#L6), [useDashboardEditor.js](../../frontend/src/hooks/useDashboardEditor.js#L415) | The in-container controls update the draft. The editor checks and saves it through the settings endpoint and readback flow. CP7 generalized the table draft hook for catalogs. |
+| [tagLookup.js](../../frontend/src/api/tagLookup.js#L21), [dashboardSettings.js](../../frontend/src/lib/dashboardSettings.js#L33), [TagsUpdateModal.jsx](../../frontend/src/components/tags/TagsUpdateModal.jsx#L48) | Tag lookups verify ownership and availability in batches of 100. `withoutUnavailableTags()` removes confirmed unavailable IDs from filter state. Individual tag deletion refreshes saved container metadata. |
+| [useLibrary.js](../../frontend/src/hooks/useLibrary.js#L18), [useLibrarySelection.js](../../frontend/src/hooks/useLibrarySelection.js#L9), [LibraryResults.jsx](../../frontend/src/components/library/LibraryResults.jsx#L48), [LibraryRow.jsx](../../frontend/src/components/library/LibraryRow.jsx#L12) | The global Library and table containers share cursor loading, typed-ID selection, and row rendering. The compact variant shows title and tags. |
+| [ItemModalProvider.jsx](../../frontend/src/providers/ItemModalProvider.jsx#L27), [ItemsModalRenderer.jsx](../../frontend/src/components/items/ItemsModalRenderer.jsx#L58) | `openItem()` copies the effective tag IDs for a create opening. The renderer passes them to the Note, File, and Form create editors as editable defaults. |
 
 ### Execution flow
 
@@ -245,7 +245,7 @@ Table containers list one item type through the Library endpoint. Search, filter
 
 ### Verification
 
-- Browser coverage exercises immediate Save, filter preview and Cancel, tag-deletion reconciliation, lookup failure, and a deletion racing with a settings patch. It also checks independent paging and selection, editable tag defaults, all four bulk actions, and partial deletion retries. [Chromium tests](../frontend/tests/reliabilityBrowser.test.js#L760)
+- Browser coverage exercises immediate Save, filter preview and Cancel, tag-deletion reconciliation, lookup failure, and a deletion racing with a settings patch. It also checks independent paging and selection, editable tag defaults, all four bulk actions, and partial deletion retries. [Chromium tests](../../frontend/tests/reliabilityBrowser.test.js#L760)
 - All 114 frontend regression tests passed, including 15 headless Chromium tests. Frontend lint and the production build passed. Vite reported a chunk-size warning for a bundle over 500 kB.
 
 ## CP7 — Live Dashboard catalogs
@@ -258,10 +258,10 @@ Catalog containers show cards for notes, files, or forms according to their save
 
 | File | Important functions and callers |
 |---|---|
-| [DashboardGrid.jsx](../frontend/src/components/dashboard/DashboardGrid.jsx#L140), [DashboardCatalog.jsx](../frontend/src/components/dashboard/DashboardCatalog.jsx#L13), [dashboardGrid.css](../frontend/src/components/dashboard/dashboardGrid.css#L28) | `DashboardGrid()` keeps each listing mounted by container ID. `DashboardCatalog()` renders cards, uses the shared item modal, and applies card-width styles. |
-| [useDashboardListing.js](../frontend/src/hooks/useDashboardListing.js#L6), [useDashboardListingDrafts.js](../frontend/src/hooks/useDashboardListingDrafts.js#L6), [ListingControls.jsx](../frontend/src/components/dashboard/ListingControls.jsx#L6) | Tables and catalogs share query criteria, filter controls, and saved and draft settings. |
-| [useLibrary.js](../frontend/src/hooks/useLibrary.js#L18), [libraryApi.js](../frontend/src/api/libraryApi.js#L7), [LibraryResults.jsx](../frontend/src/components/library/LibraryResults.jsx#L48) | `useLibrary()` keeps pages in the session-scoped query. `fetchLibrary()` sends the cursor and catalog description option. `LibraryResults()` renders the cards, observes the pagination sentinel, and handles retries. |
-| [useDashboardListingHost.js](../frontend/src/hooks/useDashboardListingHost.js#L8), [ListingTagBadges.jsx](../frontend/src/components/library/ListingTagBadges.jsx#L7) | The host reattaches the existing listing after the grid changes. The badge component uses the card width to limit the number of visible tags. |
+| [DashboardGrid.jsx](../../frontend/src/components/dashboard/DashboardGrid.jsx#L140), [DashboardCatalog.jsx](../../frontend/src/components/dashboard/DashboardCatalog.jsx#L13), [dashboardGrid.css](../../frontend/src/components/dashboard/dashboardGrid.css#L28) | `DashboardGrid()` keeps each listing mounted by container ID. `DashboardCatalog()` renders cards, uses the shared item modal, and applies card-width styles. |
+| [useDashboardListing.js](../../frontend/src/hooks/useDashboardListing.js#L6), [useDashboardListingDrafts.js](../../frontend/src/hooks/useDashboardListingDrafts.js#L6), [ListingControls.jsx](../../frontend/src/components/dashboard/ListingControls.jsx#L6) | Tables and catalogs share query criteria, filter controls, and saved and draft settings. |
+| [useLibrary.js](../../frontend/src/hooks/useLibrary.js#L18), [libraryApi.js](../../frontend/src/api/libraryApi.js#L7), [LibraryResults.jsx](../../frontend/src/components/library/LibraryResults.jsx#L48) | `useLibrary()` keeps pages in the session-scoped query. `fetchLibrary()` sends the cursor and catalog description option. `LibraryResults()` renders the cards, observes the pagination sentinel, and handles retries. |
+| [useDashboardListingHost.js](../../frontend/src/hooks/useDashboardListingHost.js#L8), [ListingTagBadges.jsx](../../frontend/src/components/library/ListingTagBadges.jsx#L7) | The host reattaches the existing listing after the grid changes. The badge component uses the card width to limit the number of visible tags. |
 
 ### Execution flow
 
@@ -279,8 +279,8 @@ Catalog containers show cards for notes, files, or forms according to their save
 
 ### Verification
 
-- The catalog layout test covers independent paging, description projection on every page, optional descriptions, and 1–3 visible tags with overflow. It also checks the minimum tile size, the centered footer, both themes, item opening, editable tag defaults for all three item types, and scroll restoration across column changes and all three breakpoints. [Catalog layout test](../frontend/tests/reliabilityBrowser.test.js#L970)
-- The draft test covers independent filter previews, immediate Save, Cancel, and reconciliation of deleted tags. It confirms that creating a note refreshes both catalogs, the table, and the Library. [Draft and refresh test](../frontend/tests/reliabilityBrowser.test.js#L1110)
+- The catalog layout test covers independent paging, description projection on every page, optional descriptions, and 1–3 visible tags with overflow. It also checks the minimum tile size, the centered footer, both themes, item opening, editable tag defaults for all three item types, and scroll restoration across column changes and all three breakpoints. [Catalog layout test](../../frontend/tests/reliabilityBrowser.test.js#L970)
+- The draft test covers independent filter previews, immediate Save, Cancel, and reconciliation of deleted tags. It confirms that creating a note refreshes both catalogs, the table, and the Library. [Draft and refresh test](../../frontend/tests/reliabilityBrowser.test.js#L1110)
 - All 116 frontend regression tests passed, including 17 headless Chromium tests. Existing editing and bulk-action tests now wait for restored tile positions and enabled controls. Lint and the production build passed. Vite reported its existing chunk-size warning for a bundle over 500 kB.
 
 ## CP8 — Single-item shortcuts
@@ -293,10 +293,10 @@ A single-view container opens one saved note, file, form, or event through the e
 
 | File | Important functions and callers |
 |---|---|
-| [DashboardSingle.jsx](../frontend/src/components/dashboard/DashboardSingle.jsx) | `DashboardSingle()` measures the tile, renders the shortcut and its states, and passes the item type and ID to the modal provider. |
-| [useDashboardSingle.js](../frontend/src/hooks/useDashboardSingle.js), [useItemPreview.js](../frontend/src/hooks/useItemPreview.js) | The first hook loads the optional score or occurrence, resolves the first tag, and rechecks the saved Dashboard when an item disappears. The second hook shares item reads with the note, file, and event editors. |
-| [formsApi.js](../frontend/src/api/formsApi.js), [useFormResults.js](../frontend/src/hooks/useFormResults.js), [eventsApi.js](../frontend/src/api/eventsApi.js) | `getFormSummary()` reads one form's metadata. `useLatestFormResult()` reads one completed result and shares the history refresh key. `getNextEventOccurrence()` calls the CP3 endpoint. |
-| [Dashboard.jsx](../frontend/src/pages/Dashboard.jsx), [ContainerDialogs.jsx](../frontend/src/components/dashboard/ContainerDialogs.jsx) | The Dashboard renders the saved item reference alongside local layout edits. Settings uses `SingleItemPicker()` to select, replace, or clear that reference. |
+| [DashboardSingle.jsx](../../frontend/src/components/dashboard/DashboardSingle.jsx) | `DashboardSingle()` measures the tile, renders the shortcut and its states, and passes the item type and ID to the modal provider. |
+| [useDashboardSingle.js](../../frontend/src/hooks/useDashboardSingle.js), [useItemPreview.js](../../frontend/src/hooks/useItemPreview.js) | The first hook loads the optional score or occurrence, resolves the first tag, and rechecks the saved Dashboard when an item disappears. The second hook shares item reads with the note, file, and event editors. |
+| [formsApi.js](../../frontend/src/api/formsApi.js), [useFormResults.js](../../frontend/src/hooks/useFormResults.js), [eventsApi.js](../../frontend/src/api/eventsApi.js) | `getFormSummary()` reads one form's metadata. `useLatestFormResult()` reads one completed result and shares the history refresh key. `getNextEventOccurrence()` calls the CP3 endpoint. |
+| [Dashboard.jsx](../../frontend/src/pages/Dashboard.jsx), [ContainerDialogs.jsx](../../frontend/src/components/dashboard/ContainerDialogs.jsx) | The Dashboard renders the saved item reference alongside local layout edits. Settings uses `SingleItemPicker()` to select, replace, or clear that reference. |
 
 ### Execution flow
 
@@ -314,9 +314,9 @@ A single-view container opens one saved note, file, form, or event through the e
 ### Verification
 
 - All 118 frontend regression tests passed, including 19 headless Chromium tests. Lint and the production build passed. Vite reported its existing chunk-size warning for a bundle over 500 kB.
-- Chromium coverage checks all four item types and tile sizes, width-driven presentation changes, both themes, tag contrast, and keyboard opening. It also checks metadata-only file and form reads, form completion and reset, and expiry of the next event occurrence. [Single-view presentation test](../frontend/tests/reliabilityBrowser.test.js#L1302)
-- The settings and deletion test covers Save and Cancel, item replacement during a pending read, a fresh modal draft, and layout preservation after deletion. [Single-view lifecycle test](../frontend/tests/reliabilityBrowser.test.js#L1487)
-- Visual review for the maintainer. Compare the compact initials, icons, and gear spacing with the mockup. On an expanded tile, compare the title and summary spacing using a long title in both themes. [Single-view design](design/dashboard/single-view.png)
+- Chromium coverage checks all four item types and tile sizes, width-driven presentation changes, both themes, tag contrast, and keyboard opening. It also checks metadata-only file and form reads, form completion and reset, and expiry of the next event occurrence. [Single-view presentation test](../../frontend/tests/reliabilityBrowser.test.js#L1302)
+- The settings and deletion test covers Save and Cancel, item replacement during a pending read, a fresh modal draft, and layout preservation after deletion. [Single-view lifecycle test](../../frontend/tests/reliabilityBrowser.test.js#L1487)
+- Visual review for the maintainer. Compare the compact initials, icons, and gear spacing with the mockup. On an expanded tile, compare the title and summary spacing using a long title in both themes. [Single-view design](../design/dashboard/single-view.png)
 
 ## CP9 — Monthly event calendars
 
@@ -328,10 +328,10 @@ Calendar containers display a Monday-first month in the browser's local timezone
 
 | File | Important functions and callers |
 |---|---|
-| [DashboardCalendar.jsx](../frontend/src/components/dashboard/DashboardCalendar.jsx), [DashboardGrid.jsx](../frontend/src/components/dashboard/DashboardGrid.jsx) | `DashboardCalendar()` renders the navigation, calendar, and day dialog. `DashboardGrid()` keeps it mounted while the display slot moves between layouts. |
-| [useDashboardCalendar.js](../frontend/src/hooks/useDashboardCalendar.js), [dashboardCalendar.js](../frontend/src/lib/dashboardCalendar.js) | The hook scopes the query to the session, month, timezone, and filters. `calendarMonth()` calculates the UTC bounds of local days. `groupCalendarOccurrences()` places server results on the days they overlap. |
-| [occurrencePages.js](../frontend/src/lib/occurrencePages.js), [eventsApi.js](../frontend/src/api/eventsApi.js) | `loadOccurrenceWindows()` reads cursor pages, applies the request limit, and splits dense ranges. The fetch client passes the calendar tag filters with each page. Reminders use the same traversal with their existing start-only rule. |
-| [dashboardSettings.js](../frontend/src/lib/dashboardSettings.js), [accountQueries.js](../frontend/src/lib/accountQueries.js), [EventCreateModal.jsx](../frontend/src/components/events/EventCreateModal.jsx) | The calendar shares settings drafts and mutation refreshes with other views. The create modal accepts editable tag and date defaults. |
+| [DashboardCalendar.jsx](../../frontend/src/components/dashboard/DashboardCalendar.jsx), [DashboardGrid.jsx](../../frontend/src/components/dashboard/DashboardGrid.jsx) | `DashboardCalendar()` renders the navigation, calendar, and day dialog. `DashboardGrid()` keeps it mounted while the display slot moves between layouts. |
+| [useDashboardCalendar.js](../../frontend/src/hooks/useDashboardCalendar.js), [dashboardCalendar.js](../../frontend/src/lib/dashboardCalendar.js) | The hook scopes the query to the session, month, timezone, and filters. `calendarMonth()` calculates the UTC bounds of local days. `groupCalendarOccurrences()` places server results on the days they overlap. |
+| [occurrencePages.js](../../frontend/src/lib/occurrencePages.js), [eventsApi.js](../../frontend/src/api/eventsApi.js) | `loadOccurrenceWindows()` reads cursor pages, applies the request limit, and splits dense ranges. The fetch client passes the calendar tag filters with each page. Reminders use the same traversal with their existing start-only rule. |
+| [dashboardSettings.js](../../frontend/src/lib/dashboardSettings.js), [accountQueries.js](../../frontend/src/lib/accountQueries.js), [EventCreateModal.jsx](../../frontend/src/components/events/EventCreateModal.jsx) | The calendar shares settings drafts and mutation refreshes with other views. The create modal accepts editable tag and date defaults. |
 
 ### Execution flow
 
@@ -350,9 +350,9 @@ Calendar containers display a Monday-first month in the browser's local timezone
 ### Verification
 
 - All 127 frontend regression tests passed, including 21 headless Chromium tests. Lint and the production build passed. Vite reported its existing chunk-size warning for a bundle over 500 kB.
-- Unit coverage checks 4–6 week months, year boundaries, DST, overlap and midnight rules, cursor errors, and aborts. It also checks that split windows share the 100-request budget and that a mutation restarts a pending calendar read. [Calendar tests](../frontend/tests/dashboardCalendar.test.js)
-- Chromium coverage checks independent calendars, paging, filter Save and Cancel, deleted tags, display modes, themes, day-dialog focus, creation defaults, and refresh after event edits. The request-limit test verifies the error, absence of partial results, and Retry from the first page. [Calendar interaction test](../frontend/tests/reliabilityBrowser.test.js#L1568) [Request-limit test](../frontend/tests/reliabilityBrowser.test.js#L1822)
-- Visual review for the maintainer. Compare the minimum tile and an expanded six-week month against the mockup in both themes, including the current-week highlight, overflow count, and centered footer. [Calendar design](design/dashboard/calendar-view.png)
+- Unit coverage checks 4–6 week months, year boundaries, DST, overlap and midnight rules, cursor errors, and aborts. It also checks that split windows share the 100-request budget and that a mutation restarts a pending calendar read. [Calendar tests](../../frontend/tests/dashboardCalendar.test.js)
+- Chromium coverage checks independent calendars, paging, filter Save and Cancel, deleted tags, display modes, themes, day-dialog focus, creation defaults, and refresh after event edits. The request-limit test verifies the error, absence of partial results, and Retry from the first page. [Calendar interaction test](../../frontend/tests/reliabilityBrowser.test.js#L1568) [Request-limit test](../../frontend/tests/reliabilityBrowser.test.js#L1822)
+- Visual review for the maintainer. Compare the minimum tile and an expanded six-week month against the mockup in both themes, including the current-week highlight, overflow count, and centered footer. [Calendar design](../design/dashboard/calendar-view.png)
 
 ## CP10 — Responsive polish and regression verification
 
@@ -364,11 +364,11 @@ At 320 px in edit mode, the table's resize handle intercepted the right edge of 
 
 | File | Important functions and callers |
 |---|---|
-| [DashboardTable.jsx](../frontend/src/components/dashboard/DashboardTable.jsx#L68), [DashboardCatalog.jsx](../frontend/src/components/dashboard/DashboardCatalog.jsx#L49), [ListingControls.jsx](../frontend/src/components/dashboard/ListingControls.jsx#L21) | The listing views mount `ListingDraftActions()` in a footer. The shared controls use the available footer width to choose text or icon labels. |
-| [dashboardGrid.css](../frontend/src/components/dashboard/dashboardGrid.css#L66), [DashboardSingle.jsx](../frontend/src/components/dashboard/DashboardSingle.jsx#L115) | Edit-mode spacing reserves the resize hit area and moves single-view summary Retry clear of it. Equal footer padding keeps Add centered. |
-| [DashboardCalendar.jsx](../frontend/src/components/dashboard/DashboardCalendar.jsx#L78) | `EventDot()` uses the surrounding text color for its outline. `CalendarWeekdays()` exposes the DayPicker column headings. The calendar uses the shared listing footer. |
-| [useDashboardSingle.js](../frontend/src/hooks/useDashboardSingle.js#L22) | `useNextOccurrence()` shares the current result across shortcut remounts until its existing refresh delay marks it stale. |
-| [reliabilityBrowser.test.js](../frontend/tests/reliabilityBrowser.test.js#L553) | The 30-container regression checks layout gestures, shared request counts, and mobile Save filters. The calendar regression checks the accessible weekday headings. |
+| [DashboardTable.jsx](../../frontend/src/components/dashboard/DashboardTable.jsx#L16), [DashboardCatalog.jsx](../../frontend/src/components/dashboard/DashboardCatalog.jsx#L49), [ListingControls.jsx](../../frontend/src/components/dashboard/ListingControls.jsx#L21) | The listing views mount `ListingDraftActions()` in a footer. The shared controls use the available footer width to choose text or icon labels. |
+| [dashboardGrid.css](../../frontend/src/components/dashboard/dashboardGrid.css#L66), [DashboardSingle.jsx](../../frontend/src/components/dashboard/DashboardSingle.jsx#L115) | Edit-mode spacing reserves the resize hit area and moves single-view summary Retry clear of it. Equal footer padding keeps Add centered. |
+| [DashboardCalendar.jsx](../../frontend/src/components/dashboard/DashboardCalendar.jsx#L78) | `EventDot()` uses the surrounding text color for its outline. `CalendarWeekdays()` exposes the DayPicker column headings. The calendar uses the shared listing footer. |
+| [useDashboardSingle.js](../../frontend/src/hooks/useDashboardSingle.js#L22) | `useNextOccurrence()` shares the current result across shortcut remounts until its existing refresh delay marks it stale. |
+| [reliabilityBrowser.test.js](../../frontend/tests/reliabilityBrowser.test.js#L553) | The 30-container regression checks layout gestures, shared request counts, and mobile Save filters. The calendar regression checks the accessible weekday headings. |
 
 ### Execution flow
 
@@ -394,10 +394,10 @@ Dashboard uses 12 desktop, 6 tablet, and 2 mobile columns. Each breakpoint keeps
 
 | File | Important functions and callers |
 |---|---|
-| [Dashboard.jsx](../frontend/src/pages/Dashboard.jsx#L34), [DashboardGrid.jsx](../frontend/src/components/dashboard/DashboardGrid.jsx#L137) | `Home()` measures the grid and displays the preview and warnings. `DashboardGrid()` passes pointer, touch, and keyboard gestures through the shared geometry checks. `UnplacedDashboardTile()` lets users enter a position or remove a tile when no placement fits. |
-| [dashboardLayout.js](../frontend/src/lib/dashboardLayout.js#L181) | `previewDashboardLayout()` preserves valid rectangles and proposes repairs. `initialDashboardLayout()` places new tiles against saved and draft rectangles. `planDashboardGesture()` checks positions, resizing, and both sides of swaps. |
-| [useDashboardEditor.js](../frontend/src/hooks/useDashboardEditor.js#L34) | `save()` submits manual edits and repairs for reviewed breakpoints. `membership()` generates all three initial rectangles and sends the current version tokens. `reviewLayout()` reads back stale or interrupted saves and rebases the draft. |
-| [container.py](../backend/models/container.py#L32), [containers.py](../backend/core/containers.py#L138), [container_layout.py](../backend/core/container_layout.py#L54) | `ContainerLayout` validates numerical bounds. `create_container()` checks the three version tokens, owner references, capacity, and collisions. `plan_breakpoint()` prepares collision-free steps for a layout batch. |
+| [Dashboard.jsx](../../frontend/src/pages/Dashboard.jsx#L34), [DashboardGrid.jsx](../../frontend/src/components/dashboard/DashboardGrid.jsx#L137) | `Home()` measures the grid and displays the preview and warnings. `DashboardGrid()` passes pointer, touch, and keyboard gestures through the shared geometry checks. `UnplacedDashboardTile()` lets users enter a position or remove a tile when no placement fits. |
+| [dashboardLayout.js](../../frontend/src/lib/dashboardLayout.js#L181) | `previewDashboardLayout()` preserves valid rectangles and proposes repairs. `initialDashboardLayout()` places new tiles against saved and draft rectangles. `planDashboardGesture()` checks positions, resizing, and both sides of swaps. |
+| [useDashboardEditor.js](../../frontend/src/hooks/useDashboardEditor.js#L34) | `save()` submits manual edits and repairs for reviewed breakpoints. `membership()` generates all three initial rectangles and sends the current version tokens. `reviewLayout()` reads back stale or interrupted saves and rebases the draft. |
+| [container.py](../../backend/models/container.py#L32), [containers.py](../../backend/core/containers.py#L138), [container_layout.py](../../backend/core/container_layout.py#L54) | `ContainerLayout` validates numerical bounds. `create_container()` checks the three version tokens, owner references, capacity, and collisions. `plan_breakpoint()` prepares collision-free steps for a layout batch. |
 
 ### Execution flow
 
@@ -429,10 +429,10 @@ Dashboard has a bottom-left editing dock and a full-height native scroll area. D
 
 | File | Important functions and callers |
 |---|---|
-| [Dashboard.jsx](../frontend/src/pages/Dashboard.jsx#L34) | `Home()` renders the scroll area and dock. `beginEditing()` calls the editor and moves focus into the dock. The transparent dock keeps actionable recovery controls in reach. |
-| [useDashboardEditor.js](../frontend/src/hooks/useDashboardEditor.js#L83), [ContainerDialogs.jsx](../frontend/src/components/dashboard/ContainerDialogs.jsx#L51) | `notify()` publishes action results to the shared toast manager and suppresses identical active notifications. Dialogs retain editable fields and any instructions needed to verify or review a draft. |
-| [DashboardGrid.jsx](../frontend/src/components/dashboard/DashboardGrid.jsx#L104) | `captureGesture()` records the original geometry and pointer. `intendedPlacement()` evaluates the snapped request. `updatePreview()` shows the result, and `commitPlacement()` sends a valid plan to the editor's draft. |
-| [Layout.jsx](../frontend/src/Layout.jsx), [dashboardGrid.css](../frontend/src/components/dashboard/dashboardGrid.css#L138) | The application shell exposes its existing inset. Dashboard uses it for the full-width scroll area, matched content padding, and sticky dock. The CSS also styles native and custom previews with theme tokens. |
+| [Dashboard.jsx](../../frontend/src/pages/Dashboard.jsx#L34) | `Home()` renders the scroll area and dock. `beginEditing()` calls the editor and moves focus into the dock. The transparent dock keeps actionable recovery controls in reach. |
+| [useDashboardEditor.js](../../frontend/src/hooks/useDashboardEditor.js#L83), [ContainerDialogs.jsx](../../frontend/src/components/dashboard/ContainerDialogs.jsx#L51) | `notify()` publishes action results to the shared toast manager and suppresses identical active notifications. Dialogs retain editable fields and any instructions needed to verify or review a draft. |
+| [DashboardGrid.jsx](../../frontend/src/components/dashboard/DashboardGrid.jsx#L104) | `captureGesture()` records the original geometry and pointer. `intendedPlacement()` evaluates the snapped request. `updatePreview()` shows the result, and `commitPlacement()` sends a valid plan to the editor's draft. |
+| [Layout.jsx](../../frontend/src/Layout.jsx), [dashboardGrid.css](../../frontend/src/components/dashboard/dashboardGrid.css#L138) | The application shell exposes its existing inset. Dashboard uses it for the full-width scroll area, matched content padding, and sticky dock. The CSS also styles native and custom previews with theme tokens. |
 
 ### Execution flow
 
@@ -470,22 +470,22 @@ The Library Items table uses the Dashboard sort buttons for Title, Tags, Created
 
 | File | Important functions and callers |
 |---|---|
-| [SortHeading.jsx](../frontend/src/components/library/SortHeading.jsx#L4), [DashboardTable.jsx](../frontend/src/components/dashboard/DashboardTable.jsx#L42), [Library.jsx](../frontend/src/pages/Library.jsx#L170) | `SortHeading()` displays the shared direction indicator and calls the parent with the next sort field and order. The Dashboard applies those values to its draft and the Library applies them to its URL. |
-| [useLibraryFilters.js](../frontend/src/hooks/useLibraryFilters.js#L3), [FilterButton.jsx](../frontend/src/components/buttons/FilterButton.jsx#L96) | `setSort()` writes the header's field and order in one navigation. The menu reads the same URL state and updates the field and order independently. |
-| [LibraryResults.jsx](../frontend/src/components/library/LibraryResults.jsx#L48), [LibraryRow.jsx](../frontend/src/components/library/LibraryRow.jsx#L11) | The item table exposes a row group, rows, and cells so the sortable column headers have table context for assistive technology. |
+| [SortHeading.jsx](../../frontend/src/components/library/SortHeading.jsx#L4), [DashboardTable.jsx](../../frontend/src/components/dashboard/DashboardTable.jsx#L42), [Library.jsx](../../frontend/src/pages/Library.jsx#L170) | `SortHeading()` displays the shared direction indicator and calls the parent with the next sort field and order. The Dashboard applies those values to its draft and the Library applies them to its URL. |
+| [useLibraryFilters.js](../../frontend/src/hooks/useLibraryFilters.js#L3), [FilterButton.jsx](../../frontend/src/components/buttons/FilterButton.jsx#L96) | `setSort()` writes the header's field and order in one navigation. The menu reads the same URL state and updates the field and order independently. |
+| [LibraryResults.jsx](../../frontend/src/components/library/LibraryResults.jsx#L48), [LibraryRow.jsx](../../frontend/src/components/library/LibraryRow.jsx#L11) | The item table exposes a row group, rows, and cells so the sortable column headers have table context for assistive technology. |
 
 ### Execution flow
 
 1. A header click selects ascending on a different field or reverses the active direction. `setSort(field, order)` copies the URL parameters, updates the two sort values, and preserves search and filters. The new URL state updates the header arrows and both menu radio groups.
-2. The sort change gives `useLibrarySequence()` a new view key and clears selection and select-all carryover. The results remount at the top. `useLibrary()` starts at a null cursor, and `fetchLibrary()` sends the new field and order to the existing endpoint. Later pages use the cursor returned for that sort. The existing retry and invalid-cursor recovery continue to apply. [useLibrary.js](../frontend/src/hooks/useLibrary.js#L6) [libraryApi.js](../frontend/src/api/libraryApi.js#L7)
-3. If the user switches to Tags browsing while the URL has `sort=tags`, the tag list uses Updated at with the current direction. The item sort stays in the URL so switching back restores it. [Library.jsx](../frontend/src/pages/Library.jsx#L65)
+2. The sort change gives `useLibrarySequence()` a new view key and clears selection and select-all carryover. The results remount at the top. `useLibrary()` starts at a null cursor, and `fetchLibrary()` sends the new field and order to the existing endpoint. Later pages use the cursor returned for that sort. The existing retry and invalid-cursor recovery continue to apply. [useLibrary.js](../../frontend/src/hooks/useLibrary.js#L6) [libraryApi.js](../../frontend/src/api/libraryApi.js#L7)
+3. If the user switches to Tags browsing while the URL has `sort=tags`, the tag list uses Updated at with the current direction. The item sort stays in the URL so switching back restores it. [Library.jsx](../../frontend/src/pages/Library.jsx#L65)
 
 ### Verification
 
-- All five targeted Library pagination tests passed. They cover cursor restarts on sort and filter changes, cursor recovery, and retry behavior. [libraryPagination.test.js](../frontend/tests/libraryPagination.test.js#L42)
-- The CP10.3 Chromium test passed on rerun after correcting the simulated Enter key event. It covered a direct tag-sort URL, both header toggles, menu changes in both directions, filter preservation, scroll and selection reset, cursor paging in both tag sort directions, and Tags browsing. Five related Chromium cases also passed, covering Dashboard table sorting, paging and bulk actions, catalog filter drafts, and Library Event filtering, linking, and bulk deletion. Chromium used the local mock API in all six cases. [reliabilityBrowser.test.js](../frontend/tests/reliabilityBrowser.test.js#L261)
+- All five targeted Library pagination tests passed. They cover cursor restarts on sort and filter changes, cursor recovery, and retry behavior. [libraryPagination.test.js](../../frontend/tests/libraryPagination.test.js#L42)
+- The CP10.3 Chromium test passed on rerun after correcting the simulated Enter key event. It covered a direct tag-sort URL, both header toggles, menu changes in both directions, filter preservation, scroll and selection reset, cursor paging in both tag sort directions, and Tags browsing. Five related Chromium cases also passed, covering Dashboard table sorting, paging and bulk actions, catalog filter drafts, and Library Event filtering, linking, and bulk deletion. Chromium used the local mock API in all six cases. [reliabilityBrowser.test.js](../../frontend/tests/reliabilityBrowser.test.js#L261)
 - Frontend lint, the production build, and the Git whitespace check passed. The build reported Vite's existing bundle-size warning.
-- After adding the date headers, the updated Library sorting test and the Dashboard table sorting regression both passed in Chromium. The Library test covers both date directions, the active header and menu values, paging and selection reset on a date sort, and visibility at 400, 800, and 1,100 px. Lint and the production build passed with the same build warning. [Date sorting checks](../frontend/tests/reliabilityBrowser.test.js#L400)
+- After adding the date headers, the updated Library sorting test and the Dashboard table sorting regression both passed in Chromium. The Library test covers both date directions, the active header and menu values, paging and selection reset on a date sort, and visibility at 400, 800, and 1,100 px. Lint and the production build passed with the same build warning. [Date sorting checks](../../frontend/tests/reliabilityBrowser.test.js#L400)
 
 ### Manual visual review
 
@@ -501,10 +501,10 @@ Dashboard calendar tiles use a themed month selector and searchable year picker.
 
 | File | Important functions and callers |
 |---|---|
-| [DashboardCalendar.jsx](../frontend/src/components/dashboard/DashboardCalendar.jsx#L221) | `DashboardCalendar()` owns the visible month, day selection, and preview limit. `CalendarNavigation()` calls `changeMonth()`, and `CalendarYearPicker()` supplies the selected year. `CalendarWeek()` marks the current row and `CalendarDayButton()` renders the previews. |
-| [DashboardGrid.jsx](../frontend/src/components/dashboard/DashboardGrid.jsx#L245) | `DashboardGrid()` supplies the active breakpoint to the mounted calendar for responsive month labels. |
-| [select.jsx](../frontend/src/components/ui/select.jsx#L9), [dashboardCalendar.css](../frontend/src/components/dashboard/dashboardCalendar.css#L1) | The shadcn Select wrappers style the existing Base UI primitives. Calendar CSS sizes the body and its week rows with the same geometry for loading, results, and errors. |
-| [reliabilityBrowser.test.js](../frontend/tests/reliabilityBrowser.test.js#L2260) | The calendar regressions use the rendered selectors and local mock API to verify navigation, measurements, and event interactions. |
+| [DashboardCalendar.jsx](../../frontend/src/components/dashboard/DashboardCalendar.jsx#L221) | `DashboardCalendar()` owns the visible month, day selection, and preview limit. `CalendarNavigation()` calls `changeMonth()`, and `CalendarYearPicker()` supplies the selected year. `CalendarWeek()` marks the current row and `CalendarDayButton()` renders the previews. |
+| [DashboardGrid.jsx](../../frontend/src/components/dashboard/DashboardGrid.jsx#L245) | `DashboardGrid()` supplies the active breakpoint to the mounted calendar for responsive month labels. |
+| [select.jsx](../../frontend/src/components/ui/select.jsx#L9), [dashboardCalendar.css](../../frontend/src/components/dashboard/dashboardCalendar.css#L1) | The shadcn Select wrappers style the existing Base UI primitives. Calendar CSS sizes the body and its week rows with the same geometry for loading, results, and errors. |
+| [reliabilityBrowser.test.js](../../frontend/tests/reliabilityBrowser.test.js#L2260) | The calendar regressions use the rendered selectors and local mock API to verify navigation, measurements, and event interactions. |
 
 ### Execution flow
 
@@ -522,10 +522,10 @@ Dashboard calendar tiles use a themed month selector and searchable year picker.
 ### Verification
 
 - All five calendar unit tests passed. All five targeted Chrome regressions passed against the local mock API, with zero skips. They covered themed selectors by pointer and keyboard, the year bounds, Previous, Next and Today, month label breakpoints, the mobile overflow count, event and filter interactions, and Retry.
-- The browser measured the same grid footprint and scrollbar state across four-, five-, and six-week months and delayed responses. It verified that the last date could be scrolled into view on mobile and that the 320 px Dashboard retained its minimum day button width after reducing horizontal cell padding. [Calendar layout regression](../frontend/tests/reliabilityBrowser.test.js#L2562)
+- The browser measured the same grid footprint and scrollbar state across four-, five-, and six-week months and delayed responses. It verified that the last date could be scrolled into view on mobile and that the 320 px Dashboard retained its minimum day button width after reducing horizontal cell padding. [Calendar layout regression](../../frontend/tests/reliabilityBrowser.test.js#L2562)
 - Frontend lint, the production build, and the Git whitespace check passed. Vite reported its existing bundle-size warning.
-- The layout correction passed five targeted Chrome regressions across the focused runs. At 320, 1,100, and 1,260 px viewport widths, the layout test checked seven equal columns filling the scroll body, aligned headings and day buttons in all six rows, the current-week background, and full accessible weekday names in all three label modes. Lint, the production build, and the Git whitespace check passed after the correction. Vite reported the same bundle-size warning. [Column measurements](../frontend/tests/reliabilityBrowser.test.js#L2606)
-- Three targeted Chrome regressions passed for the dot-only previews. They checked the one-, two-, and three-dot limits, overflow counts, title-free cells, and the full event list in the day dialog. The navigation regression passed on rerun after waiting for the January selection before changing to year 1. Lint, the production build, and the Git whitespace check passed. Vite reported the same bundle-size warning. [Dot and overflow checks](../frontend/tests/reliabilityBrowser.test.js#L2395)
+- The layout correction passed five targeted Chrome regressions across the focused runs. At 320, 1,100, and 1,260 px viewport widths, the layout test checked seven equal columns filling the scroll body, aligned headings and day buttons in all six rows, the current-week background, and full accessible weekday names in all three label modes. Lint, the production build, and the Git whitespace check passed after the correction. Vite reported the same bundle-size warning. [Column measurements](../../frontend/tests/reliabilityBrowser.test.js#L2606)
+- Three targeted Chrome regressions passed for the dot-only previews. They checked the one-, two-, and three-dot limits, overflow counts, title-free cells, and the full event list in the day dialog. The navigation regression passed on rerun after waiting for the January selection before changing to year 1. Lint, the production build, and the Git whitespace check passed. Vite reported the same bundle-size warning. [Dot and overflow checks](../../frontend/tests/reliabilityBrowser.test.js#L2395)
 
 ### Manual visual review
 
@@ -536,16 +536,16 @@ Dashboard calendar tiles use a themed month selector and searchable year picker.
 
 ### Overview
 
-The Dashboard adds Table, Catalog, and Calendar containers through three steps based on the mobile design. Those views have inline title editing and their own filter controls. Single shortcuts use two creation steps, and the outline settings gear opens a searchable item picker. [Creation reference](design/dashboard/adding-contianer-flow.png)
+The Dashboard adds Table, Catalog, and Calendar containers through three steps based on the mobile design. Those views have inline title editing and their own filter controls. Single shortcuts use two creation steps, and the outline settings gear opens a searchable item picker. [Creation reference](../design/dashboard/adding-contianer-flow.png)
 
 ### Files and entry points
 
 | File | Important functions and callers |
 |---|---|
-| [Dashboard.jsx](../frontend/src/pages/Dashboard.jsx#L33) | `Home()` opens the wizard from Add container and calls the editor from dock Save, Cancel, and Check saved title. |
-| [ContainerDialogs.jsx](../frontend/src/components/dashboard/ContainerDialogs.jsx#L50) | `CreateContainerDialog()` holds the wizard choices and submits the completed form. `ContainerSettingsDialog()` uses `SingleItemPicker()` to edit the selected ID. |
-| [DashboardContainer.jsx](../frontend/src/components/dashboard/DashboardContainer.jsx#L8), [DashboardGrid.jsx](../frontend/src/components/dashboard/DashboardGrid.jsx), [DashboardSingle.jsx](../frontend/src/components/dashboard/DashboardSingle.jsx#L37) | The grid passes title drafts to `ContainerTitleInput()` for Table, Catalog, and Calendar. The Single tile shows its move and remove controls while editing the layout. |
-| [useDashboardEditor.js](../frontend/src/hooks/useDashboardEditor.js#L234) | `save()` validates the edit session. `saveTitles()` and `reviewTitle()` reuse `updateSettings()` for writes and readback. `membership()` still handles immediate Add. |
+| [Dashboard.jsx](../../frontend/src/pages/Dashboard.jsx#L33) | `Home()` opens the wizard from Add container and calls the editor from dock Save, Cancel, and Check saved title. |
+| [ContainerDialogs.jsx](../../frontend/src/components/dashboard/ContainerDialogs.jsx#L50) | `CreateContainerDialog()` holds the wizard choices and submits the completed form. `ContainerSettingsDialog()` uses `SingleItemPicker()` to edit the selected ID. |
+| [DashboardContainer.jsx](../../frontend/src/components/dashboard/DashboardContainer.jsx#L8), [DashboardGrid.jsx](../../frontend/src/components/dashboard/DashboardGrid.jsx), [DashboardSingle.jsx](../../frontend/src/components/dashboard/DashboardSingle.jsx#L37) | The grid passes title drafts to `ContainerTitleInput()` for Table, Catalog, and Calendar. The Single tile shows its move and remove controls while editing the layout. |
+| [useDashboardEditor.js](../../frontend/src/hooks/useDashboardEditor.js#L234) | `save()` validates the edit session. `saveTitles()` and `reviewTitle()` reuse `updateSettings()` for writes and readback. `membership()` still handles immediate Add. |
 
 ### Execution flow
 
@@ -561,8 +561,8 @@ The Dashboard adds Table, Catalog, and Calendar containers through three steps b
 
 ### Verification
 
-- Both targeted Dashboard unit tests passed. They cover compatible views and changed settings fields, tag match defaults, and draft handling after membership changes. [dashboardEditing.test.js](../frontend/tests/dashboardEditing.test.js)
-- All six focused Chromium regressions passed across the final targeted runs with the local mock API. They cover wizard validation, tagged and empty creation, stale versions, duplicate submission, capacity, and immediate persistence. They also cover inline titles across breakpoints, partial title-save recovery, Table, Catalog, and Calendar previews and filter saves, and Single search, pagination, keyboard and touch selection, replacement, clearing, and a missing-item response. [reliabilityBrowser.test.js](../frontend/tests/reliabilityBrowser.test.js#L1344)
+- Both targeted Dashboard unit tests passed. They cover compatible views and changed settings fields, tag match defaults, and draft handling after membership changes. [dashboardEditing.test.js](../../frontend/tests/dashboardEditing.test.js)
+- All six focused Chromium regressions passed across the final targeted runs with the local mock API. They cover wizard validation, tagged and empty creation, stale versions, duplicate submission, capacity, and immediate persistence. They also cover inline titles across breakpoints, partial title-save recovery, Table, Catalog, and Calendar previews and filter saves, and Single search, pagination, keyboard and touch selection, replacement, clearing, and a missing-item response. [reliabilityBrowser.test.js](../../frontend/tests/reliabilityBrowser.test.js#L1344)
 - Chromium checked dialog bounds and footer reachability at 320, 760, and 1,250 px and focus restoration to Add.
 - ESLint passed for the changed frontend code and browser tests. The production build and Git whitespace check passed. Vite reported its existing bundle-size warning.
 - After removing Single title entry, the creation, inline rename, and Single picker Chromium cases all passed. They verified that creation uses the default Single title even after switching from a view with a title and tags, that Single tiles show layout controls without a title field at all three breakpoints, and that repositioning and item selection still save. Targeted ESLint and the production build passed with the existing bundle-size warning.
@@ -577,15 +577,15 @@ The Dashboard adds Table, Catalog, and Calendar containers through three steps b
 
 ### Overview
 
-Single shortcuts use a surface tint and an inset edge on item hover. The compact initial and icon, expanded item details, and outline gear follow the existing Single layout. Catalog styling is deferred. [Single design reference](design/dashboard/single-view.png)
+Single shortcuts use a surface tint and an inset edge on item hover. The compact initial and icon, expanded item details, and outline gear follow the existing Single layout. Catalog styling is deferred. [Single design reference](../design/dashboard/single-view.png)
 
 ### Files and entry points
 
 | File | Important functions and callers |
 |---|---|
-| [DashboardSingle.jsx](../frontend/src/components/dashboard/DashboardSingle.jsx#L37) | `DashboardSingle()` applies the first-tag background and existing contrast calculation, passes the hover colors to CSS, and opens the item through the existing modal context. |
-| [dashboardGrid.css](../frontend/src/components/dashboard/dashboardGrid.css#L55) | The Single item button gets the hover surface and inset edge when enabled on hover-capable devices. |
-| [reliabilityBrowser.test.js](../frontend/tests/reliabilityBrowser.test.js#L2152) | The focused Chromium case checks hover isolation, responsive truncation, and keyboard and touch interactions. |
+| [DashboardSingle.jsx](../../frontend/src/components/dashboard/DashboardSingle.jsx#L37) | `DashboardSingle()` applies the first-tag background and existing contrast calculation, passes the hover colors to CSS, and opens the item through the existing modal context. |
+| [dashboardGrid.css](../../frontend/src/components/dashboard/dashboardGrid.css#L55) | The Single item button gets the hover surface and inset edge when enabled on hover-capable devices. |
+| [reliabilityBrowser.test.js](../../frontend/tests/reliabilityBrowser.test.js#L2152) | The focused Chromium case checks hover isolation, responsive truncation, and keyboard and touch interactions. |
 
 ### Execution flow
 
@@ -606,7 +606,7 @@ Single shortcuts use a surface tint and an inset edge on item hover. The compact
 
 ### Overview
 
-Dashboard V1 supports saved Table, Catalog, Calendar, and Single containers. The [README](../README.md#dashboard-containers) records the current wizard, controls, and responsive layouts. The [database schema](database-schema.md#layout), [validation rules](Database%20Schema%20Validation.md#containers), and [API documentation](Database%20Queries.md#containers) describe the separate layout bounds, endpoint contracts, and recovery behavior. CP1–CP10.6 supplied the application changes. CP11 corrected two regression fixtures and synchronized the documentation.
+Dashboard V1 supports saved Table, Catalog, Calendar, and Single containers. The [Dashboard guide](../features/dashboard.md#using-containers) records the current wizard, controls, and responsive layouts. The [database schema](../database-schema.md#layout), [validation rules](../design/draft-database-validators.md#containers), and [API documentation](../features/dashboard.md#api) describe the separate layout bounds, endpoint contracts, and recovery behavior. CP1–CP10.6 supplied the application changes. CP11 corrected two regression fixtures and synchronized the documentation.
 
 ### Regression results
 
@@ -617,8 +617,8 @@ Dashboard V1 supports saved Table, Catalog, Calendar, and Single containers. The
 | Build and static checks | Full ESLint, the production build against the live API URL, and the Git whitespace check passed. The existing Vite warning for an entry bundle over 500 kB remains. |
 
 - The backend run exercised the previously Linux-gated file tests and the MongoDB integrations for container authentication, ownership, capacity, structural rectangles, layout versions, swaps and collision checks, reference cleanup, account deletion, demo reset, Library sorting and cursors, and recurring occurrences.
-- The Linux streaming test now provides the containers collection used during file deletion and asserts the owner-scoped reference cleanup. Other file-access assertions are preserved. [File-access regression](../backend/tests/test_file_access.py#L351)
-- The Calendar test driver waits for pointer hit targets and selected values. It sends a complete Enter key event from the year search and waits for the picker to close before using the next control. [Calendar test driver](../frontend/tests/reliabilityBrowser.test.js#L2616)
+- The Linux streaming test now provides the containers collection used during file deletion and asserts the owner-scoped reference cleanup. Other file-access assertions are preserved. [File-access regression](../../backend/tests/test_file_access.py#L351)
+- The Calendar test driver waits for pointer hit targets and selected values. It sends a complete Enter key event from the year search and waits for the picker to close before using the next control. [Calendar test driver](../../frontend/tests/reliabilityBrowser.test.js#L2616)
 
 ### Live browser results
 

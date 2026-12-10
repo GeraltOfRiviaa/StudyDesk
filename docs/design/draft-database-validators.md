@@ -1,7 +1,6 @@
-
 # Draft MongoDB schema validators
 
-These examples are design proposals. StudyDesk currently validates requests with FastAPI and Pydantic and installs indexes during startup. It does not install MongoDB schema validators. Consult the [current schema](database-schema.md) before adapting these examples, including checks for existing records and development fixture fields such as `seed_marker`.
+These examples are design proposals. StudyDesk currently validates requests with FastAPI and Pydantic and installs indexes during startup. It does not install MongoDB schema validators. Consult the [current schema](../database-schema.md) before adapting these examples, including checks for existing records and development fixture fields such as `seed_marker`.
 
 **Overview of Validation Rules**
 
@@ -67,7 +66,7 @@ db.createCollection("users", {
 
 # Containers
 
-Dashboard V1 validates container documents in Pydantic. The [container schema](database-schema.md#containers) records the current BSON fields and [geometry safety limits](database-schema.md#layout). Startup provisions the collection through its existing index.
+Dashboard V1 validates container documents in Pydantic. The [container schema](../database-schema.md#containers) records the current BSON fields and [geometry safety limits](../database-schema.md#layout). Startup provisions the collection through its existing index.
 
 | Rule | Enforcement |
 |---|---|
@@ -197,7 +196,7 @@ db.createCollection("files", {
 
 # Events
 
-Events V1 CP1 validates the models in Pydantic. The [Events schema](database-schema.md#events) documents the full model behavior and defaults. The draft below checks BSON field shapes. The application validates IANA identifiers, actual calendar dates, past-start restrictions, and rules that depend on the complete event.
+Events V1 CP1 validates the models in Pydantic. The [Events schema](../database-schema.md#events) documents the full model behavior and defaults. The draft below checks BSON field shapes. The application validates IANA identifiers, actual calendar dates, past-start restrictions, and rules that depend on the complete event.
 
 **Draft MongoDB `$jsonSchema`**
 
