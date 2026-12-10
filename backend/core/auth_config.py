@@ -1,11 +1,48 @@
 import os
 import re
+from dataclasses import dataclass
 from ipaddress import ip_network
 from urllib.parse import urlsplit
 
 
 LOCAL_FRONTEND_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
 CSRF_REQUEST_HEADER = "X-StudyDesk-Request"
+
+
+@dataclass(frozen=True)
+class RefillLimit:
+    burst: int
+    refill_seconds: int
+
+
+@dataclass(frozen=True)
+class AuthLimits:
+    login: RefillLimit = RefillLimit(12, 1)
+    registration: RefillLimit = RefillLimit(30, 2)
+    account_creation: RefillLimit = RefillLimit(40, 60)
+    password_concurrency: int = 2
+
+
+def load_auth_limits() -> AuthLimits:
+    def positive_int(name: str, default: int) -> int:
+        raw = os.getenv(name, str(default))
+        # Bound operator input so time calculations stay within a practical numeric range.
+        if not raw.isascii() or not raw.isdecimal() or len(raw) > 9 or int(raw) == 0:
+            raise RuntimeError(f"{name} must be an integer between 1 and 999999999.")
+        return int(raw)
+
+    def refill_limit(prefix: str, default: RefillLimit) -> RefillLimit:
+        return RefillLimit(
+            positive_int(f"{prefix}_BURST", default.burst),
+            positive_int(f"{prefix}_REFILL_SECONDS", default.refill_seconds),
+        )
+
+    return AuthLimits(
+        login=refill_limit("AUTH_LOGIN_GLOBAL", AuthLimits.login),
+        registration=refill_limit("AUTH_REGISTRATION", AuthLimits.registration),
+        account_creation=refill_limit("AUTH_ACCOUNT_CREATION", AuthLimits.account_creation),
+        password_concurrency=positive_int("AUTH_PASSWORD_CONCURRENCY", AuthLimits.password_concurrency),
+    )
 
 
 def load_jwt_secret() -> str:

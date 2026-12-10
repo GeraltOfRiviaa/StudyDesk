@@ -12,6 +12,7 @@ from pymongo.errors import PyMongoError
 
 from core.auth_config import (
     CSRF_REQUEST_HEADER,
+    load_auth_limits,
     load_frontend_origins,
     load_jwt_secret,
     load_secure_cookie_flag,
@@ -40,7 +41,7 @@ async def lifespan(app: FastAPI):
     app.state.jwt_secret = load_jwt_secret()
     app.state.auth_cookie_secure = load_secure_cookie_flag()
     validate_trusted_proxy_config()
-    app.state.auth_limiter = AuthLimiter()
+    app.state.auth_limiter = AuthLimiter(load_auth_limits())
     file_settings = load_file_settings()
     storage_identity = await run_in_threadpool(verify_storage, file_settings.root)
     app.state.file_settings = file_settings

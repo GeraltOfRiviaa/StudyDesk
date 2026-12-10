@@ -11,7 +11,6 @@ from database import db
 from core.accounts import delete_account_data
 from core.file_deletion import FileDeletionError
 from core.indexes import SIMPLE_COLLATION
-from core.limiter import limit_by_ip
 from core.security import SESSION_DURATION, hash_password, generate_token, auth_user, get_account_writer, get_current_user, verify_password
 from models.users import UserChangePassword, UserCreate, UserDelete, UserPublic, UserUpdate
 from urllib.parse import urlencode
@@ -111,17 +110,21 @@ async def _identity_write_conflict(error, changes, exclude_id=None):
     return "Account conflicts with an existing record"
 
 
-@router.post("/register", response_model=UserPublic, status_code=201, dependencies=[Depends(limit_by_ip("register"))])
-async def register(data: UserCreate):
+@router.post("/register", response_model=UserPublic, status_code=201)
+async def register(request: Request, data: UserCreate):
     '''Register the user with email, username and password'''
     identity = {"username": data.username, "email": data.email}
-    if conflict := await _find_identity_conflict(identity):
-        raise HTTPException(status_code=409, detail=conflict)
+    limiter = request.app.state.auth_limiter
+    with limiter.registration_attempt():
+        if conflict := await _find_identity_conflict(identity):
+            raise HTTPException(status_code=409, detail=conflict)
+        now = datetime.now(timezone.utc)
+        limiter.start_account_creation()
+        password_hash = await hash_password(data.password)
 
-    now = datetime.now(timezone.utc)
     doc = {
         **identity,
-        "password_hash": await hash_password(data.password),
+        "password_hash": password_hash,
         "created_at": now,
         "updated_at": now,
     }
@@ -144,10 +147,11 @@ async def register(data: UserCreate):
 
 # Login
 
-@router.post("/login", dependencies=[Depends(limit_by_ip("login"))])
+@router.post("/login")
 async def login_user(request: Request, response: Response, form: OAuth2PasswordRequestForm = Depends()):
     '''Login the user with username and password and generate a token'''
-    user = await auth_user(form.username, form.password)
+    with request.app.state.auth_limiter.login_attempt(form.username):
+        user = await auth_user(form.username, form.password)
     if not user:
         raise HTTPException(status_code=401, detail="Could not log in the user")
     _set_auth_cookie(request, response, user)
@@ -194,13 +198,14 @@ async def change_password(request: Request, data: UserChangePassword, user: User
     doc = await users_collection.find_one({"_id": user_id}, {"password_hash": 1})
     if not doc or not doc.get("password_hash"):
         raise HTTPException(status_code=404)
-    if not await verify_password(data.old_password, doc["password_hash"]):
-        raise HTTPException(status_code=400, detail="Current password is incorrect.")
-    # Bcrypt uses a random salt, so comparing two hashes cannot detect a reused password.
-    if data.old_password == data.new_password:
-        raise HTTPException(status_code=400, detail="New password must be different.")
+    with request.app.state.auth_limiter.password_work():
+        if not await verify_password(data.old_password, doc["password_hash"]):
+            raise HTTPException(status_code=400, detail="Current password is incorrect.")
+        # Bcrypt uses a random salt, so comparing two hashes cannot detect a reused password.
+        if data.old_password == data.new_password:
+            raise HTTPException(status_code=400, detail="New password must be different.")
+        new_hash = await hash_password(data.new_password)
 
-    new_hash = await hash_password(data.new_password)
     result = await users_collection.update_one(
         {"_id": user_id},
         {"$set": {
@@ -232,8 +237,9 @@ async def delete_account(
             detail="This account has no password. Password confirmation is required to delete it.",
         )
 
-    if not await verify_password(data.password.get_secret_value(), password_hash):
-        raise HTTPException(status_code=400, detail="Incorrect password.")
+    with request.app.state.auth_limiter.password_work():
+        if not await verify_password(data.password.get_secret_value(), password_hash):
+            raise HTTPException(status_code=400, detail="Incorrect password.")
 
     try:
         await delete_account_data(user_id, request.app.state.file_deletions, request.app.state.file_uploads)
