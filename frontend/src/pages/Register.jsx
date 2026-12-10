@@ -4,9 +4,8 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import { useForm, Controller } from "react-hook-form"
 import { EyeIcon, EyeOffIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { FieldContent, FieldError } from "@/components/ui/field"
 import { InputGroup, InputGroupInput } from "@/components/ui/input-group"
-import { Toaster } from "@/components/ui/toast"
-import { toast } from "@/lib/toast"
 import { RegisterSchema } from "../schemas"
 import { api } from "@/api/client"
 import { authRateLimitMessage, identityConflictMessage } from "@/api/accountApi"
@@ -25,10 +24,8 @@ function Register() {
             await api("/auth/register", { method: "POST", json: data })
             navigate("/")
         } catch (err) {
-            toast.add({
-                title: "Could not register a user",
-                description: authRateLimitMessage(err) ?? await identityConflictMessage(err) ?? "Try again later",
-                type: "error",
+            form.setError("root.registration", {
+                message: authRateLimitMessage(err) ?? await identityConflictMessage(err) ?? "Could not register. Try again later.",
             })
         }
     }
@@ -38,7 +35,6 @@ function Register() {
 
     return (
         <div className="flex h-dvh">
-            <Toaster />
             <form
                 onSubmit={form.handleSubmit(onSubmit)}
                 className="flex flex-col mx-auto my-auto w-screen px-20 max-w-100 sm:px-0"
@@ -51,18 +47,19 @@ function Register() {
                     render={({ field, fieldState }) => (
                         <div className={rowClass}>
                             <label htmlFor="register-username" className="font-semibold text-xl">Username</label>
-                            <InputGroup className="sm:max-w-70">
-                                <InputGroupInput
-                                    {...field}
-                                    id="register-username"
-                                    placeholder="SmartBoy"
-                                    autoComplete="username"
-                                    aria-invalid={fieldState.invalid}
-                                />
-                            </InputGroup>
-                            {fieldState.invalid && (
-                                <p className="text-sm text-destructive">{fieldState.error?.message}</p>
-                            )}
+                            <FieldContent className="min-w-0 sm:max-w-70">
+                                <InputGroup>
+                                    <InputGroupInput
+                                        {...field}
+                                        id="register-username"
+                                        placeholder="SmartBoy"
+                                        autoComplete="username"
+                                        aria-invalid={fieldState.invalid}
+                                        aria-describedby={fieldState.error ? "register-username-error" : undefined}
+                                    />
+                                </InputGroup>
+                                <FieldError id="register-username-error">{fieldState.error?.message}</FieldError>
+                            </FieldContent>
                         </div>
                     )}
                 />
@@ -73,18 +70,19 @@ function Register() {
                     render={({ field, fieldState }) => (
                         <div className={rowClass}>
                             <label htmlFor="register-email" className="font-semibold text-xl">Email</label>
-                            <InputGroup className="sm:max-w-70">
-                                <InputGroupInput
-                                    {...field}
-                                    id="register-email"
-                                    placeholder="smartboy@example.com"
-                                    autoComplete="email"
-                                    aria-invalid={fieldState.invalid}
-                                />
-                            </InputGroup>
-                            {fieldState.invalid && (
-                                <p className="text-sm text-destructive">{fieldState.error?.message}</p>
-                            )}
+                            <FieldContent className="min-w-0 sm:max-w-70">
+                                <InputGroup>
+                                    <InputGroupInput
+                                        {...field}
+                                        id="register-email"
+                                        placeholder="smartboy@example.com"
+                                        autoComplete="email"
+                                        aria-invalid={fieldState.invalid}
+                                        aria-describedby={fieldState.error ? "register-email-error" : undefined}
+                                    />
+                                </InputGroup>
+                                <FieldError id="register-email-error">{fieldState.error?.message}</FieldError>
+                            </FieldContent>
                         </div>
                     )}
                 />
@@ -95,33 +93,35 @@ function Register() {
                     render={({ field, fieldState }) => (
                         <div className={rowClass}>
                             <label htmlFor="register-password" className="font-semibold text-xl">Password</label>
-                            <InputGroup className="sm:max-w-70">
-                                <InputGroupInput
-                                    {...field}
-                                    id="register-password"
-                                    placeholder="verySecretPassword"
-                                    type={showPassword ? "text" : "password"}
-                                    autoComplete="new-password"
-                                    aria-invalid={fieldState.invalid}
-                                />
-                                {/*type="button" so it doesn't submit the form*/}
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="sm"
-                                    className="absolute right-0 h-full px-3"
-                                    onClick={() => setShowPassword(!showPassword)}
-                                >
-                                    {showPassword ? <EyeOffIcon className="h-4 w-4" /> : <EyeIcon className="h-4 w-4" />}
-                                </Button>
-                            </InputGroup>
-                            {fieldState.invalid && (
-                                <p className="text-sm text-destructive">{fieldState.error?.message}</p>
-                            )}
+                            <FieldContent className="min-w-0 sm:max-w-70">
+                                <InputGroup>
+                                    <InputGroupInput
+                                        {...field}
+                                        id="register-password"
+                                        placeholder="verySecretPassword"
+                                        type={showPassword ? "text" : "password"}
+                                        autoComplete="new-password"
+                                        aria-invalid={fieldState.invalid}
+                                        aria-describedby={fieldState.error ? "register-password-error" : undefined}
+                                    />
+                                    {/*type="button" so it doesn't submit the form*/}
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        className="absolute right-0 h-full px-3"
+                                        onClick={() => setShowPassword(!showPassword)}
+                                    >
+                                        {showPassword ? <EyeOffIcon className="h-4 w-4" /> : <EyeIcon className="h-4 w-4" />}
+                                    </Button>
+                                </InputGroup>
+                                <FieldError id="register-password-error">{fieldState.error?.message}</FieldError>
+                            </FieldContent>
                         </div>
                     )}
                 />
 
+                <FieldError className="mt-2">{form.formState.errors.root?.registration?.message}</FieldError>
                 <div className="flex flex-row justify-between mt-4">
                     <Button type="submit" variant="default" size="sm" className="rounded-md">
                         Register

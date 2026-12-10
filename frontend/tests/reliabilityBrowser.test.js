@@ -268,6 +268,67 @@ async function withReliabilityBrowser(middleware, run) {
     }
 }
 
+test("Login and registration display errors below fields in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable", timeout: 75_000,
+}, async () => {
+    const fixture = makeFixture()
+    fixture.loginStatus = 401
+    fixture.shortcutResponse = (send, route) => {
+        if (route !== "/auth/register") return false
+        send({ detail: "Email already in use" }, 409)
+        return true
+    }
+
+    await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const { click, viewport } = dashboardActions(browser)
+        const submit = title => click(title, 'form button[type="submit"]')
+
+        for (const [page, title, values, failure] of [
+            ["login", "Login", { username: "student", password: "fixture-password" }, "Wrong password or username"],
+            ["register", "Register", { username: "student", email: "student@example.com", password: "fixture-password" }, "Email already in use"],
+        ]) {
+            await viewport(1100)
+            await command("Page.navigate", { url: new URL("/" + page, libraryUrl).href })
+            await submit(title)
+            const fields = Object.keys(values).map(name => page + "-" + name)
+
+            for (const width of [1100, 390]) {
+                await viewport(width)
+                await waitFor(() => evaluate(ids => ids.every(id => {
+                    const input = document.getElementById(id)
+                    const errorId = input?.getAttribute("aria-describedby")
+                    const error = errorId && document.getElementById(errorId)
+                    if (!error?.textContent || error.getAttribute("role") !== "alert" ||
+                        input.getAttribute("aria-invalid") !== "true") return false
+                    const group = input.closest('[data-slot="input-group"]').getBoundingClientRect()
+                    const message = error.getBoundingClientRect()
+                    return message.top >= group.bottom && Math.abs(message.left - group.left) <= 1 &&
+                        message.right <= group.right + 1
+                }), fields), `${title} field errors below inputs at ${width}px`)
+            }
+            assert.equal(fixture.requests.filter(({ route }) => route === "/auth/" + page).length, 0)
+
+            for (const [name, value] of Object.entries(values)) {
+                await evaluate((id, value) => {
+                    const input = document.getElementById(id)
+                    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value)
+                    input.dispatchEvent(new Event("input", { bubbles: true }))
+                }, page + "-" + name, value)
+            }
+            await submit(title)
+            await waitFor(() => evaluate((id, failure) => {
+                const password = document.getElementById(id)
+                const form = password?.form
+                const alerts = form?.querySelectorAll('[role="alert"]')
+                return alerts?.length === 1 && alerts[0].textContent === failure &&
+                    alerts[0].getBoundingClientRect().top >= password.getBoundingClientRect().bottom &&
+                    !document.querySelector('[data-slot="toast"]')
+            }, page + "-password", failure), `${title} submission error below fields`)
+        }
+    })
+})
+
 test("Library sorting syncs headers and menus and restarts the item cursor in Chrome", {
     skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable", timeout: 75_000,
 }, async () => {
@@ -3601,7 +3662,7 @@ test("shared pickers, modal cancellation, and authentication transitions in Chro
         await input('input[name="username"]', "bob")
         await input('input[name="password"]', "fixture-password")
         await clickText("button", "Login")
-        await waitFor(() => text('[data-slot="toast-description"]', "Wrong password or username"), "invalid sign-in feedback")
+        await waitFor(() => text('form [role="alert"]', "Wrong password or username"), "invalid sign-in feedback")
         assert.equal(authChecks(), checksInNewSession + 2)
         fixture.loginStatus = 200
         await clickText("button", "Login")

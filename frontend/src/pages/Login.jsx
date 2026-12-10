@@ -4,9 +4,8 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import { useForm, Controller } from "react-hook-form"
 import { EyeIcon, EyeOffIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { FieldContent, FieldError } from "@/components/ui/field"
 import { InputGroup, InputGroupInput } from "@/components/ui/input-group"
-import { Toaster } from "@/components/ui/toast"
-import { toast } from "@/lib/toast"
 import { LoginSchema } from "../schemas"
 import { useUser } from "@/context/AuthContext"
 import { authRateLimitMessage } from "@/api/accountApi"
@@ -35,11 +34,9 @@ function Login() {
             handleVerification(await signIn(data))
         } catch (error) {
             if (!mounted.current) return
-            toast.add({
-                title: "Could not authenticate a user",
-                description: authRateLimitMessage(error) ?? (error?.status === 401
+            form.setError("root.signIn", {
+                message: authRateLimitMessage(error) ?? (error?.status === 401
                     ? "Wrong password or username" : "Could not complete sign-in. Try again."),
-                type: "error",
             })
         }
     }
@@ -50,7 +47,7 @@ function Login() {
         if (outcome === "unavailable") setVerifyAgain(true)
         if (outcome === "expired") {
             setVerifyAgain(false)
-            toast.add({ title: "Session expired. Sign in again.", type: "info" })
+            form.setError("root.signIn", { message: "Session expired. Sign in again." })
         }
     }
 
@@ -68,7 +65,6 @@ function Login() {
 
     return (
         <div className="flex h-dvh">
-            <Toaster />
             <form
                 onSubmit={event => form.handleSubmit(onSubmit)(event)}
                 className="flex flex-col mx-auto my-auto w-screen px-20 max-w-100 sm:px-0 lg:max-w-80"
@@ -84,18 +80,19 @@ function Login() {
                     render={({ field, fieldState }) => (
                         <div className={rowClass}>
                             <label htmlFor="login-username" className="font-semibold text-xl">Username</label>
-                            <InputGroup className="sm:max-w-70">
-                                <InputGroupInput
-                                    {...field}
-                                    id="login-username"
-                                    placeholder="SmartBoy"
-                                    autoComplete="username"
-                                    aria-invalid={fieldState.invalid}
-                                />
-                            </InputGroup>
-                            {fieldState.invalid && (
-                                <p className="text-sm text-destructive">{fieldState.error?.message}</p>
-                            )}
+                            <FieldContent className="min-w-0 sm:max-w-70">
+                                <InputGroup>
+                                    <InputGroupInput
+                                        {...field}
+                                        id="login-username"
+                                        placeholder="SmartBoy"
+                                        autoComplete="username"
+                                        aria-invalid={fieldState.invalid}
+                                        aria-describedby={fieldState.error ? "login-username-error" : undefined}
+                                    />
+                                </InputGroup>
+                                <FieldError id="login-username-error">{fieldState.error?.message}</FieldError>
+                            </FieldContent>
                         </div>
                     )}
                 />
@@ -106,33 +103,35 @@ function Login() {
                     render={({ field, fieldState }) => (
                         <div className={rowClass}>
                             <label htmlFor="login-password" className="font-semibold text-xl">Password</label>
-                            <InputGroup className="sm:max-w-70">
-                                <InputGroupInput
-                                    {...field}
-                                    id="login-password"
-                                    placeholder="..."
-                                    type={showPassword ? "text" : "password"}
-                                    autoComplete="current-password"
-                                    aria-invalid={fieldState.invalid}
-                                />
-                                {/*type="button" so it doesn't submit the form*/}
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="sm"
-                                    className="absolute right-0 h-full px-3"
-                                    onClick={() => setShowPassword(!showPassword)}
-                                >
-                                    {showPassword ? <EyeOffIcon className="h-4 w-4" /> : <EyeIcon className="h-4 w-4" />}
-                                </Button>
-                            </InputGroup>
-                            {fieldState.invalid && (
-                                <p className="text-sm text-destructive">{fieldState.error?.message}</p>
-                            )}
+                            <FieldContent className="min-w-0 sm:max-w-70">
+                                <InputGroup>
+                                    <InputGroupInput
+                                        {...field}
+                                        id="login-password"
+                                        placeholder="..."
+                                        type={showPassword ? "text" : "password"}
+                                        autoComplete="current-password"
+                                        aria-invalid={fieldState.invalid}
+                                        aria-describedby={fieldState.error ? "login-password-error" : undefined}
+                                    />
+                                    {/*type="button" so it doesn't submit the form*/}
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        className="absolute right-0 h-full px-3"
+                                        onClick={() => setShowPassword(!showPassword)}
+                                    >
+                                        {showPassword ? <EyeOffIcon className="h-4 w-4" /> : <EyeIcon className="h-4 w-4" />}
+                                    </Button>
+                                </InputGroup>
+                                <FieldError id="login-password-error">{fieldState.error?.message}</FieldError>
+                            </FieldContent>
                         </div>
                     )}
                 />
 
+                <FieldError className="mt-2">{form.formState.errors.root?.signIn?.message}</FieldError>
                 {verifyAgain && (
                     <div className="flex flex-col items-start gap-2">
                         <p role="alert">Signed in, but your session could not be verified.</p>
