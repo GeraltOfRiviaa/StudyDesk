@@ -1,3 +1,4 @@
+import asyncio
 import os
 import sys
 import unittest
@@ -6,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from io import StringIO
 from secrets import token_hex
 from tempfile import TemporaryDirectory
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -14,6 +16,8 @@ import jwt
 from bson import ObjectId
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
+from pymongo.errors import DuplicateKeyError
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 # Import the app with a deliberately unreachable database. All fixture writes use in-memory objects.
@@ -21,6 +25,7 @@ with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:1/?serverSelectio
     from main import create_app
 
 from core import security
+from core.auth_config import AuthLimits, RefillLimit
 from core.limiter import AuthLimiter
 from routers import bulk, links, notes, tags, users
 from seed import main as seed_main, seed_user
@@ -32,6 +37,10 @@ PASSWORD = "fixture-password"
 ACCOUNT_ID = ObjectId()
 ITEM_ID = ObjectId()
 OTHER_ID = ObjectId()
+
+
+def signup(username="student"):
+    return {"username": username, "email": f"{username}@example.com", "password": PASSWORD}
 
 
 class MemoryUsers:
@@ -265,41 +274,132 @@ class AuthenticationTests(unittest.TestCase):
                 self.assertEqual(preflight.status_code, status)
                 self.assertEqual(preflight.headers.get("access-control-allow-origin"), ORIGIN if status == 200 else None)
 
-    def test_rate_limits_for_all_endpoints_and_cors(self):
+    def test_account_rate_limits_and_cors(self):
         clock = [0.0]
         with self.client(headers={"Origin": ORIGIN}) as (app, client):
             app.state.auth_limiter = AuthLimiter(clock=lambda: clock[0])
             self.assertEqual(self.login(client).status_code, 200)
-            for _ in range(9):
-                self.assertEqual(self.login(client, "unknown").status_code, 401)
-            limited = self.login(client, "unknown")
-            self.assertEqual(limited.status_code, 429)
-            self.assertEqual(limited.headers["retry-after"], "60")
-            self.assertEqual(limited.headers["access-control-allow-origin"], ORIGIN)
-            self.assertEqual(limited.headers["access-control-allow-credentials"], "true")
-            self.assertIn("Retry-After", limited.headers["access-control-expose-headers"])
-
-            for method, path, body, failure, window in (
-                ("POST", "/auth/register", {"username": "student", "email": "student@example.com", "password": PASSWORD}, 409, 600),
-                ("PATCH", "/auth/user/password", {"old_password": "incorrect-password", "new_password": "different-password"}, 400, 300),
-                ("DELETE", "/auth/me", {"password": "incorrect-password"}, 400, 300),
+            for method, path, body in (
+                ("PATCH", "/auth/user/password", {"old_password": "incorrect-password", "new_password": "different-password"}),
+                ("DELETE", "/auth/me", {"password": "incorrect-password"}),
             ):
                 for _ in range(5):
-                    self.assertEqual(client.request(method, path, json=body).status_code, failure)
+                    self.assertEqual(client.request(method, path, json=body).status_code, 400)
                 blocked = client.request(method, path, json=body)
                 self.assertEqual(blocked.status_code, 429)
-                self.assertEqual(blocked.headers["retry-after"], str(window))
-            clock[0] = 600
-            self.assertEqual(self.login(client).status_code, 200)
+                self.assertEqual(blocked.headers["retry-after"], "300")
+                self.assertEqual(blocked.headers["access-control-allow-origin"], ORIGIN)
+                self.assertEqual(blocked.headers["access-control-allow-credentials"], "true")
+                self.assertIn("Retry-After", blocked.headers["access-control-expose-headers"])
+            clock[0] = 300
+            self.assertEqual(client.request("DELETE", "/auth/me", json={"password": "wrong"}).status_code, 400)
 
-    def test_only_a_trusted_forwarding_peer_changes_rate_limit_identity(self):
-        for trusted, final_status in (("192.0.2.1", 429), ("203.0.113.10", 401)):
-            with self.subTest(trusted=trusted), self.client(headers={"Origin": ORIGIN}, trusted_hosts=trusted) as (_, client):
-                for _ in range(10):
-                    response = self.login(client, "unknown", headers={"X-Forwarded-For": "198.51.100.5"})
-                    self.assertEqual(response.status_code, 401)
-                response = self.login(client, "unknown", headers={"X-Forwarded-For": "198.51.100.6"})
-                self.assertEqual(response.status_code, final_status)
+    def test_login_throttles_existing_and_unknown_usernames_equally(self):
+        clock = [0.0]
+        with (
+            self.client(headers={"Origin": ORIGIN}) as (app, client),
+            patch.object(security, "_check_password", return_value=False),
+            patch.object(self.store, "find_one", wraps=self.store.find_one) as find,
+        ):
+            app.state.auth_limiter = AuthLimiter(clock=lambda: clock[0])
+            for username in ("student", "unknown"):
+                for _ in range(5):
+                    response = self.login(client, username, "wrong")
+                    self.assertEqual((response.status_code, response.json()), (401, {"detail": "Could not log in the user"}))
+                    self.assertNotIn("set-cookie", response.headers)
+                limited = self.login(client, username)
+                self.assertEqual((limited.status_code, limited.headers["retry-after"]), (429, "15"))
+                self.assertEqual(limited.headers["access-control-allow-origin"], ORIGIN)
+                self.assertIn("Retry-After", limited.headers["access-control-expose-headers"])
+            self.assertEqual(find.await_count, 10)
+
+            clock[0] = 14.2
+            self.assertEqual(self.login(client).headers["retry-after"], "1")
+            clock[0] = 15
+            self.assertEqual(self.login(client, password="wrong").status_code, 401)
+            self.assertEqual(self.login(client, "unknown").status_code, 401)
+
+    def test_login_failure_uses_dummy_work_when_real_check_is_unavailable(self):
+        self.store.rows[ObjectId()] = {"username": "malformed", "password_hash": "malformed hash"}
+        real_hash = self.store.rows[ACCOUNT_ID]["password_hash"]
+        with (
+            self.client(headers={"Origin": ORIGIN}) as (_, client),
+            patch.object(security.bcrypt, "checkpw", wraps=bcrypt.checkpw) as check,
+        ):
+            for username, password, hashes in (
+                ("student", "wrong", [real_hash]),
+                ("missing", "wrong", [security._DUMMY_PASSWORD_HASH]),
+                ("passwordless", "wrong", [security._DUMMY_PASSWORD_HASH]),
+                ("malformed", "wrong", ["malformed hash", security._DUMMY_PASSWORD_HASH]),
+                ("student", "a" * 73, [security._DUMMY_PASSWORD_HASH]),
+            ):
+                with self.subTest(username=username, password_length=len(password)):
+                    check.reset_mock()
+                    response = self.login(client, username, password)
+                    self.assertEqual((response.status_code, response.json()), (401, {"detail": "Could not log in the user"}))
+                    self.assertEqual([call.args[1] for call in check.call_args_list], [hash_.encode() for hash_ in hashes])
+
+    def test_login_normalizes_only_bucket_key_and_ignores_forwarding(self):
+        case_variant_id = ObjectId()
+        self.store.rows[case_variant_id] = {**self.store.rows[ACCOUNT_ID], "username": "Student", "_id": case_variant_id}
+        with self.client(headers={"Origin": ORIGIN}, trusted_hosts="203.0.113.10") as (app, client):
+            app.state.auth_limiter = AuthLimiter(clock=lambda: 0.0)
+            self.assertEqual(self.login(client).status_code, 200)
+            self.assertEqual(self.login(client, " student ").status_code, 401)
+            for _ in range(3):
+                self.assertEqual(self.login(client, password="wrong").status_code, 401)
+            blocked = self.login(client, headers={"X-Forwarded-For": "198.51.100.6", "X-Real-IP": "192.0.2.2"})
+            self.assertEqual((blocked.status_code, blocked.headers["retry-after"]), (429, "15"))
+            self.assertEqual(self.login(client, "Student").status_code, 200)
+
+    def test_global_login_budget_loads_from_environment_and_rejects_before_lookup(self):
+        with (
+            patch.dict(os.environ, {"AUTH_LOGIN_GLOBAL_BURST": "1", "AUTH_LOGIN_GLOBAL_REFILL_SECONDS": "100"}),
+            self.client(headers={"Origin": ORIGIN}) as (app, client),
+            patch.object(self.store, "find_one", wraps=self.store.find_one) as find,
+        ):
+            app.state.auth_limiter.clock = lambda: 10.0
+            self.assertEqual(self.login(client).status_code, 200)
+            blocked = self.login(client, "unrelated")
+            self.assertEqual((blocked.status_code, blocked.headers["retry-after"]), (429, "100"))
+            self.assertEqual(len(app.state.auth_limiter.login_buckets), 1)
+            find.assert_awaited_once()
+
+        for value in ("", "0", "-1", "1.5"):
+            with self.subTest(value=value), patch.dict(os.environ, {"AUTH_PASSWORD_CONCURRENCY": value}):
+                with self.assertRaisesRegex(RuntimeError, "AUTH_PASSWORD_CONCURRENCY"), self.client():
+                    self.fail("The application accepted an invalid concurrency limit")
+
+    def test_registration_submission_quota_is_separate_from_login(self):
+        clock = [0.0]
+        limits = AuthLimits(registration=RefillLimit(2, 10))
+        with self.client(headers={"Origin": ORIGIN}) as (app, client):
+            app.state.auth_limiter = AuthLimiter(limits, clock=lambda: clock[0])
+            for _ in range(2):
+                self.assertEqual(client.post("/auth/register", json=signup()).status_code, 409)
+            blocked = client.post("/auth/register", json=signup("independent"), headers={"X-Forwarded-For": "198.51.100.7"})
+            self.assertEqual((blocked.status_code, blocked.headers["retry-after"]), (429, "10"))
+            self.assertEqual(self.login(client).status_code, 200)
+            clock[0] = 10
+            self.assertEqual(client.post("/auth/register", json=signup()).status_code, 409)
+
+    def test_registration_creation_quota_charges_late_conflicts_and_recovers(self):
+        clock = [0.0]
+        limits = AuthLimits(account_creation=RefillLimit(1, 180))
+        with self.client(headers={"Origin": ORIGIN}) as (app, client):
+            app.state.auth_limiter = AuthLimiter(limits, clock=lambda: clock[0])
+            self.assertEqual(client.post("/auth/register", json=signup()).status_code, 409)
+            conflict = DuplicateKeyError("conflict", 11000, {"keyPattern": {"username": 1}})
+            with patch.object(self.store, "insert_one", side_effect=conflict):
+                response = client.post("/auth/register", json=signup("racing"))
+                self.assertEqual((response.status_code, response.json()["detail"]), (409, "Username already in use"))
+            with patch.object(self.store, "find_one", wraps=self.store.find_one) as find:
+                for username in ("student", "newstudent"):
+                    blocked = client.post("/auth/register", json=signup(username))
+                    self.assertEqual((blocked.status_code, blocked.headers["retry-after"]), (429, "180"))
+                find.assert_not_awaited()
+            clock[0] = 180
+            self.assertEqual(client.post("/auth/register", json=signup("newstudent")).status_code, 201)
 
     def test_existing_write_routes_accept_allowed_browser_origin(self):
         ids = {"id": str(ITEM_ID), "type": "note"}
@@ -360,21 +460,124 @@ class AuthenticationTests(unittest.TestCase):
             self.assertEqual(forbidden.status_code, 403)
             note_store.insert_one.assert_awaited_once()
 
-    def test_limiter_keeps_active_windows_at_capacity(self):
+
+class AuthLimiterTests(unittest.TestCase):
+    def test_identifier_flood_preserves_counters_and_reclaims_only_fully_refilled_keys(self):
         clock = [0.0]
         limiter = AuthLimiter(capacity=2, clock=lambda: clock[0])
-        for _ in range(10):
-            limiter.check("login", "first")
+        for _ in range(5):
+            with limiter.login_attempt("first"):
+                pass
+        first_key, = limiter.login_buckets
         clock[0] = 1
-        limiter.check("login", "second")
-        for identity in ("new", "first"):
-            with self.assertRaises(HTTPException) as failure:
-                limiter.check("login", identity)
-            self.assertEqual(failure.exception.status_code, 429)
-            self.assertEqual(failure.exception.headers["Retry-After"], "59")
-        clock[0] = 60
-        limiter.check("login", "new")
-        self.assertEqual(set(limiter.windows["login"]), {"new", "second"})
+        with limiter.login_attempt("second"):
+            pass
+        original_keys = set(limiter.login_buckets)
+        for index in range(100):
+            with self.assertRaises(HTTPException) as failure, limiter.login_attempt(f"random-{index}"):
+                self.fail("An active key was evicted")
+            self.assertEqual((failure.exception.status_code, failure.exception.headers["Retry-After"]), (429, "15"))
+        with self.assertRaises(HTTPException) as failure, limiter.login_attempt("first"):
+            self.fail("The flood reset the active username's budget")
+        self.assertEqual(failure.exception.headers["Retry-After"], "14")
+        self.assertEqual(set(limiter.login_buckets), original_keys)
+        self.assertTrue(all(isinstance(key, bytes) and len(key) == 32 for key in original_keys))
+
+        clock[0] = 16
+        with limiter.login_attempt("new"):
+            self.assertEqual(set(limiter.login_buckets) & original_keys, {first_key})
+            self.assertEqual(len(limiter.login_buckets), 2)
+
+    def test_username_and_slot_rejections_do_not_spend_global_login_budget(self):
+        limiter = AuthLimiter(AuthLimits(login=RefillLimit(6, 1), password_concurrency=1), clock=lambda: 0.0)
+        for _ in range(5):
+            with limiter.login_attempt("first"):
+                pass
+        with self.assertRaises(HTTPException), limiter.login_attempt("first"):
+            self.fail("The username should be throttled")
+        with limiter.password_work():
+            with self.assertRaises(HTTPException) as failure, limiter.login_attempt("second"):
+                self.fail("Password work unexpectedly queued")
+            self.assertEqual(failure.exception.headers["Retry-After"], "1")
+        with limiter.login_attempt("third"):
+            self.assertEqual(len(limiter.login_buckets), 2)
+        with self.assertRaises(HTTPException), limiter.login_attempt("fourth"):
+            self.fail("The global budget should be empty")
+
+
+class AuthConcurrencyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_password_slot_survives_cancellation_and_releases_after_exception(self):
+        limiter = AuthLimiter(AuthLimits(password_concurrency=1))
+        worker_started = asyncio.Event()
+        finish_worker = Event()
+        loop = asyncio.get_running_loop()
+
+        def verify(password, hashed):
+            loop.call_soon_threadsafe(worker_started.set)
+            if not finish_worker.wait(5):
+                raise TimeoutError("Test did not release bcrypt work")
+            return False
+
+        async def verify_in_slot():
+            with limiter.password_work():
+                await security.verify_password(PASSWORD, "fixture-hash")
+
+        with patch.object(security, "_check_password", side_effect=verify):
+            task = asyncio.create_task(verify_in_slot())
+            try:
+                await asyncio.wait_for(worker_started.wait(), 5)
+                task.cancel()
+                await asyncio.sleep(0)
+                self.assertFalse(task.done())
+                with self.assertRaises(HTTPException) as failure, limiter.login_attempt("another"):
+                    self.fail("The cancelled request released its slot before bcrypt finished")
+                self.assertEqual(failure.exception.headers["Retry-After"], "1")
+            finally:
+                finish_worker.set()
+                results = await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 5)
+        self.assertIsInstance(results[0], asyncio.CancelledError)
+
+        with patch.object(security, "_check_password", side_effect=RuntimeError("Failed bcrypt")):
+            with self.assertRaisesRegex(RuntimeError, "Failed bcrypt"):
+                await verify_in_slot()
+        with limiter.password_work():
+            pass
+
+    async def test_concurrent_signup_reserves_only_one_slot_and_leaves_room_for_login(self):
+        with patch.dict(os.environ, {"FRONTEND_ORIGINS": ORIGIN}):
+            app = create_app()
+        app.state.auth_limiter = AuthLimiter(AuthLimits(account_creation=RefillLimit(2, 180)), clock=lambda: 0.0)
+        registered = asyncio.Event()
+        finish_hash = asyncio.Event()
+
+        async def hash_password(password):
+            registered.set()
+            await finish_hash.wait()
+            return "fixture-hash"
+
+        store = MemoryUsers()
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers={"Origin": ORIGIN}) as client:
+            with (
+                patch.object(users, "users_collection", store),
+                patch.object(security, "users_collection", store),
+                patch.object(users, "hash_password", side_effect=hash_password) as hash_mock,
+                patch.object(security, "_check_login_password", return_value=False),
+            ):
+                first = asyncio.create_task(client.post("/auth/register", json=signup("first")))
+                try:
+                    await asyncio.wait_for(registered.wait(), 5)
+                    response = await client.post("/auth/register", json=signup("second"))
+                    self.assertEqual((response.status_code, response.headers["retry-after"]), (429, "1"))
+                    other_login = await client.post("/auth/login", data={"username": "student", "password": PASSWORD})
+                    self.assertEqual(other_login.status_code, 401)
+                finally:
+                    finish_hash.set()
+                    completed = await asyncio.wait_for(first, 5)
+                self.assertEqual(completed.status_code, 201)
+                self.assertEqual((await client.post("/auth/register", json=signup("second"))).status_code, 201)
+                exhausted = await client.post("/auth/register", json=signup("third"))
+                self.assertEqual((exhausted.status_code, exhausted.headers["retry-after"]), (429, "180"))
+                self.assertEqual(hash_mock.await_count, 2)
 
 
 class SeedPasswordTests(unittest.IsolatedAsyncioTestCase):

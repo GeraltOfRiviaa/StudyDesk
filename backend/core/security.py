@@ -11,6 +11,7 @@ from fastapi import Cookie, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 
 from database import db
+from core.async_work import finish_on_cancel
 from core.indexes import SIMPLE_COLLATION
 from models.types import password_fits_bcrypt
 from models.users import UserPublic
@@ -26,15 +27,23 @@ users_collection = db["users"]
 
 JWT_ALGORITHM = "HS256"
 SESSION_DURATION = timedelta(days=7)
+BCRYPT_ROUNDS = 12
+# A hash of discarded random bytes at the same cost as new passwords.
+_DUMMY_PASSWORD_HASH = "$2b$12$A9f739fREMyQfl2ah7EEDuBcTYHBBvnkLkJIb13DmVxv0B7EQbADS"
 _account_write_locks: WeakValueDictionary[str, Lock] = WeakValueDictionary()
 
 
 def _hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("ascii")
+    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds=BCRYPT_ROUNDS)).decode("ascii")
 
 
 async def hash_password(password: str) -> str:
-    return await run_in_threadpool(_hash_password, password)
+    # Keep the caller's password-work slot until bcrypt finishes, even after cancellation.
+    return await finish_on_cancel(run_in_threadpool(_hash_password, password))
+
+
+def _check_password(password: str, hashed: str) -> bool:
+    return bcrypt.checkpw(password.encode("utf-8"), hashed.encode("ascii"))
 
 
 async def verify_password(password: str, hashed: str | None) -> bool:
@@ -42,14 +51,27 @@ async def verify_password(password: str, hashed: str | None) -> bool:
         return False
     try:
         # Bcrypt work runs off the request event loop. A malformed stored hash cannot authenticate.
-        return await run_in_threadpool(bcrypt.checkpw, password.encode("utf-8"), hashed.encode())
+        return await finish_on_cancel(run_in_threadpool(_check_password, password, hashed))
     except ValueError:
         return False
 
 
+def _check_login_password(password: str, hashed: str | None) -> bool:
+    if isinstance(hashed, str) and hashed and password_fits_bcrypt(password):
+        try:
+            return _check_password(password, hashed)
+        except ValueError:
+            pass
+
+    # A missing hash, malformed hash or oversized password must not make a failed login cheap.
+    _check_password("studydesk-login-probe", _DUMMY_PASSWORD_HASH)
+    return False
+
+
 async def auth_user(username: str, password: str) -> dict | None:
     user = await users_collection.find_one({"username": username}, collation=SIMPLE_COLLATION)
-    if user and await verify_password(password, user.get("password_hash")):
+    hashed = user.get("password_hash") if user else None
+    if await finish_on_cancel(run_in_threadpool(_check_login_password, password, hashed)):
         return user
     return None
 

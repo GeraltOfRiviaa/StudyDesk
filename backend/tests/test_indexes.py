@@ -148,18 +148,36 @@ class DatabaseIndexTests(unittest.IsolatedAsyncioTestCase):
         async def register(username, email):
             return await client.post("/auth/register", json={"email": email, "username": username, "password": password})
 
-        # Force both requests past the optimistic check to exercise the database constraint.
-        with patch.object(users, "_find_identity_conflict", new=AsyncMock(return_value=None)):
-            for first, second, detail in (
-                (("Student", "STUDENT@EXAMPLE.COM"), ("Other", "student@example.com"), "Email already in use"),
-                (("classmate", "one@example.com"), ("classmate", "two@example.com"), "Username already in use"),
-            ):
-                responses = await asyncio.gather(register(*first), register(*second))
-                self.assertEqual(Counter(result.status_code for result in responses), {201: 1, 409: 1})
-                self.assertEqual(next(r.json()["detail"] for r in responses if r.status_code == 409), detail)
+        collection = users.users_collection
+        insert_one = collection.insert_one
+        for first, second, detail in (
+            (("Student", "STUDENT@EXAMPLE.COM"), ("Other", "student@example.com"), "Email already in use"),
+            (("classmate", "one@example.com"), ("classmate", "two@example.com"), "Username already in use"),
+        ):
+            first_insert_started = asyncio.Event()
+            second_insert_started = asyncio.Event()
 
-        # Use fresh per-IP budgets for the independent policy checks below.
-        self.app.state.auth_limiter = type(self.app.state.auth_limiter)()
+            async def insert_concurrently(doc):
+                # The password-work slot is free by this point. Let both requests reach the real unique index.
+                if not first_insert_started.is_set():
+                    first_insert_started.set()
+                    await second_insert_started.wait()
+                else:
+                    second_insert_started.set()
+                return await insert_one(doc)
+
+            with patch.object(collection, "insert_one", side_effect=insert_concurrently):
+                first_request = asyncio.create_task(register(*first))
+                try:
+                    await asyncio.wait_for(first_insert_started.wait(), 10)
+                    responses = await asyncio.wait_for(asyncio.gather(first_request, register(*second)), 10)
+                finally:
+                    if not first_request.done():
+                        first_request.cancel()
+                        await asyncio.gather(first_request, return_exceptions=True)
+            self.assertEqual(Counter(result.status_code for result in responses), {201: 1, 409: 1})
+            self.assertEqual(next(r.json()["detail"] for r in responses if r.status_code == 409), detail)
+
         for username, email in (("Name", "UPPER@example.com"), ("name", "lower@example.com")):
             response = await register(username, email)
             self.assertEqual(response.status_code, 201, response.text)

@@ -90,7 +90,7 @@ Files V1 supports uploads, previews, downloads, title and tag edits, links, and 
 | `JWT_SECRET` | Generate it with the command above | Generate a separate secret for each deployment |
 | `FRONTEND_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Set the exact public frontend origin, including its scheme and any non-default port. Separate multiple origins with commas |
 | `AUTH_COOKIE_SECURE` | `false` | Set `true` |
-| `FORWARDED_ALLOW_IPS` | Empty | Leave empty for direct connections. Set explicit trusted ingress IPs or networks when the API is behind a proxy that sanitizes forwarded headers |
+| `FORWARDED_ALLOW_IPS` | Empty | Keep empty for the StudyDesk deployment |
 | `VITE_API_URL` in `frontend/.env.local` | Defaults to `http://localhost:8000` | Set the browser-facing HTTPS API URL. For Codespaces, copy the API URL from the **Ports** panel |
 
 Use matching hostnames for the local frontend and API. Open `http://localhost:5173` with the local fallback. If you open the frontend on `127.0.0.1`, set `VITE_API_URL=http://127.0.0.1:8000` explicitly. Keep the frontend and API on the same site from the browser’s point of view because the cookie uses `SameSite=Lax`.
@@ -103,7 +103,23 @@ The API checks the browser origin on write requests, including password login an
 curl.exe -X POST -H "X-StudyDesk-Request: 1" http://localhost:8000/auth/logout
 ```
 
-Login permits 10 attempts per minute per IP, and registration permits 5 per 10 minutes per IP. Password changes and account deletion each permit 5 attempts per 5 minutes per account. The API returns `429` and `Retry-After` in seconds. Clients sharing an IP share a bucket, and the counters reset when the single API process restarts. The container ignores forwarded addresses by default. For a direct host launch outside Docker, use `uvicorn main:app --no-proxy-headers`.
+#### Authentication rate limits (CP5)
+
+Login gives each username a burst of 5 attempts and refills one attempt every 15 seconds. The limiter trims surrounding whitespace for its key and preserves case. Sign-in still requires the exact username. Existing and unknown usernames use the same throttling policy, and failed logins receive the same `401` message. Dummy bcrypt work reduces timing differences when a usable password hash is unavailable. Password changes and account deletion each allow 5 attempts per 5 minutes per authenticated account.
+
+| API environment setting | Default | Meaning |
+|---|---:|---|
+| `AUTH_LOGIN_GLOBAL_BURST` | 12 | Maximum burst across all usernames |
+| `AUTH_LOGIN_GLOBAL_REFILL_SECONDS` | 1 | Seconds to refill one global login attempt |
+| `AUTH_REGISTRATION_BURST` | 30 | Maximum burst of valid signup submissions, including duplicates |
+| `AUTH_REGISTRATION_REFILL_SECONDS` | 2 | Seconds to refill one signup submission |
+| `AUTH_ACCOUNT_CREATION_BURST` | 40 | Maximum burst of signups that reach password hashing |
+| `AUTH_ACCOUNT_CREATION_REFILL_SECONDS` | 60 | Seconds to refill one account creation attempt |
+| `AUTH_PASSWORD_CONCURRENCY` | 2 | Maximum concurrent password operations for login, signup, password change, and deletion. Signup can hold one slot |
+
+All settings accept integers from 1 through 999999999. Set overrides in the API environment, such as `.env.local` for dev Compose or the API workload environment in Kubernetes. These limits apply across one API worker. They reset at restart, and sharing the quota across multiple workers or replicas would require shared storage. The username store holds up to 4,096 digests and can reuse entries once their budgets are fully replenished. A `429` response includes `Retry-After` in whole seconds. A full password-work pool returns `Retry-After: 1`.
+
+Signup remains open. Ordinary duplicate checks consume the submission budget and return `409` when signup admission is available. The creation budget is charged when hashing starts, even if the insert later fails. Automated clients can use the global login or signup quota, and callers targeting one username can take its replenished attempts. Rejected per-username requests do not extend the wait. Review auth `429` counts in the web access logs and API CPU during normal use and classroom onboarding before tuning.
 
 Passwords created through registration or password change must have at least eight characters and fit within bcrypt’s 72-byte UTF-8 limit. Google sign-in is postponed. The seven-day JWT is carried in an HTTP-only cookie. Logout clears the browser cookie. A copied token can still be valid until it expires, including after a password change. Deleting the account invalidates its tokens because authenticated requests check that the account exists.
 
@@ -130,13 +146,13 @@ docker compose -f docker-compose.prod-smoke.yml up --build --wait --wait-timeout
 python scripts/smoke_production.py
 ```
 
-The smoke test checks HTML deep links, API routing, cookie auth, CSRF, uploads, downloads and PDF byte ranges through NGINX. It creates a disposable account and generates a PDF for the upload. In a browser, sign in with a separate disposable account, refresh the Library and a form page, and open a PDF preview in a new tab. To verify persistence, upload a file, run `docker compose -f docker-compose.prod-smoke.yml restart api`, and download the same file after the API is healthy. Stop the smoke stack with `docker compose -f docker-compose.prod-smoke.yml down`. Its volumes remain available for reuse.
+The smoke test checks HTML deep links, API routing, cookie auth, username throttling with forged forwarding headers, CSRF, uploads, downloads and PDF byte ranges through NGINX. It creates a disposable account and generates a PDF for the upload. In a browser, sign in with a separate disposable account, refresh the Library and a form page, and open a PDF preview in a new tab. To verify persistence, upload a file, run `docker compose -f docker-compose.prod-smoke.yml restart api`, and download the same file after the API is healthy. Stop the smoke stack with `docker compose -f docker-compose.prod-smoke.yml down`. Its volumes remain available for reuse.
 
 #### Rancher rollout
 
 Render the [Kubernetes bundle](deploy/kubernetes/kustomization.yaml) offline with `kubectl kustomize deploy/kubernetes`. It includes the workloads and Ingress for the existing `studydesk` namespace. For a first rollout, import `workloads.yaml` in Rancher and complete the Ceph check below before importing the rendered bundle to enable public traffic.
 
-Both workloads use their GHCR `v1` images with `imagePullPolicy: Always`. The API reads `MONGO_URL` and `JWT_SECRET` from the existing `studydesk` Secret and mounts the 5 GiB `studydesk-uploads` PVC at `/data/uploads`. `FRONTEND_ORIGINS` is `https://studydesk.kube.sspu-opava.cz` and `AUTH_COOKIE_SECURE` is enabled. Keep `FORWARDED_ALLOW_IPS` empty until the trusted proxy chain can be configured securely. Until then, login and registration rate limits share the NGINX source IP.
+Both workloads use their GHCR `v1` images with `imagePullPolicy: Always`. The API reads `MONGO_URL` and `JWT_SECRET` from the existing `studydesk` Secret and mounts the 5 GiB `studydesk-uploads` PVC at `/data/uploads`. `FRONTEND_ORIGINS` is `https://studydesk.kube.sspu-opava.cz` and `AUTH_COOKIE_SECURE` is enabled. Keep `FORWARDED_ALLOW_IPS` empty and the API at one worker and one replica so auth limits apply across the deployment.
 
 Kubelet calls `/health/live` and `/health/ready` on the API Pod. Startup allows roughly ten minutes for storage verification, index setup and reconciliation. Liveness checks that the process is responding. Readiness uses a bounded MongoDB ping and confirms that the uploads directory still has its startup identity. The web Pod checks `/index.html` independently. NGINX keeps API health probes internal.
 
@@ -246,7 +262,7 @@ For future backup or monitoring access, give the dedicated workload its own labe
 
 #### Investigate forwarded headers without enabling trust
 
-The web proxy clears `X-Forwarded-For` and `X-Forwarded-Proto`. With `FORWARDED_ALLOW_IPS` empty, FastAPI uses the socket peer for the login and registration rate limits, so public requests share the web proxy's bucket. Password changes and account deletions use account-level limits. Keep trust disabled until School Ingress header sanitization is verified and both proxy hops have restricted paths that survive Pod IP changes. Other workloads share the cluster Pod CIDRs and can reach the web Service directly under the current policies. An observed forwarded value is evidence about the tested request only. [Uvicorn proxy configuration](https://github.com/Kludex/uvicorn/blob/main/docs/deployment/index.md)
+The web proxy clears `X-Forwarded-For` and `X-Forwarded-Proto`. With `FORWARDED_ALLOW_IPS` empty, Uvicorn uses the socket peer. Login throttling uses the submitted username, and signup uses process-wide quotas. Other workloads share the cluster Pod CIDRs and can reach the web Service directly under the current policies. An observed forwarded value is evidence about the tested request only. [Uvicorn proxy configuration](https://github.com/Kludex/uvicorn/blob/main/docs/deployment/index.md)
 
 For a short diagnostic window, the commands below mount a temporary copy of the running NGINX configuration. Confirm the web Deployment has no existing mount at `/etc/nginx/conf.d/default.conf`. The conditional log includes only anonymous `GET /api/auth/user` requests carrying the random probe token. It records the peer and forwarding headers as escaped JSON while leaving the HTTP response and normal routing in place. Keep the token and probe logs private. [NGINX conditional access logging](https://nginx.org/en/docs/http/ngx_http_log_module.html)
 
@@ -304,7 +320,7 @@ try {
 }
 ```
 
-Send these requests from one tester network, then repeat from a second known egress network with distinct case names. Each anonymous request should return `401`. The forged address is a reserved example address. Inspect web logs for the JSON `cp4_case` field and API logs for the same query value. Compare incoming values with the tester's egress IP and check that FastAPI continues to see a frontend Pod as the peer. Keep trust disabled if the probe header is stripped, the peer is ambiguous, or the findings are otherwise inconclusive. Use these read-only requests for the live check to preserve the shared login rate limit.
+Send these requests from one tester network, then repeat from a second known egress network with distinct case names. Each anonymous request should return `401`. The forged address is a reserved example address. Inspect web logs for the JSON `cp4_case` field and API logs for the same query value. Compare incoming values with the tester's egress IP and check that FastAPI continues to see a frontend Pod as the peer. Keep trust disabled. These read-only requests do not spend the login budget.
 
 ```powershell
 $probeUrl = 'https://studydesk.kube.sspu-opava.cz/api/auth/user'

@@ -97,6 +97,22 @@ def login(session):
     assert json.loads(body)["username"] == username
 
 
+def check_login_throttling(session):
+    username = f"unknown_{token_hex(5)}"
+    headers = {"Origin": ORIGIN, "Content-Type": "application/x-www-form-urlencoded"}
+
+    def attempt(identifier, status, forwarded_for):
+        return session.request("/api/auth/login", status=status, method="POST", headers={
+            **headers, "X-Forwarded-For": forwarded_for,
+        }, body=urlencode({"username": identifier, "password": "wrong-password"}).encode())
+
+    for attempt_number in range(1, 6):
+        attempt(username, 401, f"198.51.100.{attempt_number}")
+    limited, _ = attempt(f" {username} ", 429, "198.51.100.6")
+    assert 1 <= int(limited["Retry-After"]) <= 15
+    attempt(f"other_{token_hex(5)}", 401, "198.51.100.6")
+
+
 def upload_pdf(session, pdf):
     boundary = token_hex(16)
     body = (
@@ -146,12 +162,13 @@ def main():
     session = Session()
     check_routes(session)
     login(session)
+    check_login_throttling(session)
     pdf = make_smoke_pdf()
     check_file(session, upload_pdf(session, pdf), pdf)
     check_request_limit()
     session.request("/api/auth/logout", method="POST", headers={"Origin": ORIGIN})
     session.request("/api/auth/user", status=401)
-    print("Production routes, cookie auth, CSRF, uploads, downloads and PDF ranges passed.")
+    print("Production routes, cookie auth, login throttling, CSRF, uploads, downloads and PDF ranges passed.")
 
 
 if __name__ == "__main__":
