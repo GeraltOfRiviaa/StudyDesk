@@ -55,7 +55,7 @@ function Navbar({ canLogout }) {
 
             {/* Mobile menu (hidden on md+) */}
             <div className="flex flex-row gap-2.5 items-center lg:hidden">
-                {!loading ? <p className="max-w-60 truncate">Hello {user_username}!</p> : <Spinner />}
+                {!loading ? <p className="max-w-30 truncate">Hello {user_username}!</p> : <Spinner />}
                 <ModeToggle/>
                 <DropdownMenu>
                     <DropdownMenuTrigger render={<Button type="button" variant="default" size="sm" className="px-2" aria-label="Navigation menu">

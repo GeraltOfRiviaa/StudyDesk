@@ -53,8 +53,7 @@ function Home() {
     const dock = useCallback(node => {
         const area = node?.closest("[data-dashboard-scroll]")
         if (!node || !area) return
-        // The dock is in flow at the end of the grid. Scroll padding also
-        // keeps focused controls clear of the dock while it is stuck.
+        // Reserve room for the dock below the grid and when scrolling to focused controls.
         const measure = () => {
             const height = `${node.offsetHeight}px`
             area.style.setProperty("--dashboard-dock-height", height)
@@ -136,17 +135,20 @@ function Home() {
     return (
         <section aria-label="Dashboard" data-dashboard-scroll className="dashboard-scroll">
             <div className="dashboard-scroll-content">
-                <div className="dashboard-scroll-body">
+                {/* Let status messages fill the available space while the empty grid still measures its width. */}
+                <div className={items?.length ? "dashboard-scroll-body" : "dashboard-scroll-body flex flex-col"}>
                     {isError && (
-                        <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3">
-                            <p role="alert" className="text-sm">
-                                {error instanceof InvalidDashboardLayout
-                                    ? "The saved Dashboard layout could not be displayed."
-                                    : "Could not load the Dashboard."}
-                            </p>
-                            <Button type="button" variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
-                                Retry
-                            </Button>
+                        <div className={items?.length ? "mb-3" : "flex flex-1 items-center justify-center px-4"}>
+                            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3">
+                                <p role="alert" className="text-sm">
+                                    {error instanceof InvalidDashboardLayout
+                                        ? "The saved Dashboard layout could not be displayed."
+                                        : "Could not load the Dashboard."}
+                                </p>
+                                <Button type="button" variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
+                                    Retry
+                                </Button>
+                            </div>
                         </div>
                     )}
                     {isPending && (
@@ -155,7 +157,7 @@ function Home() {
                         </div>
                     )}
                     {items?.length === 0 && !isError && (
-                        <div className="grid min-h-3/4 place-content-center justify-items-center gap-2 px-4 text-center">
+                        <div className="grid flex-1 place-content-center justify-items-center gap-2 px-4 text-center">
                             <span className="mb-1 rounded-xl border bg-card p-3">
                                 <LayoutDashboard aria-hidden="true" className="size-6 text-muted-foreground" />
                             </span>
@@ -237,7 +239,7 @@ function Home() {
                         )}
                         <div role="group" aria-label="Dashboard editing controls"
                             title={editor.editing && atCapacity ? "Your Dashboard has reached its 30-container limit." : undefined}
-                            className="flex w-fit max-w-full flex-wrap gap-1.5 p-[calc(0.375rem_+_1px)]">
+                            className="flex w-fit max-w-full flex-wrap justify-start gap-1.5">
                             {editor.editing && atCapacity && (
                                 <span id="dashboard-capacity" className="sr-only">Your Dashboard has reached its 30-container limit.</span>
                             )}
@@ -259,7 +261,7 @@ function Home() {
                                     </Button>
                                 </>
                             ) : (
-                                <Button type="button" variant="outline" size="icon-sm" ref={pencilButton}
+                                <Button type="button" variant="default" size="icon-lg" ref={pencilButton}
                                     aria-label="Edit dashboard" title="Edit dashboard" onClick={beginEditing}
                                     disabled={editor.working || !!dialog}>
                                     <Pencil aria-hidden="true" />
