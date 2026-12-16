@@ -1,5 +1,6 @@
 import { useRef, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { formatApiError, readApiError } from "@/api/errors"
 import { getForm, replaceFormQuestions } from "@/api/formsApi"
 import { formKey } from "@/hooks/useFormManagement"
 import { refreshFormResults } from "@/hooks/useFormResults"
@@ -46,7 +47,8 @@ export async function saveQuestions(id, request, base, { readSignal, writeSignal
     } catch (error) {
         readSignal.throwIfAborted()
         if (error instanceof Response && [400, 401, 403, 404, 409, 422, 429].includes(error.status)) {
-            const { detail } = (await error.json().catch(() => null)) ?? {}
+            const payload = await readApiError(error)
+            const detail = payload?.detail
             if (error.status === 409 && detail?.confirmation_required === true && !request.confirm) {
                 return { kind: "confirm", count: detail.result_count }
             }
@@ -54,7 +56,7 @@ export async function saveQuestions(id, request, base, { readSignal, writeSignal
                 return { kind: "stale" }
             }
             if (error.status === 404) return { kind: "missing" }
-            const message = typeof detail === "string" ? detail : Array.isArray(detail) ? detail.find(entry => entry?.msg)?.msg : undefined
+            const message = formatApiError(error, payload, { fallback: "" }) || undefined
             return { kind: "rejected", message }
         }
         // A failed HTTP response can arrive after CP5 commits the revision and before cleanup finishes.

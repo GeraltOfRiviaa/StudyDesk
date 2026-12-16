@@ -34,6 +34,7 @@ from models.container import (
     ContainerSnapshot,
     ContainerUpdate,
 )
+from core.api_errors import ApiError, validation_details
 
 
 logger = logging.getLogger(__name__)
@@ -65,7 +66,7 @@ async def _load_owned(owner: ObjectId) -> list[ContainerDB]:
 async def _load_one(owner: ObjectId, container_id: str) -> ContainerDB:
     document = await db.containers.find_one(_owned_id(owner, container_id))
     if document is None:
-        raise HTTPException(404, CONTAINER_NOT_FOUND)
+        raise ApiError(404, CONTAINER_NOT_FOUND, code="container_not_found")
     return _from_mongo(document)
 
 
@@ -88,7 +89,7 @@ def _snapshot(containers: list[ContainerDB]) -> ContainerSnapshot:
 
 def _conflict(code: str, message: str, breakpoint: Breakpoint | None = None) -> HTTPException:
     detail = ContainerLayoutConflict(code=code, message=message, breakpoint=breakpoint)
-    return HTTPException(409, detail.model_dump())
+    return ApiError(409, detail.model_dump(), code=detail.code)
 
 
 def _interrupted(owner: ObjectId, confirmed: list[ContainerLayoutStep]) -> HTTPException:
@@ -99,7 +100,7 @@ def _interrupted(owner: ObjectId, confirmed: list[ContainerLayoutStep]) -> HTTPE
         uncertain=pending.layout_step if isinstance(pending, PendingUpdate) else None,
         pending_create_id=pending.container.id if isinstance(pending, PendingCreate) else None,
     )
-    return HTTPException(503, detail.model_dump(mode="json"))
+    return ApiError(503, detail.model_dump(mode="json"), code=detail.code)
 
 
 async def _check_references(user_id: str, settings: ContainerSettings, fields: set[str]) -> None:
@@ -131,7 +132,10 @@ async def _insert(owner: ObjectId, container: ContainerDB) -> None:
     except PyMongoError as error:
         if container_writes.outcome_uncertain(error):
             container_writes.pending_writes[owner] = PendingCreate(container)
-            raise HTTPException(503, f"Could not confirm container creation. Reload before retrying (ID: {container.id}).") from None
+            raise ApiError(
+                503, f"Could not confirm container creation. Reload before retrying (ID: {container.id}).",
+                code="container_create_unconfirmed",
+            ) from None
         raise
 
 
@@ -148,7 +152,7 @@ async def create_container(user_id: str, data: ContainerCreateRequest) -> Contai
             return await read_container(user_id, pending.container.id)
     stored = await _load_owned(owner)
     if len(stored) >= MAX_CONTAINERS_PER_USER:
-        raise HTTPException(409, f"A dashboard can contain at most {MAX_CONTAINERS_PER_USER} containers.")
+        raise ApiError(409, f"A dashboard can contain at most {MAX_CONTAINERS_PER_USER} containers.", code="container_limit", params={"limit": MAX_CONTAINERS_PER_USER})
 
     versions = _versions(stored)
     for breakpoint in BREAKPOINTS:
@@ -175,7 +179,7 @@ async def update_container(user_id: str, container_id: str, data: ContainerSetti
     try:
         updated = ContainerUpdate(**data.model_dump(exclude_unset=True)).apply_to(stored)
     except ValidationError as error:
-        raise HTTPException(422, error.errors(include_url=False, include_context=False, include_input=False)) from None
+        raise HTTPException(422, validation_details(error.errors(include_url=False, include_input=False))) from None
     await _check_references(user_id, updated, supplied)
 
     bson_values = updated.to_mongo()
@@ -184,7 +188,7 @@ async def update_container(user_id: str, container_id: str, data: ContainerSetti
     write = PendingUpdate({**_owned_id(owner, container_id), "updated_at": stored.updated_at}, changes)
     saved = await finish_on_cancel(_write_settings(owner, write))
     if saved is None:
-        raise HTTPException(409, "The container changed. Reload it before retrying.")
+        raise ApiError(409, "The container changed. Reload it before retrying.", code="container_changed")
     return ContainerPublic.model_validate(_from_mongo(saved))
 
 
@@ -197,7 +201,7 @@ async def _write_settings(owner: ObjectId, write: PendingUpdate) -> dict | None:
         # Record the guarded command before cancellation can release the owner's lock.
         if container_writes.outcome_uncertain(error):
             container_writes.pending_writes[owner] = write
-            raise HTTPException(503, "Could not confirm the container settings update. Reload before retrying.") from None
+            raise ApiError(503, "Could not confirm the container settings update. Reload before retrying.", code="container_update_unconfirmed") from None
         raise
 
 
@@ -207,7 +211,7 @@ async def delete_container(user_id: str, container_id: str) -> None:
     await _reconcile(owner)
     result = await finish_on_cancel(db.containers.delete_one(_owned_id(owner, container_id)))
     if result.deleted_count == 0:
-        raise HTTPException(404, CONTAINER_NOT_FOUND)
+        raise ApiError(404, CONTAINER_NOT_FOUND, code="container_not_found")
 
 
 def _batch_moves(stored: list[ContainerDB], batch: ContainerLayoutBatch) -> list[PlannedMove]:
@@ -216,11 +220,11 @@ def _batch_moves(stored: list[ContainerDB], batch: ContainerLayoutBatch) -> list
     targets: dict[Breakpoint, dict[str, ContainerLayout]] = {breakpoint: {} for breakpoint in BREAKPOINTS}
     for item in batch.items:
         if item.id not in by_id:
-            raise HTTPException(404, CONTAINER_NOT_FOUND)
+            raise ApiError(404, CONTAINER_NOT_FOUND, code="container_not_found")
         try:
             updated = ContainerUpdate(layout=item.layout).apply_to(by_id[item.id])
         except ValidationError as error:
-            raise HTTPException(422, error.errors(include_url=False, include_context=False, include_input=False)) from None
+            raise HTTPException(422, validation_details(error.errors(include_url=False, include_input=False))) from None
         for breakpoint in item.layout.model_fields_set:
             targets[breakpoint][item.id] = getattr(updated.layout, breakpoint)
 

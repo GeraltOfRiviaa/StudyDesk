@@ -2,13 +2,14 @@ import logging
 from contextlib import contextmanager
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Security
+from fastapi import APIRouter, Body, Depends, Security
 from fastapi.security import APIKeyCookie
 from pydantic import BaseModel
 from pymongo.errors import PyMongoError
 
 from core import containers
 from core.security import get_account_writer, get_current_user
+from models.api_errors import CodedError, ValidationIssue
 from models.container import (
     ContainerCreateRequest,
     ContainerDeleted,
@@ -21,27 +22,26 @@ from models.container import (
 )
 from models.types import CanonicalObjectId
 from models.users import UserPublic
+from core.api_errors import ApiError
 
 
-class ContainerError(BaseModel):
+class ContainerError(CodedError):
     detail: str
 
 
-class ContainerInputIssue(BaseModel):
-    loc: list[str | int]
-    msg: str
-    type: str
+class ContainerInputIssue(ValidationIssue):
+    pass
 
 
-class ContainerValidationError(BaseModel):
+class ContainerValidationError(CodedError):
     detail: list[ContainerInputIssue]
 
 
-class ContainerConflictResponse(BaseModel):
+class ContainerConflictResponse(CodedError):
     detail: str | ContainerLayoutConflict
 
 
-class ContainerWriteError(BaseModel):
+class ContainerWriteError(CodedError):
     detail: str | ContainerLayoutInterrupted
 
 
@@ -119,7 +119,7 @@ def _database_operation():
         yield
     except PyMongoError as error:
         logger.warning("Container database operation failed (%s)", type(error).__name__)
-        raise HTTPException(503, "Could not complete the container operation. Reload before retrying.") from None
+        raise ApiError(503, "Could not complete the container operation. Reload before retrying.", code="container_operation_failed") from None
 
 
 @router.get("/", response_model=ContainerSnapshot, responses={503: DATABASE_ERROR})

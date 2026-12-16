@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { UpdateTagSchema } from "@/schemas";
+import { apiErrorMessage } from "@/api/errors"
 import { api } from "@/api/client";
 import { toast } from "@/lib/toast";
 import { TagFields } from "@/components/tags/TagsFields"
@@ -59,9 +60,9 @@ export function UpdateTag({ tag, onUpdated, onClose }) {
             if (error.status === 404) {
                 onClose?.();
             } else if (error.status === 503) {
-                const detail = (await error.json().catch(() => null))?.detail;
+                const message = await apiErrorMessage(error);
                 if (signal.aborted) return;
-                setDeleteError(detail?.message ?? "Could not confirm tag deletion. Try again.");
+                setDeleteError(message);
                 // Cleanup may have changed usage even when the tag still exists.
                 try {
                     const updated = await api(`/tags/${tag.id}`, { signal });

@@ -8,6 +8,7 @@ import { InputGroup, InputGroupInput } from "@/components/ui/input-group"
 import { toast } from "@/lib/toast"
 import { ChangePasswordSchema } from "@/schemas"
 import { api } from "@/api/client"
+import { apiErrorMessage } from "@/api/errors"
 import { authRateLimitMessage } from "@/api/accountApi"
 import { useUser } from "@/context/AuthContext"
 
@@ -40,10 +41,11 @@ function ChangePassword() {
             toast.add({ title: "Password changed", type: "success" })
             navigate("/settings")
         } catch (err) {
+            const description = authRateLimitMessage(err) ?? await apiErrorMessage(err)
             if (session.signal.aborted) return
             toast.add({
                 title: "Could not change the password",
-                description: authRateLimitMessage(err) ?? (err.status === 400 ? "Current password is incorrect" : "Try again later"),
+                description,
                 type: "error",
             })
         }

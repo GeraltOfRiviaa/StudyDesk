@@ -8,6 +8,7 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import { useForm, Controller } from "react-hook-form"
 import { UpdateUserSchema } from '../schemas'
 import { api } from '@/api/client'
+import { apiErrorMessage } from "@/api/errors"
 import { identityConflictMessage } from "@/api/accountApi"
 import { toast } from "@/lib/toast"
 import { useUser} from "@/context/AuthContext"
@@ -35,11 +36,11 @@ function Settings() {
                 : { title: "User updated", type: "success" })
         } catch (err) {
             if (session.signal.aborted) return
-            const description = await identityConflictMessage(err)
+            const description = await identityConflictMessage(err) ?? await apiErrorMessage(err)
             if (session.signal.aborted) return
             toast.add({
                 title: "Could not update the user",
-                description: description ?? "Try again later",
+                description,
                 type: "error",
             })
         }

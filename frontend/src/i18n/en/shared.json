@@ -1,0 +1,8 @@
+{
+  "appearance": "Appearance",
+  "language": "Language",
+  "theme": "Toggle theme",
+  "light": "Light",
+  "dark": "Dark",
+  "system": "System"
+}

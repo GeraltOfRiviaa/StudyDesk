@@ -778,7 +778,7 @@ class FormApiTests(unittest.IsolatedAsyncioTestCase):
         ):
             response = await self.request("POST", f"/forms/{form_id}/attempts")
         self.assertEqual(response.status_code, 503, response.text)
-        self.assertEqual(response.json(), {"detail": "Could not confirm the attempt start. Try again."})
+        self.assertEqual(response.json(), {"code": "form_attempt_start_unconfirmed", "detail": "Could not confirm the attempt start. Try again."})
         broken_collection.insert_one.assert_awaited_once()
 
     async def test_create_and_read_empty_forms(self):

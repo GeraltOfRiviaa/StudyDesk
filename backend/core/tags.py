@@ -5,7 +5,6 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 from bson import ObjectId
-from fastapi import HTTPException
 from pymongo.errors import PyMongoError
 
 from models.tag import PaginatedTags, TagPublic
@@ -15,6 +14,7 @@ from core.collections import ALLOWED_COLLECTIONS, ITEM_COLLECTIONS, visible_item
 from core.container_writes import remove_filter_tags, settle_pending_write
 from core.indexes import SIMPLE_COLLATION, TAG_NAME_COLLATION
 from core.pagination import CursorBoundary, cursor_fingerprint, decode_cursor, encode_cursor
+from core.api_errors import ApiError
 
 
 tags_collection = db["tags"]
@@ -115,9 +115,10 @@ async def validate_tag_ids(
     })
 
     if count != len(ids):
-        raise HTTPException(
+        raise ApiError(
             status_code=400,
-            detail="Invalid tag ids"
+            detail="Invalid tag ids",
+            code="tag_ids_invalid",
         )
 
     return ids
@@ -156,7 +157,7 @@ async def _delete_tags(user_id: str, tag_ids: Sequence[str], *, confirm: bool) -
     try:
         # A retry can see different ownership or usage after the previous attempt released its lock.
         if await tags_collection.count_documents(owned_tags) != len(ids):
-            raise HTTPException(status_code=404, detail="Tag not found")
+            raise ApiError(status_code=404, detail="Tag not found", code="tag_not_found")
         # A recovered settings patch can change usage, so settle it before asking for confirmation.
         stage = "pending_write"
         await settle_pending_write(db, uid)
@@ -164,9 +165,10 @@ async def _delete_tags(user_id: str, tag_ids: Sequence[str], *, confirm: bool) -
         by_collection = await count_usage(uid, ids)
         total = sum(by_collection.values())
         if total and not confirm:
-            raise HTTPException(
+            raise ApiError(
                 status_code=409,
                 detail={"message": "Tags in use", "total": total, "by_collection": by_collection},
+                code="tags_in_use",
             )
 
         stage = "cleanup"
@@ -190,4 +192,4 @@ async def _delete_tags(user_id: str, tag_ids: Sequence[str], *, confirm: bool) -
             "cleanup": "Tag cleanup was interrupted. Some references may have been removed. Try again to finish.",
             "deletion": "Could not confirm tag deletion. Refresh and retry any remaining tags.",
         }[stage]
-        raise HTTPException(status_code=503, detail={"message": message}) from None
+        raise ApiError(status_code=503, detail={"message": message}, code="tag_operation_unconfirmed") from None

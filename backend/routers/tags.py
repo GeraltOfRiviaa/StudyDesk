@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from typing import Annotated, Literal
 
 from bson import ObjectId
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, Query
 from pymongo import ReturnDocument
 
 from core.tags import (
@@ -19,6 +19,7 @@ from models.tag import PaginatedTags, TagCreate, TagPublic, TagUpdate, TagDetail
 from models.users import UserPublic
 from models.types import PyObjectId, Tag
 from core.security import get_account_writer, get_current_user
+from core.api_errors import ApiError
 
 router = APIRouter(prefix="/tags", tags=["Tags"])
 
@@ -85,7 +86,7 @@ async def get_tag(tag_id: PyObjectId, user: UserPublic = Depends(get_current_use
     uid, tid = ObjectId(user.id), ObjectId(tag_id)
     doc = await tags_collection.find_one({"_id": tid, "user_id": uid})
     if not doc:
-        raise HTTPException(status_code=404, detail="Tag not found")
+        raise ApiError(status_code=404, detail="Tag not found", code="tag_not_found")
 
     by_collection = await count_usage(uid, [tid])
     return TagDetail(
@@ -122,7 +123,7 @@ async def create_tag(tag: TagCreate, user: UserPublic = Depends(get_account_writ
 async def update_tag(tag_id: PyObjectId, data: TagUpdate, user: UserPublic = Depends(get_current_user)):
     changes = data.model_dump(exclude_unset=True)
     if not changes:
-        raise HTTPException(status_code=400, detail="Nothing to update")
+        raise ApiError(status_code=400, detail="Nothing to update", code="nothing_to_update")
     changes["updated_at"] = datetime.now(timezone.utc)
     result = await tags_collection.find_one_and_update(
         {"_id": ObjectId(tag_id), "user_id": ObjectId(user.id)},
@@ -130,7 +131,7 @@ async def update_tag(tag_id: PyObjectId, data: TagUpdate, user: UserPublic = Dep
         return_document=ReturnDocument.AFTER,
     )
     if result is None:
-        raise HTTPException(status_code=404, detail="Tag not found")
+        raise ApiError(status_code=404, detail="Tag not found", code="tag_not_found")
     return to_tag(result)
 
 

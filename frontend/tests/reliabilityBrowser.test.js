@@ -159,8 +159,8 @@ function sessionBridge() {
     }
 }
 
-async function waitFor(check, label) {
-    const deadline = Date.now() + 15_000
+async function waitFor(check, label, timeout = 15_000) {
+    const deadline = Date.now() + timeout
     let lastError
     while (Date.now() < deadline) {
         try {
@@ -267,6 +267,47 @@ async function withReliabilityBrowser(middleware, run) {
         }
     }
 }
+
+test("Language controls preserve an unfinished sign-in and persist across auth routes in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable", timeout: 120_000,
+}, async () => {
+    const fixture = makeFixture()
+    await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const { click, viewport } = dashboardActions(browser)
+        await viewport(1100)
+        await command("Page.addScriptToEvaluateOnNewDocument", {
+            source: 'Object.defineProperty(navigator, "language", { get: () => "cs-CZ" })',
+        })
+        await command("Page.navigate", { url: new URL("/login", libraryUrl).href })
+        await waitFor(() => evaluate(() => !!document.getElementById("login-username")
+            && document.documentElement.lang === "cs"), "Czech login form on first visit", 60_000)
+        await viewport(390)
+        await evaluate(() => {
+            const input = document.getElementById("login-username")
+            window.originalUsername = input
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "unfinished")
+            input.dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        await click("Jazyk", 'button[aria-label="Jazyk"]')
+        await click("English", '[role="menuitemradio"]')
+        await waitFor(() => evaluate(() => document.documentElement.lang === "en"
+            && !!document.querySelector('button[aria-label="Language"]')), "English controls")
+        assert.equal(await evaluate(() => {
+            const input = document.getElementById("login-username")
+            return input === window.originalUsername && input.value === "unfinished"
+        }), true)
+        await command("Page.reload")
+        await waitFor(() => evaluate(() => document.documentElement.lang === "en"
+            && !!document.querySelector('button[aria-label="Language"]')), "English after reload")
+        await command("Page.navigate", { url: new URL("/register", libraryUrl).href })
+        await waitFor(() => evaluate(() => document.getElementById("register-username")
+            && !!document.querySelector('button[aria-label="Language"]')), "English on registration")
+        await click("Language", 'button[aria-label="Language"]')
+        await click("Čeština", '[role="menuitemradio"]')
+        await waitFor(() => evaluate(() => document.documentElement.lang === "cs"), "Czech restored")
+    })
+})
 
 test("Login and registration display errors below fields in Chrome", {
     skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable", timeout: 75_000,

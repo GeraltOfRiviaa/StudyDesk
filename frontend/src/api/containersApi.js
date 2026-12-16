@@ -1,4 +1,5 @@
 import { api } from "./client.js"
+import { formatApiError, readApiError } from "./errors.js"
 import { validateDashboardSnapshot } from "../lib/dashboardLayout.js"
 
 export async function fetchContainers({ signal } = {}) {
@@ -29,8 +30,10 @@ export async function saveContainerLayouts(json, signal) {
 
 export async function containerFailure(error) {
     const status = error instanceof Response ? error.status : undefined
-    const { detail } = (status && await error.json().catch(() => null)) || {}
-    const message = typeof detail === "string" ? detail :
-        detail?.message ?? (Array.isArray(detail) ? detail.find(entry => entry?.msg)?.msg : undefined)
-    return { status, detail, message, uncertain: !status || status >= 500 }
+    const payload = await readApiError(error)
+    const detail = payload?.detail
+    // Older API responses included the attempted insert ID in the English diagnostic.
+    const insertId = typeof detail === "string" ? detail.match(/\(ID: ([a-f0-9]{24})\)\.$/)?.[1] : undefined
+    const message = formatApiError(error, payload, { fallback: "" }) || undefined
+    return { status, detail, message, insertId, uncertain: !status || status >= 500 }
 }

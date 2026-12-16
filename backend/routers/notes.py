@@ -1,5 +1,5 @@
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Query, Response
 from core.collections import ITEM_COLLECTIONS
 from core.items import delete_item, delete_items, get_item, prepare_item_create, prepare_item_update
 from core.notes import to_note
@@ -13,6 +13,7 @@ from models.types import PyObjectId, Title, TypesEnum
 from pymongo import ReturnDocument
 from pymongo.errors import PyMongoError
 from core.search import ItemSort, TagMatch, filtered_list
+from core.api_errors import ApiError
 
 
 router = APIRouter(prefix="/notes", tags=["Notes"])
@@ -104,7 +105,7 @@ async def update_note(note_id: PyObjectId, data: NoteUpdate, user: UserPublic = 
     )
 
     if result is None:
-        raise HTTPException(status_code=404, detail="Note not found")
+        raise ApiError(status_code=404, detail="Note not found", code="note_not_found")
     return to_note(result)
 ########################################################
 
@@ -119,7 +120,7 @@ async def delete_note(
     try:
         deleted = await delete_item(user.id, TypesEnum.note, note_id, not_found_detail="Note not found")
     except PyMongoError:
-        raise HTTPException(503, "Note deletion was interrupted. Try again to finish.") from None
+        raise ApiError(503, "Note deletion was interrupted. Try again to finish.", code="note_delete_interrupted") from None
     return {"deleted": deleted}
 
 
@@ -139,5 +140,5 @@ async def delete_listed_notes(
     try:
         deleted = await delete_items(user.id, TypesEnum.note, ids)
     except PyMongoError:
-        raise HTTPException(503, "Note deletion was interrupted. Try again to finish.") from None
+        raise ApiError(503, "Note deletion was interrupted. Try again to finish.", code="note_delete_interrupted") from None
     return {"deleted": deleted}

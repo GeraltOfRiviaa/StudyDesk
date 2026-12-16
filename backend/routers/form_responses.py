@@ -1,7 +1,7 @@
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Query, Response
 from pymongo.errors import PyMongoError
 
 from core.form_maintenance import reset_form_results
@@ -11,6 +11,7 @@ from models.form_errors import FORM_AUTH_REQUIRED, FORM_ORIGIN_REJECTED, FormErr
 from models.form_response import FormAttemptSubmit, FormResult, PaginatedFormResults
 from models.types import MAX_BSON_INT64, PyObjectId
 from models.users import UserPublic
+from core.api_errors import ApiError
 
 
 router = APIRouter(prefix="/forms", tags=["Form Responses"], responses={401: FORM_AUTH_REQUIRED})
@@ -40,7 +41,7 @@ async def submit_attempt(
         result, created = await submit_form_attempt(user.id, form_id, attempt_id, data)
     except PyMongoError:
         logger.exception("Could not confirm submission for user %s, attempt %s", user.id, attempt_id)
-        raise HTTPException(status_code=503, detail="Could not confirm submission. Retry with the same answers.") from None
+        raise ApiError(status_code=503, detail="Could not confirm submission. Retry with the same answers.", code="form_submit_unconfirmed") from None
     response.status_code = 201 if created else 200
     response.headers["Cache-Control"] = "no-store"
     return result
@@ -77,7 +78,7 @@ async def reset_responses(
         await reset_form_results(user.id, form_id, expected_results_revision)
     except PyMongoError:
         logger.exception("Could not confirm results reset for user %s, form %s", user.id, form_id)
-        raise HTTPException(status_code=503, detail="Could not finish resetting results. Retry the same reset.") from None
+        raise ApiError(status_code=503, detail="Could not finish resetting results. Retry the same reset.", code="form_reset_interrupted") from None
 
 
 @router.get("/{form_id}/responses/{response_id}", response_model=FormResult, responses={

@@ -8,7 +8,7 @@ import bcrypt
 import jwt
 from bson import ObjectId
 from bson.errors import InvalidId
-from fastapi import Cookie, Depends, HTTPException, Request
+from fastapi import Cookie, Depends, Request
 from fastapi.concurrency import run_in_threadpool
 
 from database import db
@@ -16,13 +16,15 @@ from core.async_work import finish_on_cancel
 from core.indexes import SIMPLE_COLLATION
 from models.types import password_fits_bcrypt
 from models.users import UserPublic
+from core.api_errors import ApiError
 
 
 
-CREDENTIALS_ERROR = HTTPException(
+CREDENTIALS_ERROR = ApiError(
         status_code=401,
         detail="Invalid credentials",
         headers={"WWW-Authenticate": "Bearer"},
+            code="invalid_credentials",
         )
 users_collection = db["users"]
 

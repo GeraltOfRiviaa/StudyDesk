@@ -1,4 +1,5 @@
 import { api } from "@/api/client"
+import { formatApiError, readApiError } from "@/api/errors"
 import { deleteItem } from "@/api/deleteItem"
 
 // Keep these limits in sync with the bulk request models.
@@ -40,11 +41,9 @@ async function postBatches(path, items, tags, signal) {
             skipped += result.skipped ?? 0
             completedItems.push(...batch)
         } catch (cause) {
-            const body = cause instanceof Response
-                ? await cause.json().catch(() => null)
-                : null
+            const body = await readApiError(cause)
             const detail = body?.detail
-            const message = typeof detail === "string" ? detail : detail?.message
+            const message = formatApiError(cause, body)
 
             // Only trust completed IDs that also belong to the batch that failed.
             const acknowledged = cause?.status === 503 && Array.isArray(detail?.completed_items)

@@ -18,6 +18,7 @@ from core.security import account_writer
 from core.storage import ContentIntegrityError, StorageError, StorageIdentity, open_managed_file, verify_file_content
 from models.types import MimeTypesEnum, PyObjectId, TypesEnum
 from models.users import UserPublic
+from core.api_errors import ApiError
 
 
 logger = logging.getLogger(__name__)
@@ -28,7 +29,7 @@ _STREAM_CHUNK_SIZE = 64 * 1024
 
 
 def _content_error(status: int, code: str, message: str) -> HTTPException:
-    return HTTPException(status, {"code": code, "message": message}, headers=_PRIVATE_HEADERS)
+    return ApiError(status, {"code": code, "message": message}, headers=_PRIVATE_HEADERS, code=code)
 
 
 def _select_range(headers: Headers, size: int) -> tuple[int, int] | None:
@@ -49,9 +50,9 @@ def _select_range(headers: Headers, size: int) -> tuple[int, int] | None:
         start = max(0, size - int(last))
         end = size - 1
     if start >= size:
-        raise HTTPException(416, "Byte range is not satisfiable.", headers={
+        raise ApiError(416, "Byte range is not satisfiable.", headers={
             **_PRIVATE_HEADERS, "Accept-Ranges": "bytes", "Content-Range": f"bytes */{size}",
-        })
+        }, code="file_range_invalid")
     return start, min(end, size - 1)
 
 

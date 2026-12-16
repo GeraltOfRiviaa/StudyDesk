@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from typing import Annotated
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from pymongo.errors import DuplicateKeyError
 
 from models.link import LinkBase, LinkDeleted, LinkedItem, LinkObjectId, LinkPublic, LinkSearchItem
@@ -17,6 +17,7 @@ from core.links import item_links_query, link_exists, normalize_link, to_link
 
 import re
 from core.collections import ITEM_COLLECTIONS, visible_item_filter
+from core.api_errors import ApiError
 
 
 router = APIRouter(prefix="/links", tags=["Links"])
@@ -42,9 +43,9 @@ async def search_link_items(
 
     # Both source parameters must be provided together
     if (source_type is None) != (source_id is None):
-        raise HTTPException(
+        raise ApiError(
             status_code=422,
-            detail="source_type and source_id must be provided together",
+            detail="source_type and source_id must be provided together", code="link_source_incomplete",
         )
 
     excluded = set()
@@ -228,9 +229,10 @@ async def create_link(
     # Prevent duplicate connections
     pair = normalize_link(link)
     if await link_exists(user.id, pair):
-        raise HTTPException(
+        raise ApiError(
             status_code=409,
             detail="Items are already linked",
+            code="link_duplicate",
         )
 
     now = datetime.now(timezone.utc)
@@ -247,9 +249,10 @@ async def create_link(
         # Only a confirmed pair conflict can be reconciled by the frontend as an existing link.
         pattern = (error.details or {}).get("keyPattern")
         same_pair = pattern == dict(LINK_PAIR_KEYS) or (not pattern and await link_exists(user.id, pair))
-        raise HTTPException(
+        raise ApiError(
             status_code=409,
             detail="Items are already linked" if same_pair else "Link conflicts with an existing record",
+            code="link_duplicate" if same_pair else "link_conflict",
         ) from None
 
     doc["_id"] = result.inserted_id
@@ -273,9 +276,10 @@ async def delete_link(
     })
 
     if result.deleted_count == 0:
-        raise HTTPException(
+        raise ApiError(
             status_code=404,
             detail="Link not found",
+            code="link_not_found",
         )
 
     return {"deleted": result.deleted_count}

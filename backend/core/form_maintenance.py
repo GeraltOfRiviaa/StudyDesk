@@ -1,7 +1,6 @@
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import HTTPException
 from pymongo import ReturnDocument
 from pymongo.errors import InvalidOperation
 
@@ -11,6 +10,7 @@ from core.items import ensure_form_response_owners, get_item
 from database import db
 from models.form import FormDB, FormQuestionsReplace, Question
 from models.types import MAX_BSON_INT32, MAX_BSON_INT64, PyObjectId, TypesEnum
+from core.api_errors import ApiError
 
 
 CLEANUP_PROJECTION = {"user_id": 1, "results_revision": 1, "results_cleanup": 1}
@@ -62,7 +62,7 @@ async def _advance_revision(form: dict, operation: CleanupOperation, changes: di
 
     revision = form.get("results_revision", 0)
     if revision == MAX_BSON_INT64:
-        raise HTTPException(status_code=409, detail="This form has reached the maximum results revision.")
+        raise ApiError(status_code=409, detail="This form has reached the maximum results revision.", code="form_results_revision_limit")
     await ensure_form_response_owners(responses, form["user_id"], [form["_id"]])
     questions_version = form.get("questions_version", 1)
     # Publish the new revision and its cleanup marker together before removing any dependent records.
@@ -83,11 +83,11 @@ async def _advance_revision(form: dict, operation: CleanupOperation, changes: di
     )
     if updated is None:
         current = await get_item(str(form["user_id"]), TypesEnum.form, str(form["_id"]), not_found_detail="Form not found")
-        raise HTTPException(status_code=409, detail={
+        raise ApiError(status_code=409, detail={
             "message": "The form changed. Refresh and retry.",
             "questions_version": current.get("questions_version", 1),
             "results_revision": current.get("results_revision", 0),
-        })
+        }, code="form_changed")
     await _finish_cleanup(updated)
     return updated
 
@@ -105,17 +105,17 @@ async def replace_form_questions(user_id: PyObjectId, form_id: PyObjectId, data:
     await resume_form_cleanup(form)
     current = FormDB.model_validate(form)
     if data.expected_questions_version != current.questions_version:
-        raise HTTPException(status_code=409, detail={
+        raise ApiError(status_code=409, detail={
             "message": "The form's questions changed. Refresh and retry.",
             "questions_version": current.questions_version,
-        })
+        }, code="form_questions_changed")
 
     old_content = [_question_content(question) for question in current.questions]
     new_content = [_question_content(question) for question in data.questions]
     if old_content == new_content:
         return form
     if current.questions_version == MAX_BSON_INT32:
-        raise HTTPException(status_code=409, detail="This form has reached the maximum question version.")
+        raise ApiError(status_code=409, detail="This form has reached the maximum question version.", code="form_questions_version_limit")
 
     if not data.confirm:
         count = await db["form_responses"].count_documents({
@@ -123,11 +123,11 @@ async def replace_form_questions(user_id: PyObjectId, form_id: PyObjectId, data:
             **current_results_filter(form.get("results_revision", 0)),
         })
         if count:
-            raise HTTPException(status_code=409, detail={
+            raise ApiError(status_code=409, detail={
                 "message": "Replacing these questions permanently deletes the form's results.",
                 "confirmation_required": True,
                 "result_count": count,
-            })
+            }, code="form_replace_confirm")
 
     now = datetime.now(timezone.utc)
     existing = {question.id: (question, content)
@@ -161,8 +161,8 @@ async def reset_form_results(user_id: PyObjectId, form_id: PyObjectId, expected_
         return
     await resume_form_cleanup(form)
     if current != expected_revision:
-        raise HTTPException(status_code=409, detail={
+        raise ApiError(status_code=409, detail={
             "message": "The form's results revision changed. Refresh before starting another reset.",
             "results_revision": current,
-        })
+        }, code="form_results_changed")
     await finish_on_cancel(_advance_revision(form, "result_reset", {}))

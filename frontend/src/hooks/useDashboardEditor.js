@@ -395,7 +395,7 @@ export function useDashboardEditor(session, snapshot, width) {
                 if (kind === "add") {
                     // This error identifies the insert from this request. A generic pending ID
                     // can refer to an earlier write and cannot confirm the new Add.
-                    operation.id = failure.message?.match(/\(ID: ([a-f0-9]{24})\)\.$/)?.[1]
+                    operation.id = failure.insertId
                 }
             }
             signal.throwIfAborted()

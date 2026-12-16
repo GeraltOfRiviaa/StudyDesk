@@ -3,7 +3,7 @@ import logging
 from typing import Annotated, Literal
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 from pymongo.errors import PyMongoError
@@ -23,6 +23,7 @@ from core.security import get_account_writer, get_current_user
 from models.files import FileCreate, FilePublic, FileUpdate
 from models.types import PyObjectId, Title, TypesEnum
 from models.users import UserPublic
+from core.api_errors import ApiError
 
 
 logger = logging.getLogger(__name__)
@@ -58,7 +59,7 @@ class _UploadParser(MultiPartParser):
         self.part_bytes += end - start
         limit = self.max_file_size if self._current_part.file is not None else _METADATA_LIMIT
         if self.part_bytes > limit:
-            raise HTTPException(413, "Upload file or metadata exceeds its size limit.")
+            raise ApiError(413, "Upload file or metadata exceeds its size limit.", code="upload_part_limit")
         super().on_part_data(data, start, end)
 
     def on_end(self) -> None:
@@ -69,7 +70,7 @@ class _UploadParser(MultiPartParser):
         async for chunk in request.stream():
             received += len(chunk)
             if received > _REQUEST_LIMIT:
-                raise HTTPException(413, "Upload request exceeds 11 MiB.")
+                raise ApiError(413, "Upload request exceeds 11 MiB.", code="upload_request_limit", params={"limit": 11})
             yield chunk
 
         # Raise inside Starlette's parser so it closes even a spool for an unfinished part.
@@ -80,17 +81,17 @@ class _UploadParser(MultiPartParser):
 async def _read_form(request: Request, service: FileUploadService) -> FormData:
     media_type, _ = parse_options_header(request.headers.get("content-type"))
     if media_type != b"multipart/form-data":
-        raise HTTPException(415, "Expected multipart/form-data.")
+        raise ApiError(415, "Expected multipart/form-data.", code="upload_multipart_required")
     try:
         async with asyncio.timeout(service.settings.upload_read_timeout):
             return await _UploadParser(request, service.settings.max_size).parse()
     except TimeoutError:
-        raise HTTPException(408, "Upload timed out while receiving the request.") from None
+        raise ApiError(408, "Upload timed out while receiving the request.", code="upload_timeout") from None
     except (MultiPartException, ClientDisconnect):
-        raise HTTPException(422, "Invalid or incomplete multipart upload.") from None
+        raise ApiError(422, "Invalid or incomplete multipart upload.", code="upload_multipart_invalid") from None
     except OSError:
         logger.exception("Could not spool the incoming upload")
-        raise HTTPException(503, "Upload storage is temporarily unavailable.") from None
+        raise ApiError(503, "Upload storage is temporarily unavailable.", code="upload_storage_unavailable") from None
 
 
 @router.post("/", status_code=201, response_model=FilePublic, openapi_extra={
@@ -112,11 +113,11 @@ async def upload_file(request: Request, user: UserPublic = Depends(get_current_u
             incoming = form.get("file")
             raw_metadata = form.get("metadata")
             if not isinstance(incoming, UploadFile) or not isinstance(raw_metadata, str):
-                raise HTTPException(422, "Expected one binary file and one text metadata field.")
+                raise ApiError(422, "Expected one binary file and one text metadata field.", code="upload_parts_invalid")
             try:
                 metadata = FileCreate.model_validate_json(raw_metadata)
             except ValidationError as error:
-                issues = error.errors(include_context=False, include_input=False, include_url=False)
+                issues = error.errors(include_input=False, include_url=False)
                 for issue in issues:
                     issue["loc"] = ("body", "metadata", *issue["loc"])
                 raise RequestValidationError(issues) from None
@@ -172,11 +173,11 @@ async def delete_file(
     try:
         targets = await service.preflight(owner, [ObjectId(file_id)])
         if not targets:
-            raise HTTPException(404, "File not found")
+            raise ApiError(404, "File not found", code="file_not_found")
         await service.delete_file(owner, targets[0])
     except (PyMongoError, FileDeletionError):
         logger.exception("File deletion interrupted for file %s", file_id)
-        raise HTTPException(503, "File deletion was interrupted. Try again to finish.") from None
+        raise ApiError(503, "File deletion was interrupted. Try again to finish.", code="file_delete_interrupted") from None
     return {"deleted": 1}
 
 

@@ -4,6 +4,8 @@ import { abandonFormAttempt, startFormAttempt, submitFormAttempt } from "@/api/f
 import { refreshFormResults } from "@/hooks/useFormResults"
 import { readFormResult } from "@/lib/formResults"
 import { readStartedAttempt, testAnswers } from "@/lib/formTest"
+import { apiErrorMessage } from "@/api/errors"
+import i18n from "@/i18n"
 import { toast } from "@/lib/toast"
 
 const READY = { stage: "ready" }
@@ -32,11 +34,6 @@ async function abandonWithin(formId, attemptId, signal) {
     } finally {
         clearTimeout(timer)
     }
-}
-
-async function responseMessage(error, fallback) {
-    const body = await error.json().catch(() => null)
-    return typeof body?.detail === "string" ? body.detail : fallback
 }
 
 export function useTestAttempt(formId, session) {
@@ -118,8 +115,8 @@ export function useTestAttempt(formId, session) {
             if (signal.aborted) return
             const status = error instanceof Response ? error.status : null
             if ([400, 403, 404, 409, 410, 422].includes(status)) {
-                const fallback = status === 410 ? "This test attempt has expired." : "This attempt could not be submitted."
-                const message = await responseMessage(error, fallback)
+                const fallback = i18n.t(status === 410 ? "errors:api.attempt_expired" : "errors:attemptSubmitFailed")
+                const message = await apiErrorMessage(error, { fallback })
                 if (!signal.aborted) transition({ stage: "ended", message })
             } else {
                 // Replay is safe even after expiry if the first request stored the result.

@@ -3,11 +3,14 @@ import { useNavigate } from "react-router-dom"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useForm, Controller } from "react-hook-form"
 import { EyeIcon, EyeOffIcon } from "lucide-react"
+import { AppearanceControls } from "@/components/AppearanceControls"
 import { Button } from "@/components/ui/button"
 import { FieldContent, FieldError } from "@/components/ui/field"
 import { InputGroup, InputGroupInput } from "@/components/ui/input-group"
 import { RegisterSchema } from "../schemas"
 import { api } from "@/api/client"
+import { apiErrorMessage } from "@/api/errors"
+import i18n from "@/i18n"
 import { authRateLimitMessage, identityConflictMessage } from "@/api/accountApi"
 
 function Register() {
@@ -25,7 +28,8 @@ function Register() {
             navigate("/")
         } catch (err) {
             form.setError("root.registration", {
-                message: authRateLimitMessage(err) ?? await identityConflictMessage(err) ?? "Could not register. Try again later.",
+                message: authRateLimitMessage(err) ?? await identityConflictMessage(err)
+                    ?? await apiErrorMessage(err, { fallback: i18n.t("errors:registerFailed") }),
             })
         }
     }
@@ -34,7 +38,10 @@ function Register() {
     const rowClass = "flex flex-col sm:flex-row my-2 gap-3 sm:justify-between"
 
     return (
-        <div className="flex h-dvh">
+        <div className="relative flex min-h-dvh pt-14">
+            <div className="absolute top-3 right-3">
+                <AppearanceControls />
+            </div>
             <form
                 onSubmit={form.handleSubmit(onSubmit)}
                 className="flex flex-col mx-auto my-auto w-screen px-20 max-w-100 sm:px-0"

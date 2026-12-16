@@ -29,6 +29,9 @@ from models.types import (
     UTCDateTime,
     UpdateModel,
 )
+from pydantic_core import PydanticCustomError
+
+from models.api_errors import CodedError, ValidationIssue
 
 
 @cache
@@ -39,7 +42,7 @@ def _iana_timezone_keys() -> set[str]:
 
 def _validate_timezone(value: str) -> str:
     if value not in _iana_timezone_keys():
-        raise ValueError("timezone must be a valid IANA timezone, such as Europe/Prague")
+        raise PydanticCustomError("timezone_invalid", "timezone must be a valid IANA timezone, such as Europe/Prague")
     return value
 
 
@@ -61,9 +64,9 @@ class EventRepetition(BaseModel):
     def validate_target_day(self) -> Self:
         if self.repetition_type == RepetitionTypesEnum.weekly:
             if not self.target_day:
-                raise ValueError("target_day requires at least one weekday for weekly repetition")
+                raise PydanticCustomError("recurrence_weekdays_required", "target_day requires at least one weekday for weekly repetition")
         elif self.target_day:
-            raise ValueError("target_day is only used for weekly repetition")
+            raise PydanticCustomError("recurrence_weekdays_weekly", "target_day is only used for weekly repetition")
         return self
 
 
@@ -81,15 +84,15 @@ class EventBase(BaseModel):
     @model_validator(mode="after")
     def validate_series(self) -> Self:
         if self.repetition is None and self.exceptions:
-            raise ValueError("exceptions are only allowed for repeating events")
+            raise PydanticCustomError("exclusions_require_recurrence", "exceptions are only allowed for repeating events")
 
         # Compare calendar days in the series timezone, even when UTC is on a different day.
         try:
             local_start_date = self.start_time.astimezone(ZoneInfo(self.timezone)).date()
         except OverflowError as error:
-            raise ValueError("start_time is out of range in the event timezone") from error
+            raise PydanticCustomError("event_start_range", "start_time is out of range in the event timezone") from error
         if self.repetition and self.repetition.until is not None and self.repetition.until < local_start_date:
-            raise ValueError("repetition.until cannot precede the event's starting local date")
+            raise PydanticCustomError("recurrence_end_before_start", "repetition.until cannot precede the event's starting local date")
         return self
 
 
@@ -99,7 +102,7 @@ class EventCreate(EventBase):
     @model_validator(mode="after")
     def validate_future_start(self) -> Self:
         if self.start_time < datetime.now(timezone.utc):
-            raise ValueError("start_time cannot be in the past")
+            raise PydanticCustomError("event_start_in_past", "start_time cannot be in the past")
         return self
 
 
@@ -142,7 +145,7 @@ class EventUpdate(UpdateModel):
         changes = self.model_dump(exclude_unset=True)
         event = EventDB.model_validate({**stored.model_dump(), **changes})
         if event.start_time != stored.start_time and event.start_time < datetime.now(timezone.utc):
-            raise ValueError("a changed start_time cannot be in the past")
+            raise PydanticCustomError("event_start_in_past", "a changed start_time cannot be in the past")
         return event
 
 
@@ -175,15 +178,13 @@ class EventOccurrencePublic(BaseModel):
     is_repeating: bool
 
 
-class EventError(BaseModel):
+class EventError(CodedError):
     detail: str
 
 
-class EventInputIssue(BaseModel):
-    loc: list[str | int]
-    msg: str
-    type: str
+class EventInputIssue(ValidationIssue):
+    pass
 
 
-class EventValidationResponse(BaseModel):
+class EventValidationResponse(CodedError):
     detail: str | list[EventInputIssue]

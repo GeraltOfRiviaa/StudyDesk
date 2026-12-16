@@ -2,7 +2,7 @@ import logging
 from typing import Annotated, Literal
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Query, Response
 from pymongo import ReturnDocument
 from pymongo.errors import PyMongoError
 
@@ -23,6 +23,7 @@ from models.form_errors import (
 )
 from models.types import PyObjectId, Title, TypesEnum
 from models.users import UserPublic
+from core.api_errors import ApiError
 
 
 router = APIRouter(prefix="/forms", tags=["Forms"], responses={401: FORM_AUTH_REQUIRED})
@@ -95,7 +96,7 @@ async def start_attempt(
         attempt = await start_form_attempt(user.id, form_id)
     except PyMongoError:
         logger.exception("Could not confirm attempt start for user %s, form %s", user.id, form_id)
-        raise HTTPException(status_code=503, detail="Could not confirm the attempt start. Try again.") from None
+        raise ApiError(status_code=503, detail="Could not confirm the attempt start. Try again.", code="form_attempt_start_unconfirmed") from None
     response.headers["Cache-Control"] = "no-store"
     return attempt
 
@@ -117,11 +118,12 @@ async def update_form(form_id: PyObjectId, data: FormMetadataUpdate, user: UserP
         result = await forms_collection.find_one_and_update(query, {"$set": changes}, return_document=ReturnDocument.AFTER)
     except PyMongoError:
         logger.exception("Could not confirm metadata update for user %s, form %s", user.id, form_id)
-        raise HTTPException(
+        raise ApiError(
             status_code=503, detail="Could not confirm the form update. Refresh the form before retrying.",
+            code="form_update_unconfirmed",
         ) from None
     if result is None:
-        raise HTTPException(status_code=404, detail="Form not found")
+        raise ApiError(status_code=404, detail="Form not found", code="form_not_found")
     return result
 
 
@@ -138,8 +140,9 @@ async def replace_questions(
         return await replace_form_questions(user.id, form_id, data)
     except PyMongoError:
         logger.exception("Could not confirm question edit for user %s, form %s", user.id, form_id)
-        raise HTTPException(
+        raise ApiError(
             status_code=503, detail="Could not finish the question edit. Retry to finish cleanup.",
+            code="form_edit_interrupted",
         ) from None
 
 
@@ -155,7 +158,7 @@ async def abandon_attempt(
         await abandon_form_attempt(user.id, form_id, attempt_id)
     except PyMongoError:
         logger.exception("Could not confirm abandonment for user %s, attempt %s", user.id, attempt_id)
-        raise HTTPException(status_code=503, detail="Could not confirm attempt abandonment. Try again.") from None
+        raise ApiError(status_code=503, detail="Could not confirm attempt abandonment. Try again.", code="form_attempt_abandon_unconfirmed") from None
 
 
 @router.delete("/{form_id}", response_model=FormDeleted, responses={
@@ -169,8 +172,9 @@ async def delete_form(form_id: PyObjectId, user: UserPublic = Depends(get_accoun
         deleted = await delete_item(user.id, TypesEnum.form, form_id, not_found_detail="Form not found")
     except PyMongoError:
         logger.exception("Form deletion interrupted for user %s, form %s", user.id, form_id)
-        raise HTTPException(
+        raise ApiError(
             status_code=503,
             detail="Form deletion was interrupted. Some dependencies may already be deleted. Retry to finish.",
+            code="form_delete_interrupted",
         ) from None
     return {"deleted": deleted}

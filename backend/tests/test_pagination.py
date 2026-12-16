@@ -206,15 +206,15 @@ class PaginationTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(search, "db", None), patch.object(tags, "tags_collection", None):
                 for bad in broken:
                     response = await self.client.get(path, params={**params, "cursor": bad})
-                    self.assertEqual((response.status_code, response.json()), (422, {"detail": "Invalid cursor"}))
+                    self.assertEqual((response.status_code, response.json()), (422, {"code": "cursor_invalid", "detail": "Invalid cursor"}))
             incompatible = [{"q": "b"}, {"order": "asc"}, {"sort": "created_at"}]
             if path == "/library":
                 incompatible.extend([{"collections": "files"}, {"tags": str(TAG_A)}, {"ids": str(OWNER)}])
             for changes in incompatible:
                 response = await self.client.get(path, params={**params, "cursor": cursor, **changes})
-                self.assertEqual((response.status_code, response.json()), (422, {"detail": "Invalid cursor"}))
+                self.assertEqual((response.status_code, response.json()), (422, {"code": "cursor_invalid", "detail": "Invalid cursor"}))
             foreign = await self.client.get(path, params={**params, "cursor": cursor}, headers={"x-fixture-owner": "other"})
-            self.assertEqual((foreign.status_code, foreign.json()), (422, {"detail": "Invalid cursor"}))
+            self.assertEqual((foreign.status_code, foreign.json()), (422, {"code": "cursor_invalid", "detail": "Invalid cursor"}))
             if path == "/notes/":
                 response = await self.client.get(path, params={**params, "cursor": cursor})
                 self.assertEqual(response.status_code, 200, response.text)
@@ -260,7 +260,7 @@ class PaginationTests(unittest.IsolatedAsyncioTestCase):
                 cursor = first["next_cursor"]
                 for changes in ({"sort": "title"}, {"q": "other"}, {"match": "none"}):
                     response = await self.client.get("/library", params={**params, "cursor": cursor, **changes})
-                    self.assertEqual((response.status_code, response.json()), (422, {"detail": "Invalid cursor"}))
+                    self.assertEqual((response.status_code, response.json()), (422, {"code": "cursor_invalid", "detail": "Invalid cursor"}))
                 foreign = await self.client.get(
                     "/library", params={**params, "cursor": cursor}, headers={"x-fixture-owner": "other"},
                 )

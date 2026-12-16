@@ -3,7 +3,6 @@ import { Navigate, Outlet } from 'react-router-dom'
 import { Navbar } from './components/Navbar'
 import { Toaster } from "@/components/ui/toast"
 import { useUser } from '@/context/AuthContext'
-import { ThemeProvider } from "@/providers/ThemeProvider"
 import { ItemModalProvider } from "@/providers/ItemModalProvider"
 import { Button } from "@/components/ui/button"
 import { EventReminderManager } from "@/components/events/EventReminderManager"
@@ -28,18 +27,16 @@ const Layout = () => {
   }
 
   return (
-    <ThemeProvider defaultTheme="dark" storageKey="vite-ui-theme">
-      <ItemModalProvider key={session.version}>
-        <div className="flex flex-col h-dvh gap-[var(--app-inset)] p-[var(--app-inset)] overflow-hidden [--app-inset:0.5rem]">
-          <Navbar canLogout={() => logoutGuard.current?.() ?? true} />
-          <main className="flex-1 min-h-0">
-            <Outlet context={registerLogoutGuard} />
-          </main>
-          <Toaster />
-          <EventReminderManager />
-        </div>
-      </ItemModalProvider>
-    </ThemeProvider>
+    <ItemModalProvider key={session.version}>
+      <div className="flex flex-col h-dvh gap-[var(--app-inset)] p-[var(--app-inset)] overflow-hidden [--app-inset:0.5rem]">
+        <Navbar canLogout={() => logoutGuard.current?.() ?? true} />
+        <main className="flex-1 min-h-0">
+          <Outlet context={registerLogoutGuard} />
+        </main>
+        <Toaster />
+        <EventReminderManager />
+      </div>
+    </ItemModalProvider>
   )
 }
 

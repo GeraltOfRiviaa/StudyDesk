@@ -28,6 +28,11 @@ Follow the existing directory structure; typical responsibilities are:
 - Keep UI components focused on rendering and interaction. Extract reusable data and mutation logic into hooks; do not over-split trivial components.
 - Follow React's Rules of Hooks. Do not mutate state objects or Sets in place.
 
+## Localization
+- Provide English and Czech translations for every new or changed user-facing message, including errors and accessibility labels. Keep stable translation keys in the corresponding frontend feature namespace.
+- Pass dynamic values as named interpolation parameters and use locale-aware plural forms. Keep user-created content and internal identifiers in their original form.
+- Update the localization key coverage test when introducing conventions that affect both languages. Keep programmer comments, backend logs and technical documentation in English.
+
 ## Frontend data and state
 - Use the existing API client with cookie credentials; do not introduce a second authentication mechanism.
 - Use TanStack Query for server state and `useMutation` for new server mutations.
@@ -189,32 +194,58 @@ The goal is to make the code understandable without requiring the developer to r
 
 ## Implementation Documentation
 
-After completing an implementation checkpoint or a significant feature, provide a documentation-ready Markdown section in addition to the implementation summary.
+Maintain technical documentation for every significant feature in the `docs/` directory throughout its implementation.
 
-The documentation is maintained separately by the developer. Do not assume its location or modify documentation files unless explicitly requested.
+### Documentation lifecycle
+
+- Before starting the first checkpoint, create a dedicated Markdown documentation file for the feature or reuse its existing documentation.
+- After completing each checkpoint, update the documentation with the implemented functionality, architectural decisions, relevant files, functions and verification results.
+- Update existing information when later checkpoints modify previously implemented functionality.
+- Keep documentation synchronized with the actual implementation.
+- Do not create a separate documentation file for every checkpoint.
 
 ### Required content
 
-- **Overview:** Explain what was implemented, its purpose and current limitations.
-- **Files:** List relevant created and modified files, their repository-relative paths and responsibilities.
-- **Functions:** List important functions and classes, their locations, responsibilities, callers and when they are used.
-- **Execution flow:** Explain how the components and functions interact from start to finish.
-- **Configuration:** Document introduced settings, default values and resource limits where applicable.
-- **Error handling:** Explain how failures, concurrency and recovery are handled where relevant.
-- **Verification:** Report actual test results, remaining issues and deferred functionality.
+- **Overview:** Purpose, functionality and limitations of the feature.
+- **Architecture:** How the database, backend API and frontend interact.
+- **Files:** Relevant file paths and their responsibilities.
+- **Functions and classes:** Important functions, their parameters, return values, responsibilities and callers.
+- **Execution flow:** How data travels between components, hooks, API functions, backend endpoints and the database, including how responses return to the frontend.
+- **Database:** Collections, fields, relationships and database operations.
+- **API:** Relevant endpoints, request parameters, response structures and validation.
+- **Configuration:** Settings, default values and resource limits.
+- **Error handling:** Validation, failure handling, concurrency and recovery mechanisms.
+- **Verification:** Actual test results, known limitations and deferred functionality.
+
+Include only sections relevant to the implemented feature.
 
 ### Documentation rules
 
-- Reference actual file paths, function names and line numbers. Use clickable file references whenever possible.
-- Base documentation on the implemented code, not the original plan.
+- Write documentation in English using Markdown.
+- Reference actual repository-relative file paths and function names.
+- Explain how files and functions interact rather than describing them independently.
+- Base documentation on the actual implemented code, not the original plan.
+- Keep explanations simple, precise and understandable for a student developer.
+- Use tables for file, function and endpoint references where appropriate.
+- Use numbered steps to describe execution and data flows.
+- Avoid duplication, outdated information and unnecessary explanations.
 - Clearly distinguish implemented, planned and deferred functionality.
-- Keep explanations short, simple and descriptive enough for someone with limited full-stack development experience.
-- Focus on important functions and architectural decisions. Omit trivial helpers and unrelated code.
-- Use Markdown tables for file and function references and numbered lists for execution flows.
-- Avoid repeating information already documented in previous checkpoints unless it has changed.
-- Provide the documentation in a format that can be directly appended to an existing feature documentation file.
 
-The goal is to maintain a living technical reference that allows the developer to understand, explain, maintain and extend the project independently.
+### Final documentation checkpoint
+
+After completing the final implementation and verification checkpoint:
+
+- Review the entire feature documentation against the final implementation.
+- Combine checkpoint-specific documentation into one coherent technical reference organized by functionality rather than implementation chronology.
+- Remove duplicated, outdated and superseded information.
+- Verify file paths, function names, API contracts and database descriptions.
+- Document final verification results, known limitations and remaining work.
+- Ensure all relevant execution flows and interactions between application layers are explained.
+- Update related existing documentation if the feature changed shared functionality.
+
+The feature is not considered complete until its documentation has been finalized.
+
+The final documentation must allow the developer to independently understand, explain, maintain and extend the implemented feature.
 
 ## Testing and Verification
 

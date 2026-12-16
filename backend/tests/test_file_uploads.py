@@ -427,7 +427,7 @@ class UploadPublicationTests(unittest.IsolatedAsyncioTestCase):
             loop.call_soon_threadsafe(started.set)
             if not release.wait(5):
                 raise TimeoutError("Test did not release the validation")
-            raise UploadValidationError(422, "Invalid test contents")
+            raise UploadValidationError(422, "Invalid test contents", code="file_invalid_content")
 
         self.validate.side_effect = blocked_validator
         first = asyncio.create_task(self.assert_upload_error(422))

@@ -3,11 +3,14 @@ import { useLocation, useNavigate } from "react-router-dom"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useForm, Controller } from "react-hook-form"
 import { EyeIcon, EyeOffIcon } from "lucide-react"
+import { AppearanceControls } from "@/components/AppearanceControls"
 import { Button } from "@/components/ui/button"
 import { FieldContent, FieldError } from "@/components/ui/field"
 import { InputGroup, InputGroupInput } from "@/components/ui/input-group"
 import { LoginSchema } from "../schemas"
 import { useUser } from "@/context/AuthContext"
+import { apiErrorMessage } from "@/api/errors"
+import i18n from "@/i18n"
 import { authRateLimitMessage } from "@/api/accountApi"
 
 function Login() {
@@ -33,11 +36,10 @@ function Login() {
         try {
             handleVerification(await signIn(data))
         } catch (error) {
-            if (!mounted.current) return
-            form.setError("root.signIn", {
-                message: authRateLimitMessage(error) ?? (error?.status === 401
-                    ? "Wrong password or username" : "Could not complete sign-in. Try again."),
+            const message = authRateLimitMessage(error) ?? await apiErrorMessage(error, {
+                fallback: i18n.t(error?.status === 401 ? "errors:api.login_failed" : "errors:loginFailed"),
             })
+            if (mounted.current) form.setError("root.signIn", { message })
         }
     }
 
@@ -64,7 +66,10 @@ function Login() {
     const rowClass = "flex flex-col sm:flex-row my-2 gap-3 sm:justify-between"
 
     return (
-        <div className="flex h-dvh">
+        <div className="relative flex min-h-dvh pt-14">
+            <div className="absolute top-3 right-3">
+                <AppearanceControls />
+            </div>
             <form
                 onSubmit={event => form.handleSubmit(onSubmit)(event)}
                 className="flex flex-col mx-auto my-auto w-screen px-20 max-w-100 sm:px-0 lg:max-w-80"

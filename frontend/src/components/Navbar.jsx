@@ -16,7 +16,7 @@ import { useItemModal } from "@/context/ItemsModalContext"
 import { Spinner } from "./ui/spinner";
 import { ITEM_TYPES } from "@/lib/itemTypes"
 import { toast } from "@/lib/toast"
-import {ModeToggle} from '@/components/ThemeToggle'
+import { AppearanceControls } from '@/components/AppearanceControls'
 
 const createItems = [ITEM_TYPES.note, ITEM_TYPES.form, ITEM_TYPES.file, ITEM_TYPES.event]
     .filter(({ canCreate }) => canCreate)
@@ -56,7 +56,7 @@ function Navbar({ canLogout }) {
             {/* Mobile menu (hidden on md+) */}
             <div className="flex flex-row gap-2.5 items-center lg:hidden">
                 {!loading ? <p className="max-w-30 truncate">Hello {user_username}!</p> : <Spinner />}
-                <ModeToggle/>
+                <AppearanceControls />
                 <DropdownMenu>
                     <DropdownMenuTrigger render={<Button type="button" variant="default" size="sm" className="px-2" aria-label="Navigation menu">
                         <Menu aria-hidden="true" />
@@ -107,7 +107,7 @@ function Navbar({ canLogout }) {
             {/* Desktop right: username + avatar (hidden on mobile) */}
             <div className="hidden lg:flex min-w-0 flex-row gap-2.5 items-center justify-end">
                 {!loading ? <p className="max-w-60 truncate">Hello {user_username}!</p> : <Spinner />}
-                <ModeToggle/>
+                <AppearanceControls />
                 <DropdownMenu>
                     <DropdownMenuTrigger render={<Button variant="ghost" size="icon" type="button"><AvatarWithBadge username={user_username}></AvatarWithBadge></Button>} />
                     <DropdownMenuContent className="w-32">
