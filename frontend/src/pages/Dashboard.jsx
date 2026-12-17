@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next"
-import { useCallback, useLayoutEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useBeforeUnload, useBlocker, useOutletContext } from "react-router-dom"
 import { useContainerWidth } from "react-grid-layout"
 import { LayoutDashboard, Pencil, Plus } from "lucide-react"
@@ -53,6 +53,7 @@ function Home() {
     const addButton = useRef(null)
     const cancelButton = useRef(null)
     const focusEditingControl = useRef(false)
+    const revealedContainer = useRef(null)
     const dock = useCallback(node => {
         const area = node?.closest("[data-dashboard-scroll]")
         if (!node || !area) return
@@ -73,6 +74,33 @@ function Home() {
             document.documentElement.style.removeProperty("--dashboard-toast-clearance")
         }
     }, [])
+
+    useEffect(() => {
+        const id = editor.addedContainerId
+        if (dialog || !id || revealedContainer.current === id) return
+        // Wait for the wizard to close and the confirmed tile to be laid out.
+        const frame = requestAnimationFrame(() => {
+            const gridNode = grid.containerRef.current
+            const area = gridNode?.closest("[data-dashboard-scroll]")
+            const tile = gridNode?.querySelector(`[data-container-id="${CSS.escape(id)}"]`)
+            if (!area || !tile) return
+            revealedContainer.current = id
+            const bounds = area.getBoundingClientRect()
+            const tileBounds = tile.getBoundingClientRect()
+            const dockBounds = area.querySelector(".dashboard-dock")?.getBoundingClientRect()
+            const overlapsDock = dockBounds && tileBounds.left < dockBounds.right && tileBounds.right > dockBounds.left
+            const bottom = overlapsDock ? Math.min(bounds.bottom, dockBounds.top) : bounds.bottom
+            if (tileBounds.bottom <= bottom) return
+            // Keep the header in view when the tile is taller than the available space.
+            const distance = Math.min(tileBounds.bottom - bottom, tileBounds.top - bounds.top)
+            if (distance <= 0) return
+            area.scrollTo({
+                top: area.scrollTop + Math.ceil(distance),
+                behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+            })
+        })
+        return () => cancelAnimationFrame(frame)
+    }, [dialog, editor.addedContainerId, grid.containerRef])
 
     useLayoutEffect(() => {
         if (focusEditingControl.current) {
@@ -103,6 +131,17 @@ function Home() {
     function closeDialog() {
         setDialog(null)
         setSettingsDirty(false)
+    }
+
+    function addContainer(choice) {
+        const gridNode = grid.containerRef.current
+        const scrollArea = gridNode?.closest("[data-dashboard-scroll]")
+        // The empty state pushes the zero-height grid down until the first tile is added.
+        if (!items?.length || !scrollArea) return editor.add(choice)
+        // Measure at submission so scrolling and resizing while editing are reflected in placement.
+        const origin = gridNode.getBoundingClientRect().top
+        const { top, bottom } = scrollArea.getBoundingClientRect()
+        return editor.add(choice, { breakpoint: editor.breakpoint, top: top - origin, bottom: bottom - origin })
     }
 
     function beginEditing() {
@@ -248,14 +287,14 @@ function Home() {
                             )}
                             {editor.editing ? (
                                 <>
-                                    <Button type="button" size="sm" variant="outline" ref={addButton}
+                                    <Button type="button" size="sm" variant="overlay" ref={addButton}
                                         aria-describedby={atCapacity ? "dashboard-capacity" : undefined}
                                         onClick={event => openDialog("add", null, event)} disabled={frozen || atCapacity || !width}>
                                         <Plus aria-hidden="true" /> {t("dashboard:addContainer")}
                                     </Button>
-                                    <Button type="button" size="sm" variant="outline" ref={cancelButton}
+                                    <Button type="button" size="sm" variant="overlay" ref={cancelButton}
                                         onClick={cancelLayout} disabled={editor.working}>{t("shared:cancel")}</Button>
-                                    <Button type="button" size="sm" onClick={() => {
+                                    <Button type="button" size="sm" variant="overlay-primary" onClick={() => {
                                         focusEditingControl.current = true
                                         editor.save()
                                     }}
@@ -264,7 +303,7 @@ function Home() {
                                     </Button>
                                 </>
                             ) : (
-                                <Button type="button" variant="default" size="icon-lg" ref={pencilButton}
+                                <Button type="button" variant="overlay-primary" size="icon-lg" ref={pencilButton}
                                     aria-label={t("dashboard:editDashboard")} title={t("dashboard:editDashboard")} onClick={beginEditing}
                                     disabled={editor.working || !!dialog}>
                                     <Pencil aria-hidden="true" />
@@ -275,7 +314,7 @@ function Home() {
                 )}
             </div>
             {dialog?.kind === "add" && (
-                <CreateContainerDialog working={editor.working} onClose={closeDialog} onAdd={editor.add}
+                <CreateContainerDialog working={editor.working} onClose={closeDialog} onAdd={addContainer}
                     trigger={() => returnFocus(dialog)} />
             )}
             {dialog?.kind === "remove" && (

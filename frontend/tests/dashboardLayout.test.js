@@ -92,16 +92,34 @@ test("recovering near the row limit preserves valid tiles and picks a determinis
 
 test("initial placement uses all three widths and avoids both saved and draft rectangles", () => {
     const saved = itemAt("saved", "catalog", rect(0, 0, 2, 4))
-    const draft = itemAt("draft", "single", rect(0, 10))
+    const draft = itemAt("draft", "catalog", rect(2, 0, 3, 4))
     const result = initialDashboardLayout("calendar", [saved], {
         desktop: [draft], tablet: [], mobile: [],
-    }, { desktop: 1200, tablet: 760, mobile: 288 })
-    assert.deepEqual(result.layout, { desktop: rect(0, 11, 3, 4), tablet: rect(0, 4, 3, 4), mobile: rect(0, 4, 2, 4) })
+    }, { desktop: 1200, tablet: 760, mobile: 288 }, { breakpoint: "desktop", top: 0, bottom: 388 })
+    assert.deepEqual(result.layout, { desktop: rect(5, 0, 3, 4), tablet: rect(2, 0, 3, 4), mobile: rect(0, 4, 2, 4) })
     const bottom = itemAt("bottom", "catalog", rect(0, 2900, 12, 100))
     const gap = initialDashboardLayout("calendar", [bottom], {
         desktop: [], tablet: [], mobile: [],
     }, {})
     assert.deepEqual(gap.layout.desktop, rect(0, 0, 4, 4))
+})
+
+test("initial placement uses a compact interior gap and skips partially visible rows", () => {
+    const saved = [
+        itemAt("left", "catalog", rect(0, 4, 5, 4)),
+        itemAt("right", "catalog", rect(8, 4, 4, 4)),
+        itemAt("top", "catalog", rect(5, 4, 3, 1)),
+    ]
+    const { layout } = initialDashboardLayout("table", saved, { desktop: [], tablet: [], mobile: [] },
+        { desktop: 1200 }, { breakpoint: "desktop", top: 405, bottom: 788 })
+    assert.deepEqual(layout.desktop, rect(5, 5, 3, 3))
+})
+
+test("initial placement starts below the viewport when no whole tile fits inside it", () => {
+    const saved = [itemAt("full", "catalog", rect(0, 0, 12, 3))]
+    const { layout } = initialDashboardLayout("table", saved, { desktop: [], tablet: [], mobile: [] },
+        { desktop: 1200 }, { breakpoint: "desktop", top: 0, bottom: 480 })
+    assert.deepEqual(layout.desktop, rect(0, 5, 3, 3))
 })
 
 test("snapshot validation checks collisions, missing rectangles and versions in inactive layouts", () => {

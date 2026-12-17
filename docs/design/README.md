@@ -11,6 +11,18 @@ These assets document the original database design and interface proposals. See 
 - [Single view design](view/)
 - [Early user flows and wireframes](../progress/early-development.md)
 
+## Buttons over content
+
+Use `variant="overlay"` for neutral floating controls and `variant="overlay-primary"` when the action needs primary emphasis. The shared `buttonVariants` function uses opaque theme colors for the background and hover states. Disabled overlay buttons use muted text and keep their solid surface. Regular buttons keep their existing backgrounds and disabled opacity. [Button variants](../../frontend/src/components/ui/button-variants.js)
+
+The Dashboard dock, controls over Single tiles, image preview toolbar, and floating dialog close buttons use these variants. The Single-tile trash button uses `variant="overlay-destructive"` for its red icon and solid background. A File's **Open preview** button is a regular control. The overlay toolbar appears inside the fullscreen preview.
+
+Verification passed for 17 targeted tests and six Chromium scenarios. The browser checks measured the dock buttons in both themes and the image controls at rest and on hover, including a disabled zoom button. ESLint and the production build passed. Vite reported its existing chunk-size warning.
+
+The Single-tile trash button passed opacity checks at rest and on hover on both compact and expanded tiles in light and dark themes. The removal regression also passed.
+
+For manual review, scroll a tile under the Dashboard dock on mobile and desktop in both themes. Hover the dock and Single-tile buttons, then open a fullscreen image and check the zoom buttons in enabled and disabled states.
+
 ## Historical mockups
 
 > [!NOTE]

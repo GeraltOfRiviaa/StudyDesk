@@ -98,7 +98,7 @@ export function CreateContainerDialog({ working, trigger, onClose, onAdd }) {
                 className="block overflow-hidden rounded-xl border p-0">
                 <form onSubmit={submit} className="grid max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto]">
                     <DialogHeader className="relative px-4 pt-12 pb-4 text-center sm:px-6 sm:pb-6">
-                        <Button type="button" variant="outline" size="icon-sm" aria-label={t("shared:close")}
+                        <Button type="button" variant="overlay" size="icon-sm" aria-label={t("shared:close")}
                             className="absolute top-3 right-3" onClick={onClose} disabled={working}><X aria-hidden="true" /></Button>
                         <DialogTitle ref={heading} tabIndex={-1} className="text-xl font-semibold outline-none">
                             {t(creationSteps[step])}

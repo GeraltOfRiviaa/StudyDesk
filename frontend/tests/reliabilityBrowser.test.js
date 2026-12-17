@@ -978,6 +978,22 @@ function dashboardActions({ command, evaluate }) {
     return { dialog, click, input, key, filterTags, filterOption, text, toast, viewport, breakpoint, headerAddAtRight, coordinate, drag, xAt }
 }
 
+async function buttonSurfacesAreOpaque(evaluate, selector) {
+    return evaluate(selector => {
+        const buttons = [...document.querySelectorAll(selector)]
+        const canvas = new OffscreenCanvas(1, 1)
+        const pixel = canvas.getContext("2d", { willReadFrequently: true })
+        return buttons.length > 0 && buttons.every(button => {
+            const style = getComputedStyle(button)
+            // Sampling the background checks alpha for both RGB and CSS theme colors such as OKLCH.
+            pixel.clearRect(0, 0, 1, 1)
+            pixel.fillStyle = style.backgroundColor
+            pixel.fillRect(0, 0, 1, 1)
+            return style.opacity === "1" && pixel.getImageData(0, 0, 1, 1).data[3] === 255
+        })
+    }, selector)
+}
+
 test("Dashboard floating controls keep the last tile reachable and the native gutter stable in Chrome", {
     skip: !executable, timeout: 75_000,
 }, async () => {
@@ -1045,8 +1061,10 @@ test("Dashboard floating controls keep the last tile reachable and the native gu
             }))
 
             assert.ok(await transparentControls())
+            assert.ok(await buttonSurfacesAreOpaque(evaluate, ".dashboard-dock button"))
             await ui.click("Edit dashboard")
             assert.ok(await transparentControls())
+            assert.ok(await buttonSurfacesAreOpaque(evaluate, ".dashboard-dock button"))
             await waitFor(() => evaluate(() => document.activeElement?.textContent.trim() === "Add container"),
                 "focus moved into editing controls")
             await evaluate(() => {
@@ -1082,6 +1100,9 @@ test("Dashboard floating controls keep the last tile reachable and the native gu
         await ui.click("Toggle theme", "header button")
         await ui.click("Light", '[role="menuitem"]')
         await waitFor(() => evaluate(() => document.documentElement.classList.contains("light")), "light theme")
+        await ui.click("Edit dashboard")
+        assert.ok(await buttonSurfacesAreOpaque(evaluate, ".dashboard-dock button"))
+        await ui.click("Cancel", ".dashboard-dock button")
         for (const width of [1250, 760, 320]) {
             await viewport(width, 800)
             const light = await waitFor(async () => {
@@ -1552,6 +1573,54 @@ test("Dashboard editing swaps tiles, preserves breakpoints, and recovers interru
         assert.deepEqual(writes.map(write => write.input.expected_versions.desktop),
             [layoutVersions.desktop, reviewedVersion, interruptedVersion])
         assert.deepEqual(snapshot.items[0].layout.mobile, a.layout.mobile)
+    })
+})
+
+test("Dashboard fills a visible gap and scrolls to a container added below it in Chrome", {
+    skip: !executable, timeout: 75_000,
+}, async () => {
+    const left = dashboardItem(82, "Left catalog", "catalog", gridRect(0, 0, 4, 3),
+        gridRect(0, 0, 3, 3), gridRect(0, 0, 2, 3))
+    const right = dashboardItem(83, "Right catalog", "catalog", gridRect(7, 0, 5, 3),
+        gridRect(3, 0, 3, 3), gridRect(0, 3, 2, 3))
+    const { fixture, snapshot, writes } = editableDashboardFixture([left, right])
+    await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const ui = dashboardActions(browser)
+        const add = async title => {
+            await ui.click("Add container")
+            await ui.click("Note", ui.dialog + " button")
+            await ui.click("Catalog", ui.dialog + " button")
+            await ui.input("Container title", title)
+            await ui.click("Finish", ui.dialog + " button")
+            const item = await waitFor(() => snapshot.items.find(item => item.title === title), "created container " + title)
+            await waitFor(() => evaluate(id => !!document.querySelector(`[data-container-id="${id}"]`) &&
+                !document.querySelector('[role="dialog"]'), item.id),
+                "rendered container " + title)
+        }
+        await ui.viewport(1250, 500)
+        await command("Page.navigate", { url: new URL("/", libraryUrl).href })
+        await ui.breakpoint("desktop")
+        await ui.click("Edit dashboard")
+        await add("Gap catalog")
+        assert.deepEqual(writes[0].input.layout.desktop, gridRect(4, 0, 3, 3))
+        assert.equal(await evaluate(() => document.querySelector("[data-dashboard-scroll]").scrollTop), 0)
+        await add("Below screen")
+        await waitFor(() => evaluate(id => {
+            const tile = document.querySelector(`[data-container-id="${id}"]`).getBoundingClientRect()
+            const area = document.querySelector("[data-dashboard-scroll]")
+            const bounds = area.getBoundingClientRect()
+            return area.scrollTop > 0 && tile.top + area.scrollTop >= bounds.bottom &&
+                tile.top >= bounds.top && tile.bottom <= bounds.bottom
+        }, snapshot.items.at(-1).id), "new container scrolls fully into view")
+        assert.deepEqual(snapshot.items.slice(0, 2).map(item => item.layout), [left.layout, right.layout])
+
+        snapshot.items = []
+        await command("Page.reload")
+        await ui.text("Add your first container")
+        await ui.click("Edit dashboard")
+        await add("First catalog")
+        assert.deepEqual(writes.at(-1).input.layout.desktop, gridRect(0, 0, 3, 3))
     })
 })
 
@@ -2405,6 +2474,7 @@ test("Dashboard single shortcut hover stays separate from its gear in Chrome", {
         const tile = item => '[data-container-id="' + item.id + '"]'
         const itemButton = item => tile(item) + " [data-single-open]"
         const gear = item => tile(item) + " [data-single-actions] button"
+        const trash = item => tile(item) + ' [data-single-actions] button[aria-label^="Remove "]'
         const pointAt = selector => waitFor(() => evaluate(selector => {
             const button = document.querySelector(selector)
             if (!button) return false
@@ -2452,6 +2522,19 @@ test("Dashboard single shortcut hover stays separate from its gear in Chrome", {
                 if (color) assert.equal(hovered.color, color)
                 assert.equal(await evaluate(selector => document.querySelector(selector).classList.contains("border-border"), gear(tile)), true)
             }
+            await ui.click("Edit dashboard")
+            for (const item of [compact, expanded]) {
+                const selector = trash(item)
+                await waitFor(() => buttonSurfacesAreOpaque(evaluate, selector), "opaque Single trash button in " + theme)
+                const restingFill = await evaluate(selector => getComputedStyle(document.querySelector(selector)).backgroundColor, selector)
+                await hover(selector)
+                await waitFor(() => evaluate((selector, restingFill) => {
+                    const button = document.querySelector(selector)
+                    return button.matches(":hover") && getComputedStyle(button).backgroundColor !== restingFill
+                }, selector, restingFill), "Single trash button hover in " + theme)
+                assert.ok(await buttonSurfacesAreOpaque(evaluate, selector))
+            }
+            await ui.click("Cancel", ".dashboard-dock button")
         }
         // Move directly from the item surface to the gear to catch shared hover selectors.
         await hover(gear(neutral))
@@ -5228,6 +5311,16 @@ test("Note and File update modals view saved items and confirm discarded changes
 
         await ui.click("Open preview", buttons)
         await waitFor(() => evaluate(() => !!document.querySelector('[aria-label="Image preview"]')), "fullscreen image preview")
+        const previewButtons = '[role="dialog"]:has([aria-label="Image preview"]) button'
+        assert.ok(await buttonSurfacesAreOpaque(evaluate, previewButtons))
+        const zoom = await evaluate(() => {
+            const button = document.querySelector('[aria-label="Zoom in"]')
+            const { x, y, width, height } = button.getBoundingClientRect()
+            return { x: x + width / 2, y: y + height / 2 }
+        })
+        await command("Input.dispatchMouseEvent", { type: "mouseMoved", ...zoom })
+        await waitFor(() => evaluate(() => document.querySelector('[aria-label="Zoom in"]').matches(":hover")), "hover zoom control")
+        assert.ok(await buttonSurfacesAreOpaque(evaluate, previewButtons))
         await ui.click("Close preview", buttons)
         await evaluate(selector => document.querySelector(selector).focus(), modeSwitch)
         await ui.key(" ", 32)
