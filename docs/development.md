@@ -79,21 +79,23 @@ docker compose -f docker-compose.dev.yml logs -f api
 
 ## Demo data
 
-Set `STUDYDESK_DEMO_PASSWORD` in your shell before running these commands. Use a new password when creating the demo account, or supply its current password for reset or clear. The demo username is `studydesk-demo`.
+Set `STUDYDESK_DEMO_PASSWORD` in the project root's `.env.local`. Use a new password when creating the demo account, or supply its current password for reset or clear. The demo username is `studydesk-demo`.
+
+Compose loads `.env.local` when it creates the API container. If you added or changed the variable after starting the stack, apply the new configuration with `docker compose -f docker-compose.dev.yml up -d --no-deps api`. The commands below inherit the container's environment. Passing `exec -e STUDYDESK_DEMO_PASSWORD` can unset the container's value for that command when the variable is missing from the calling shell.
 
 The seed script accepts only a local HTTP port. Its CLI default is `80`, and Compose uses port `8000` inside the API container.
 
 **Seed**
 ```
-docker compose -f docker-compose.dev.yml exec -e STUDYDESK_DEMO_PASSWORD api python seed.py --dev --api-port 8000
+docker compose -f docker-compose.dev.yml exec api python seed.py --dev --api-port 8000
 ```
 **Reset the demo workspace**
 ```
-docker compose -f docker-compose.dev.yml exec -e STUDYDESK_DEMO_PASSWORD api python seed.py --dev --api-port 8000 --reset
+docker compose -f docker-compose.dev.yml exec api python seed.py --dev --api-port 8000 --reset
 ```
 **Clear the demo workspace**
 ```
-docker compose -f docker-compose.dev.yml exec -e STUDYDESK_DEMO_PASSWORD api python seed.py --dev --api-port 8000 --clear
+docker compose -f docker-compose.dev.yml exec api python seed.py --dev --api-port 8000 --clear
 ```
 
 Run demo commands against the intended local instance. Reset and clear remove existing seeded data.
