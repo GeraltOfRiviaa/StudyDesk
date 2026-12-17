@@ -143,37 +143,61 @@ function freeGaps(obstacles, x, w) {
 
 function findPlacement(view, config, rectangles, original) {
     const obstacles = [...rectangles].sort((a, b) => a.y - b.y)
-    const bottom = obstacles.reduce((edge, rect) => Math.max(edge, rect.y + rect.h), 0)
-    const origin = original && calcGridItemPosition(config, original.x, original.y, original.w, original.h)
+    const origin = calcGridItemPosition(config, original.x, original.y, original.w, original.h)
     let best
     for (let w = 1; w <= config.cols; w++) {
         for (let x = 0; x + w <= config.cols; x++) {
             const range = heightRange(view, config, x, w, false)
             if (!range) continue
             const [min, maximum] = range
-            if (!original && bottom + min <= MAX_DASHBOARD_ROWS) return { x, y: bottom, w, h: min }
             for (const [start, end] of freeGaps(obstacles, x, w)) {
                 const max = Math.min(maximum, end - start)
                 if (max < min) continue
                 // The score is piecewise linear in height. It can turn only where
                 // the height matches the original or the original anchor stops fitting.
-                const heights = original ? new Set([min, max, clamp(original.h, min, max),
-                    clamp(end - original.y, min, max)]) : [min]
+                const heights = new Set([min, max, clamp(original.h, min, max),
+                    clamp(end - original.y, min, max)])
                 for (const h of heights) {
-                    const y = original ? clamp(original.y, start, end - h) : start
+                    const y = clamp(original.y, start, end - h)
                     const rect = { x, y, w, h }
-                    const pixels = origin && calcGridItemPosition(config, x, y, w, h)
-                    const score = origin ? [
+                    const pixels = calcGridItemPosition(config, x, y, w, h)
+                    const score = [
                         Math.abs(pixels.width - origin.width) + Math.abs(pixels.height - origin.height) +
                         Math.abs(pixels.left - origin.left) + Math.abs(pixels.top - origin.top),
                         y, x, h, w,
-                    ] : [y, x, h, w]
+                    ]
                     if (!best || compareScores(score, best.score) < 0) best = { rect, score }
                 }
             }
         }
-        // Creation uses the narrowest feasible footprint to keep new tiles compact.
-        if (!original && best) return best.rect
+    }
+    return best?.rect
+}
+
+function findInitialPlacement(view, config, rectangles, viewport) {
+    const obstacles = [...rectangles].sort((a, b) => a.y - b.y)
+    // A tile ends before the trailing gap. Only rank it as visible if the whole tile fits.
+    const firstVisible = viewport ? Math.max(0, Math.ceil(viewport.top / rowStride)) : 0
+    const visibleEnd = viewport ? Math.floor((viewport.bottom + DASHBOARD_GAP) / rowStride) : MAX_DASHBOARD_ROWS
+    const firstBelow = viewport ? Math.max(0, Math.ceil(viewport.bottom / rowStride)) : MAX_DASHBOARD_ROWS
+    let best
+    for (let w = 1; w <= config.cols; w++) {
+        for (let x = 0; x + w <= config.cols; x++) {
+            const range = heightRange(view, config, x, w, false)
+            if (!range) continue
+            const [h] = range
+            for (const [start, end] of freeGaps(obstacles, x, w)) {
+                if (start + h > end) continue
+                const visible = Math.max(start, firstVisible)
+                const below = Math.max(start, firstBelow)
+                const fitsVisible = visible + h <= Math.min(end, visibleEnd)
+                const fitsBelow = below + h <= end
+                // At the row limit, use a remaining gap before reporting that the grid is full.
+                const y = fitsVisible ? visible : fitsBelow ? below : start
+                const score = [fitsVisible ? 0 : fitsBelow ? 1 : 2, w * h, y, x]
+                if (!best || compareScores(score, best.score) < 0) best = { rect: { x, y, w, h }, score }
+            }
+        }
     }
     return best?.rect
 }
@@ -219,13 +243,13 @@ export function recoveryPlacement(item, items, breakpoint, width, rectangle) {
     return null
 }
 
-export function initialDashboardLayout(view, saved, drafts, widths) {
+export function initialDashboardLayout(view, saved, drafts, widths, viewport) {
     const layout = {}
     for (const [point, referenceWidth] of Object.entries(DEFAULT_GRID_WIDTH)) {
         const width = widths[point] ?? referenceWidth
         const config = { ...dashboardGridConfig(point), containerWidth: width }
         const rectangles = [...saved, ...drafts[point]].map(item => item.layout[point])
-        const rectangle = findPlacement(view, config, rectangles)
+        const rectangle = findInitialPlacement(view, config, rectangles, point === viewport?.breakpoint ? viewport : undefined)
         if (!rectangle) return { blocked: point }
         layout[point] = rectangle
     }

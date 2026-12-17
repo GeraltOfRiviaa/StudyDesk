@@ -69,7 +69,7 @@ function DialogContent({
             data-slot="dialog-close"
             render={
               <Button
-                variant="ghost"
+                variant="overlay"
                 className="absolute top-4 right-4"
                 size="icon-sm"
               />

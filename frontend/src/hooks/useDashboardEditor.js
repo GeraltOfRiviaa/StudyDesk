@@ -39,6 +39,7 @@ export function useDashboardEditor(session, snapshot, width) {
     const [draft, setDraft] = useState(null)
     const [titles, setTitles] = useState({})
     const [pending, setPending] = useState(null)
+    const [addedContainerId, setAddedContainerId] = useState(null)
     const [partial, setPartial] = useState(false)
     const [working, setWorking] = useState(false)
     const locked = useRef(false)
@@ -341,8 +342,10 @@ export function useDashboardEditor(session, snapshot, width) {
             rebaseMembership(latest, removedId)
             if (verified) {
                 setPending(null)
-                if (operation.kind === "add") notify(t("dashboard:containerAdded"), "success")
-                else notify(t("dashboard:containerRemoved"), "success", t("dashboard:displayedItemsKept"))
+                if (operation.kind === "add") {
+                    setAddedContainerId(operation.id)
+                    notify(t("dashboard:containerAdded"), "success")
+                } else notify(t("dashboard:containerRemoved"), "success", t("dashboard:displayedItemsKept"))
             } else {
                 setPending({ ...operation, reviewed: true, message: operation.kind === "add"
                     ? t("dashboard:addUnverified")
@@ -356,7 +359,7 @@ export function useDashboardEditor(session, snapshot, width) {
         }
     }
 
-    function membership(kind, input) {
+    function membership(kind, input, viewport) {
         if (!draft || pending || (kind === "add" && draft.base.items.length >= MAX_CONTAINERS_PER_USER)) return
         return run(async signal => {
             const operation = { kind, id: kind === "remove" ? input : undefined }
@@ -366,7 +369,7 @@ export function useDashboardEditor(session, snapshot, width) {
                         point, previewAt(point, measuredWidths.current[point] ?? DEFAULT_GRID_WIDTH[point]).items,
                     ]))
                     const { layout, blocked } = initialDashboardLayout(input.view, draft.base.items,
-                        visibleDrafts, measuredWidths.current)
+                        visibleDrafts, measuredWidths.current, viewport)
                     if (blocked) {
                         notify(t("dashboard:noSpace", { breakpoint: t(`dashboard:breakpoint_${blocked}`) }), "error")
                         return
@@ -498,7 +501,7 @@ export function useDashboardEditor(session, snapshot, width) {
     }
 
     return {
-        editing, items, preview, breakpoint, working, dirty, partial, conflicts, pending, invalidTitle,
+        editing, items, preview, breakpoint, working, dirty, partial, conflicts, pending, invalidTitle, addedContainerId,
         titleFor: item => titles[item.id]?.value ?? item.title,
         changeTitle,
         start: () => {
@@ -521,6 +524,6 @@ export function useDashboardEditor(session, snapshot, width) {
         }),
         acknowledgeReview: () => { if (pending?.reviewed && !locked.current) setPending(null) },
         rejectPlacement: () => notify(t("dashboard:invalidPosition"), "warning"),
-        save, add: data => membership("add", data), remove: id => membership("remove", id), settings,
+        save, add: (data, viewport) => membership("add", data, viewport), remove: id => membership("remove", id), settings,
     }
 }

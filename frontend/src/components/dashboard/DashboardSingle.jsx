@@ -125,7 +125,7 @@ export function DashboardSingle({ item, compact, actions, editing, disabled, onS
                 </div>
             )}
             {summaryError && (
-                <Button type="button" size="icon-xs" variant="secondary" data-single-summary-retry className="absolute right-1 bottom-1"
+                <Button type="button" size="icon-xs" variant="overlay" data-single-summary-retry className="absolute right-1 bottom-1"
                     aria-label={t("dashboard:retrySummary")} disabled={summary.isFetching}
                     onClick={() => summary.refetch({ cancelRefetch: false })}>
                     <RotateCw aria-hidden="true" />

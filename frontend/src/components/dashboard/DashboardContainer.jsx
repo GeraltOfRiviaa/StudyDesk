@@ -60,20 +60,21 @@ export function DashboardContainer({ item, breakpoint, editing, disabled, grip, 
     const actions = (
         <div className="flex shrink-0 items-center gap-1">
             {editing && (
-                <Button type="button" size="icon-sm" variant={single ? "default" : "outline"} aria-label={t("dashboard:moveResize", { title: item.title })}
+                <Button type="button" size="icon-sm" variant={single ? "overlay-primary" : "outline"} aria-label={t("dashboard:moveResize", { title: item.title })}
                     title={t("dashboard:dragInstructions")}
                     data-dashboard-grip disabled={disabled} {...grip}>
                     <GripVertical aria-hidden="true" />
                 </Button>
             )}
             {single && !editing && (
-                <Button type="button" size="icon-sm" variant="outline" aria-label={t("dashboard:settingsFor", { title: item.title })}
+                <Button type="button" size="icon-sm" variant="overlay" aria-label={t("dashboard:settingsFor", { title: item.title })}
                     disabled={disabled} onClick={onSettings}>
                     <Settings variant="secondary" aria-hidden="true" />
                 </Button>
             )}
             {editing && (
-                <Button type="button" size="icon-sm" variant={single ? "default" : "destructive"} aria-label={t("dashboard:removeNamed", { title: item.title })}
+                <Button type="button" size="icon-sm" variant={single ? "overlay-destructive" : "destructive"}
+                    aria-label={t("dashboard:removeNamed", { title: item.title })}
                     disabled={disabled} onClick={onRemove}>
                     <Trash2 aria-hidden="true" />
                 </Button>
