@@ -1,9 +1,11 @@
+import { useTranslation } from "react-i18next"
 import { useMemo, useState } from "react"
 import { Questionnaire } from "@shadcn/react/questionnaire"
 import { Button } from "@/components/ui/button"
 
 function TestProgress() {
-    return <Questionnaire.Progress aria-label="Question progress" render={(props, { current, total }) => {
+    const { t } = useTranslation()
+    return <Questionnaire.Progress aria-label={t("forms:questionProgress")} render={(props, { current, total }) => {
         const segments = Math.min(total, 8)
         const position = total ? (current / total) * segments : 0
         return (
@@ -17,13 +19,14 @@ function TestProgress() {
                         </span>
                     })}
                 </div>
-                <p className="text-sm font-medium text-muted-foreground">Question {current} of {total}</p>
+                <p className="text-sm font-medium text-muted-foreground">{t("forms:questionOf", { position: current, total })}</p>
             </div>
         )
     }} />
 }
 
 export function TestQuestionnaire({ questions, selections, select, onSubmit }) {
+    const { t } = useTranslation()
     const [active, setActive] = useState(String(questions[0].id))
     const items = useMemo(() => questions.map(question => ({ name: String(question.id), required: false })), [questions])
     const current = questions.find(question => String(question.id) === active)
@@ -42,15 +45,15 @@ export function TestQuestionnaire({ questions, selections, select, onSubmit }) {
                     <TestQuestion key={question.id} question={question} selected={selections[question.id] ?? []} select={select} />
                 ))}
                 <div className="grid grid-cols-2 items-center gap-2">
-                    {first ? <Button type="button" variant="outline" className="justify-self-start" disabled>Previous</Button>
-                        : <Questionnaire.Previous render={<Button variant="outline" className="justify-self-start" />}>Previous</Questionnaire.Previous>}
+                    {first ? <Button type="button" variant="outline" className="justify-self-start" disabled>{t("forms:previous")}</Button>
+                        : <Questionnaire.Previous render={<Button variant="outline" className="justify-self-start" />}>{t("forms:previous")}</Questionnaire.Previous>}
                     {/* Questionnaire uses Skip to advance an optional unanswered item. */}
                     {last ? <Button type="button" className="col-start-2 justify-self-end" disabled={!hasAnswer} onClick={onSubmit}>
-                        {hasAnswer ? "Submit" : "Next"}
+                        {hasAnswer ? t("forms:submit") : t("forms:next")}
                     </Button>
                         : hasAnswer
-                            ? <Questionnaire.Next render={<Button className="col-start-2 justify-self-end" />}>Next</Questionnaire.Next>
-                            : <Questionnaire.Skip render={<Button className="col-start-2 justify-self-end" />}>Next</Questionnaire.Skip>}
+                            ? <Questionnaire.Next render={<Button className="col-start-2 justify-self-end" />}>{t("forms:next")}</Questionnaire.Next>
+                            : <Questionnaire.Skip render={<Button className="col-start-2 justify-self-end" />}>{t("forms:next")}</Questionnaire.Skip>}
                 </div>
             </div>
         </Questionnaire.Root>
@@ -58,6 +61,7 @@ export function TestQuestionnaire({ questions, selections, select, onSubmit }) {
 }
 
 function TestQuestion({ question, selected, select }) {
+    const { t } = useTranslation()
     const multiple = question.input_type === "multiple_choice"
     const titleId = `test-question-${question.id}`
     return (
@@ -68,11 +72,11 @@ function TestQuestion({ question, selected, select }) {
                         {question.title}
                     </span>
                     <Button type="button" variant="outline" size="sm" disabled={!selected.length}
-                        onClick={() => select(question.id, null)}>Clear answer</Button>
+                        onClick={() => select(question.id, null)}>{t("forms:clearAnswer")}</Button>
                 </span>
             </Questionnaire.Title>
             <Questionnaire.Description className="text-sm text-muted-foreground">
-                {multiple ? "Select all that apply." : "Select one answer."}
+                {multiple ? t("forms:selectAllPrompt") : t("forms:selectOnePrompt")}
             </Questionnaire.Description>
             <Questionnaire.Choices className="grid gap-2">
                 {question.options.map(option => (

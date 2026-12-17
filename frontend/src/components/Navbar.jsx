@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { AvatarWithBadge } from "@/components/ui/avatar-with-badge"
 import { Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,7 @@ const createItems = [ITEM_TYPES.note, ITEM_TYPES.form, ITEM_TYPES.file, ITEM_TYP
     .filter(({ canCreate }) => canCreate)
 
 function Navbar({ canLogout }) {
+    const { t } = useTranslation()
     const { user, loading, session, logout } = useUser()
     const { openItem } = useItemModal()
     const openCreate = type => openItem(type, null, "create")
@@ -31,7 +33,7 @@ function Navbar({ canLogout }) {
             if (await canLogout?.() === false || session.signal.aborted) return
             await logout(session)
         } catch {
-            if (!session.signal.aborted) toast.add({ title: "Could not confirm logout. Try again.", type: "error" })
+            if (!session.signal.aborted) toast.add({ title: t("shared:logoutFailed"), type: "error" })
         }
     }
 
@@ -55,29 +57,29 @@ function Navbar({ canLogout }) {
 
             {/* Mobile menu (hidden on md+) */}
             <div className="flex flex-row gap-2.5 items-center lg:hidden">
-                {!loading ? <p className="max-w-30 truncate">Hello {user_username}!</p> : <Spinner />}
+                {!loading ? <p className="max-w-30 truncate">{t("shared:createdByUser", { name: user_username })}</p> : <Spinner />}
                 <AppearanceControls />
                 <DropdownMenu>
-                    <DropdownMenuTrigger render={<Button type="button" variant="default" size="sm" className="px-2" aria-label="Navigation menu">
+                    <DropdownMenuTrigger render={<Button type="button" variant="default" size="sm" className="px-2" aria-label={t("shared:navigationMenu")}>
                         <Menu aria-hidden="true" />
                     </Button>} />
                     <DropdownMenuContent>
                         <DropdownMenuGroup>
-                            <DropdownMenuLabel>Create</DropdownMenuLabel>
-                            {createItems.map(({ type, label }) => (
-                                <DropdownMenuItem key={type} onClick={() => openCreate(type)}>{label}</DropdownMenuItem>
+                            <DropdownMenuLabel>{t("shared:create")}</DropdownMenuLabel>
+                            {createItems.map(({ type }) => (
+                                <DropdownMenuItem key={type} onClick={() => openCreate(type)}>{t(`shared:${type}`)}</DropdownMenuItem>
                             ))}
                         </DropdownMenuGroup>
                         <DropdownMenuSeparator />
                         <DropdownMenuGroup>
                             <DropdownMenuItem render={<Link to="/library" />}>
-                                Library
+                                {t("shared:library")}
                             </DropdownMenuItem>
                             <DropdownMenuItem render={<Link to="/settings" />}>
-                                Settings
+                                {t("shared:settings")}
                             </DropdownMenuItem>
                             <DropdownMenuItem className="text-destructive" onClick={handleLogout}>
-                                Logout
+                                {t("shared:logout")}
                             </DropdownMenuItem>
                         </DropdownMenuGroup>
                     </DropdownMenuContent>
@@ -86,34 +88,34 @@ function Navbar({ canLogout }) {
 
             {/* Desktop nav buttons (hidden on mobile) */}
             <div className="flex-row gap-2.5 items-center hidden lg:flex shrink-0 whitespace-nowrap">
-                {createItems.map(({ type, label }) => (
+                {createItems.map(({ type }) => (
                     <Button key={type} type="button" variant="ghost" size="lg" className="font-semibold"
                         onClick={() => openCreate(type)}>
-                        {label}
+                        {t(`shared:${type}`)}
                     </Button>
                 ))}
                 <Button variant="ghost" size="lg" className="font-semibold" render={<button type="button" ></button>}>
                     <Link to="/library">
-                        Library
+                        {t("shared:library")}
                     </Link>
                 </Button>
                 <Button variant="ghost" size="lg" className="font-semibold" render={<button type="button"></button>}>
                     <Link to="/settings">
-                        Settings
+                        {t("shared:settings")}
                     </Link>
                 </Button>
             </div>
 
             {/* Desktop right: username + avatar (hidden on mobile) */}
             <div className="hidden lg:flex min-w-0 flex-row gap-2.5 items-center justify-end">
-                {!loading ? <p className="max-w-60 truncate">Hello {user_username}!</p> : <Spinner />}
+                {!loading ? <p className="max-w-60 truncate">{t("shared:createdByUser", { name: user_username })}</p> : <Spinner />}
                 <AppearanceControls />
                 <DropdownMenu>
-                    <DropdownMenuTrigger render={<Button variant="ghost" size="icon" type="button"><AvatarWithBadge username={user_username}></AvatarWithBadge></Button>} />
+                    <DropdownMenuTrigger render={<Button variant="ghost" size="icon" type="button" aria-label={t("shared:accountMenu")}><AvatarWithBadge username={user_username}></AvatarWithBadge></Button>} />
                     <DropdownMenuContent className="w-32">
                         <DropdownMenuGroup>
                             <DropdownMenuItem className="text-destructive" onClick={handleLogout}>
-                                Logout
+                                {t("shared:logout")}
                             </DropdownMenuItem>
                         </DropdownMenuGroup>
                     </DropdownMenuContent>

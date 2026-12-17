@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -13,12 +14,13 @@ import { authRateLimitMessage } from "@/api/accountApi"
 import { useUser } from "@/context/AuthContext"
 
 const FIELDS = [
-    { name: "oldPassword", label: "Current password", autoComplete: "current-password" },
-    { name: "newPassword", label: "New password", autoComplete: "new-password" },
-    { name: "confirmPassword", label: "Confirm password", autoComplete: "new-password" },
+    { name: "oldPassword", label: "auth:currentPassword", autoComplete: "current-password" },
+    { name: "newPassword", label: "auth:newPassword", autoComplete: "new-password" },
+    { name: "confirmPassword", label: "auth:confirmPassword", autoComplete: "new-password" },
 ]
 
 function ChangePassword() {
+    const { t } = useTranslation()
     const navigate = useNavigate()
     const { session } = useUser()
     const [showPassword, setShowPassword] = useState(false)
@@ -38,13 +40,13 @@ function ChangePassword() {
                 signal: session.signal,
             })
             if (session.signal.aborted) return
-            toast.add({ title: "Password changed", type: "success" })
+            toast.add({ title: t("auth:passwordChanged"), type: "success" })
             navigate("/settings")
         } catch (err) {
             const description = authRateLimitMessage(err) ?? await apiErrorMessage(err)
             if (session.signal.aborted) return
             toast.add({
-                title: "Could not change the password",
+                title: t("auth:passwordChangeFailed"),
                 description,
                 type: "error",
             })
@@ -63,7 +65,7 @@ function ChangePassword() {
                     control={form.control}
                     render={({ field, fieldState }) => (
                         <div className="flex flex-col my-2 gap-3 justify-between">
-                            <p className="font-semibold text-xl">{label}</p>
+                            <p className="font-semibold text-xl">{t(label)}</p>
                             <InputGroup>
                                 <InputGroupInput
                                     {...field}
@@ -77,13 +79,14 @@ function ChangePassword() {
                                     variant="ghost"
                                     size="sm"
                                     className="absolute right-0 h-full px-3"
-                                    onClick={() => setShowPassword(!showPassword)}
+                                    aria-label={t(showPassword ? "auth:hidePassword" : "auth:showPassword")}
+                                        onClick={() => setShowPassword(!showPassword)}
                                 >
                                     {showPassword ? <EyeOffIcon className="h-4 w-4" /> : <EyeIcon className="h-4 w-4" />}
                                 </Button>
                             </InputGroup>
                             {fieldState.invalid && (
-                                <p className="text-sm text-destructive">{fieldState.error?.message}</p>
+                                <p className="text-sm text-destructive">{fieldState.error?.message && t(fieldState.error.message)}</p>
                             )}
                         </div>
                     )}
@@ -91,9 +94,9 @@ function ChangePassword() {
             ))}
 
             <div className="flex flex-row justify-between mt-4">
-                <Button type="submit" variant="default" size="sm" className="rounded-md">Save</Button>
+                <Button type="submit" variant="default" size="sm" className="rounded-md">{t("shared:save")}</Button>
                 <Button type="button" variant="outline" size="sm" className="rounded-md" onClick={() => navigate("/settings")}>
-                    Cancel
+                    {t("shared:cancel")}
                 </Button>
             </div>
         </form>

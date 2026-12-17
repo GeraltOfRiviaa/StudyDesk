@@ -1,3 +1,4 @@
+import i18n from "../i18n/index.js"
 import { api } from "@/api/client"
 import { formatApiError, readApiError } from "@/api/errors"
 import { deleteItem } from "@/api/deleteItem"
@@ -14,12 +15,17 @@ export function bulkErrorDescription(error, targetCount, countField, label) {
     const completed = error.completedItems?.length ?? 0
     const confirmed = error[countField]
     if (!completed && confirmed === undefined) return error.message
-    const countLabel = confirmed === 1 ? label.slice(0, -1) : label
-    return `${error.message} ${completed} of ${targetCount} targets completed. ${confirmed ?? 0} ${countLabel} confirmed.`
+    const confirmationKey = {
+        modifications: "confirmedModifications", "link removals": "confirmedLinkRemovals", deletions: "confirmedDeletions",
+    }[label] ?? "confirmedDeletions"
+    return i18n.t("library:bulkProgress", {
+        message: error.message, completed, total: targetCount,
+        confirmed: i18n.t(`library:${confirmationKey}`, { count: confirmed ?? 0 }),
+    })
 }
 
 async function postBatches(path, items, tags, signal) {
-    if (!items.length) throw new Error("Select at least one item.")
+    if (!items.length) throw new Error(i18n.t("library:bulkSelectItem"))
 
     const completedItems = []
     let matched = 0
@@ -51,7 +57,7 @@ async function postBatches(path, items, tags, signal) {
                 : []
             const acknowledgedKeys = new Set(acknowledged.map(bulkTargetKey))
             completedItems.push(...batch.filter(item => acknowledgedKeys.has(bulkTargetKey(item))))
-            throw Object.assign(new Error(message ?? "Try again later.", { cause }), {
+            throw Object.assign(new Error(message ?? i18n.t("library:bulkRetryLater"), { cause }), {
                 completedItems,
                 matched: matched + (detail?.matched ?? 0),
                 modified: modified + (detail?.modified ?? 0),
@@ -65,7 +71,7 @@ async function postBatches(path, items, tags, signal) {
 
 export async function bulkSetTags({ items, tags, signal }) {
     if (!tags.length || tags.length > MAX_BULK_TAGS) {
-        throw new Error(`Select between 1 and ${MAX_BULK_TAGS} tags.`)
+        throw new Error(i18n.t("library:bulkTagRange", { limit: MAX_BULK_TAGS }))
     }
 
     return postBatches("/bulk/tags/add", items, tags, signal)
@@ -103,7 +109,7 @@ export async function bulkDeleteTags(items, { signal } = {}) {
     })
 
     if (completedItems.length < items.length) {
-        throw Object.assign(new Error("Some tags could not be removed. Refresh and retry the remaining tags."), {
+        throw Object.assign(new Error(i18n.t("library:bulkTagDeletePartial")), {
             completedItems, deleted,
         })
     }

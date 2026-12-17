@@ -1,17 +1,19 @@
+import { useTranslation } from "react-i18next"
 import { useEffect, useRef, useState } from "react"
 import { downloadFileToBrowser, fileContentFailure, readFilePreview } from "@/lib/fileContent"
 import { replaceFilePreview } from "@/lib/fileSelection"
 import { toast } from "@/lib/toast"
 
 export const fileContentMessages = {
-    unavailable: "The file content is missing or corrupted.",
-    temporary: "File content is temporarily unavailable.",
-    session: "Your session could not be verified. Sign in again to access this file.",
-    access: "You do not have access to this file content.",
-    missing: "This file is no longer available.",
+    unavailable: "files:contentUnavailable",
+    temporary: "files:contentTemporary",
+    session: "files:contentSession",
+    access: "files:contentAccess",
+    missing: "files:contentMissing",
 }
 
 export function useFileContent(file, signal) {
+    const { t } = useTranslation()
     const { id, mime_type: mimeType } = file
     const [preview, setPreview] = useState({ status: "loading" })
     const [attempt, setAttempt] = useState(0)
@@ -60,7 +62,7 @@ export function useFileContent(file, signal) {
             const status = await fileContentFailure(error)
             if (signal.aborted) return
             if (status !== "temporary") setPreview({ status })
-            toast.add({ title: "Could not download file", description: fileContentMessages[status], type: "error" })
+            toast.add({ title: t("files:downloadFailed"), description: t(fileContentMessages[status]), type: "error" })
         } finally {
             downloadPending.current = false
             if (!signal.aborted) setDownloading(false)

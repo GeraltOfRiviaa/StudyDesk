@@ -1,6 +1,7 @@
+import i18n from "../i18n/index.js"
 export const MAX_FILTER_TAGS = 100
 export const MAX_CONTAINER_TEXT = 150
-export const VIEW_LABELS = { table: "Table", catalog: "Catalog", single: "Single", calendar: "Calendar" }
+export const VIEW_LABELS = { table: "dashboard:view_table", catalog: "dashboard:view_catalog", single: "dashboard:view_single", calendar: "dashboard:view_calendar" }
 
 export function isListingView(view) {
     return view === "table" || view === "catalog"
@@ -87,7 +88,7 @@ export function dashboardFilterControls(item, drafts, working) {
         })),
         save: () => drafts.save(item, unresolved),
         cancel: () => {
-            if (!unresolved || window.confirm("The settings update could still take effect. Close the draft?")) {
+            if (!unresolved || window.confirm(i18n.t("dashboard:closeUncertainDraft"))) {
                 drafts.cancel(item.id)
             }
         },

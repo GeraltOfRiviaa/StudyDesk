@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { memo, useRef, useState } from "react"
 import { ArrowDown, ArrowUp, GripVertical, Plus, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -6,6 +7,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { changeQuestionType, MAX_OPTIONS, QUESTION_TYPES, reorderTarget } from "@/lib/questionBuilder"
 
 function ReorderControls({ scope, id, index, count, label, move, disabled }) {
+    const { t } = useTranslation()
     return (
         <div className="flex items-center gap-0.5">
             <span aria-hidden="true" className="hidden cursor-grab text-muted-foreground sm:inline-flex"
@@ -17,9 +19,9 @@ function ReorderControls({ scope, id, index, count, label, move, disabled }) {
                 }}>
                 <GripVertical className="size-4" />
             </span>
-            <Button type="button" variant="ghost" size="icon-sm" aria-label={`Move ${label} up`}
+            <Button type="button" variant="ghost" size="icon-sm" aria-label={t("forms:moveUp", { label })}
                 disabled={disabled || index === 0} onClick={() => move(id, index - 1)}><ArrowUp /></Button>
-            <Button type="button" variant="ghost" size="icon-sm" aria-label={`Move ${label} down`}
+            <Button type="button" variant="ghost" size="icon-sm" aria-label={t("forms:moveDown", { label })}
                 disabled={disabled || index === count - 1} onClick={() => move(id, index + 1)}><ArrowDown /></Button>
         </div>
     )
@@ -28,6 +30,7 @@ function ReorderControls({ scope, id, index, count, label, move, disabled }) {
 export const QuestionEditor = memo(function QuestionEditor({
     question, position, total, update, addOption, moveOption, moveQuestion, removeQuestion, disabled, error,
 }) {
+    const { t } = useTranslation()
     const { id, title, input_type: type, options, correct_options: correct } = question
     const trueFalse = type === "true_false"
     const multiple = type === "multiple_choice"
@@ -65,36 +68,36 @@ export const QuestionEditor = memo(function QuestionEditor({
     return (
         <fieldset disabled={disabled} aria-labelledby={headingId} className="min-w-0 space-y-4 rounded-md border bg-card p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 id={headingId} className="text-sm font-medium text-muted-foreground">Question {position} of {total}</h2>
+                <h2 id={headingId} className="text-sm font-medium text-muted-foreground">{t("forms:questionOf", { position, total })}</h2>
                 <div className="ml-auto flex items-center gap-1">
                     <ReorderControls scope="question" id={id} index={position - 1} count={total}
-                        label={`question ${position}`} move={moveQuestion} disabled={disabled} />
+                        label={t("forms:questionPosition", { position })} move={moveQuestion} disabled={disabled} />
                     <Button type="button" variant="outline" size="icon-sm" disabled={disabled}
-                        aria-label={`Remove question ${position}`} onClick={() => removeQuestion(id)}><X /></Button>
+                        aria-label={t("forms:removeQuestion", { position })} onClick={() => removeQuestion(id)}><X /></Button>
                 </div>
             </div>
             {error && <p id={errorId} role="alert" className="text-sm text-destructive">{error.message}</p>}
             <label className="grid gap-1.5 text-sm font-medium">
-                Question title
-                <Input placeholder="Question" value={title} onChange={event => update({ ...question, title: event.target.value })} {...fieldError("title")} />
+                {t("forms:questionTitle")}
+                <Input placeholder={t("forms:question")} value={title} onChange={event => update({ ...question, title: event.target.value })} {...fieldError("title")} />
             </label>
             <div className="space-y-1.5">
                 <label className="grid gap-1.5 text-sm font-medium">
-                    Question type
+                    {t("forms:questionType")}
                     <select className="h-8 w-full rounded-md border border-input bg-background px-2 text-sm sm:w-56"
                         value={type} onChange={event => update(changeQuestionType(question, event.target.value))}
                         aria-describedby={options.length > 2 ? typeHintId : undefined} {...fieldError("type")}>
                         {Object.entries(QUESTION_TYPES).map(([value, name]) => (
-                            <option key={value} value={value} disabled={value === "true_false" && options.length !== 2}>{name}</option>
+                            <option key={value} value={value} disabled={value === "true_false" && options.length !== 2}>{t(name)}</option>
                         ))}
                     </select>
                 </label>
                 {options.length > 2 && <p id={typeHintId} className="text-sm text-muted-foreground">
-                    Remove options until two remain to switch to True / false.
+                    {t("forms:trueFalseLimit")}
                 </p>}
             </div>
             <fieldset className="min-w-0 space-y-3" {...fieldError("correct")}>
-                <legend className="pb-2 text-sm font-medium">{multiple ? "Select all correct answers" : "Select one correct answer"}</legend>
+                <legend className="pb-2 text-sm font-medium">{multiple ? t("forms:selectAllCorrect") : t("forms:selectOneCorrect")}</legend>
                 {options.map((option, index) => {
                     const number = index + 1
                     const selected = correct.includes(option.id)
@@ -105,14 +108,14 @@ export const QuestionEditor = memo(function QuestionEditor({
                             {...reorderTarget(scope, index, move, disabled)}>
                             <input type={multiple ? "checkbox" : "radio"} name={`correct-${id}`}
                                 className="size-4 accent-primary" checked={selected}
-                                aria-label={`Option ${number} is correct`}
+                                aria-label={t("forms:optionCorrect", { position: number })}
                                 onChange={event => selectCorrect(option.id, event.target.checked)} />
                             <div className="min-w-0 space-y-1.5">
-                                <Input aria-label={`Answer ${number}`} placeholder="Answer" value={option.answer}
+                                <Input aria-label={t("forms:answerPosition", { position: number })} placeholder={t("forms:answer")} value={option.answer}
                                     onChange={event => updateOption(option.id, { answer: event.target.value })}
                                     {...fieldError("answer", option.id)} />
-                                {showDescription ? <Textarea aria-label={`Answer ${number} description (optional)`}
-                                    placeholder="Description" value={option.description ?? ""} rows={2}
+                                {showDescription ? <Textarea aria-label={t("forms:answerDescription", { position: number })}
+                                    placeholder={t("forms:description")} value={option.description ?? ""} rows={2}
                                     ref={node => {
                                         if (node && focusDescription.current === option.id) {
                                             focusDescription.current = null
@@ -122,15 +125,15 @@ export const QuestionEditor = memo(function QuestionEditor({
                                     onChange={event => updateOption(option.id, { description: event.target.value })}
                                     {...fieldError("description", option.id)} />
                                     : <Button type="button" variant="ghost" size="xs" className="h-auto min-h-6 max-w-full justify-start whitespace-normal text-left text-muted-foreground"
-                                        aria-label={`Add a description for answer ${number}`} onClick={() => openDescription(option.id)}>
-                                        <Plus /> Add a description
+                                        aria-label={t("forms:addAnswerDescription", { position: number })} onClick={() => openDescription(option.id)}>
+                                        <Plus /> {t("forms:addDescription")}
                                     </Button>}
                             </div>
                             <div className="flex flex-col items-center sm:flex-row">
                                 <ReorderControls scope={scope} id={option.id} index={index} count={options.length}
-                                    label={`option ${number}`} move={move} disabled={disabled} />
+                                    label={t("forms:optionPosition", { position: number })} move={move} disabled={disabled} />
                                 {!trueFalse && <Button type="button" variant="outline" size="icon-sm"
-                                    aria-label={`Remove option ${number}`} disabled={options.length <= 2}
+                                    aria-label={t("forms:removeOption", { position: number })} disabled={options.length <= 2}
                                     onClick={() => removeOption(option.id)}><X /></Button>}
                             </div>
                         </div>
@@ -138,7 +141,7 @@ export const QuestionEditor = memo(function QuestionEditor({
                 })}
             </fieldset>
             {!trueFalse && <Button type="button" variant="outline" className="w-full" disabled={options.length >= MAX_OPTIONS} onClick={() => addOption(id)}>
-                <Plus /> Add option
+                <Plus /> {t("forms:addOption")}
             </Button>}
         </fieldset>
     )

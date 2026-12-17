@@ -1,3 +1,5 @@
+import { formatDate } from "@/i18n/regional"
+import { useTranslation } from "react-i18next"
 import { useCallback, useId, useState } from "react"
 import { RotateCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -12,22 +14,23 @@ import { getContrastColor } from "@/utils/colors"
 const graphemes = new Intl.Segmenter()
 
 function SingleSummary({ type, detail, summary, occurrenceExpired, id }) {
+    const { t } = useTranslation()
     let content
     if (type === "note") content = typeof detail.description === "string" && detail.description.trim()
     if (type === "file") content = `${fileFormat(detail.mime_type)} · ${formatFileSize(detail.size)}`
     if (type === "form") {
-        content = summary.isError ? "Could not load result" :
-            summary.data === undefined ? "Checking results…" : summary.data === null ? "Not taken yet" :
-                `Latest result ${formatResultScore(summary.data.score)}`
+        content = summary.isError ? t("dashboard:loadResultFailed") :
+            summary.data === undefined ? t("dashboard:checkingResults") : summary.data === null ? t("dashboard:notTaken") :
+                t("dashboard:latestResult", { score: formatResultScore(summary.data.score) })
     }
     if (type === "event") {
         const next = summary.data
-        if (summary.isError) content = "Could not load next occurrence"
-        else if (next === null) content = "No upcoming occurrence"
-        else if (!next || occurrenceExpired) content = "Checking next occurrence…"
+        if (summary.isError) content = t("dashboard:loadOccurrenceFailed")
+        else if (next === null) content = t("dashboard:noUpcomingOccurrence")
+        else if (!next || occurrenceExpired) content = t("dashboard:checkingOccurrence")
         else {
             const options = { timeZone: next.timezone, dateStyle: "medium", timeStyle: "short" }
-            const date = new Intl.DateTimeFormat(undefined, options).format(new Date(next.start_time))
+            const date = formatDate(next.start_time, options)
             content = <time dateTime={next.start_time} title={next.timezone}>{date}</time>
         }
     }
@@ -35,6 +38,7 @@ function SingleSummary({ type, detail, summary, occurrenceExpired, id }) {
 }
 
 export function DashboardSingle({ item, compact, actions, editing, disabled, onSettings }) {
+    const { t } = useTranslation()
     const [fitsSummary, setFitsSummary] = useState(false)
     const expanded = !compact && fitsSummary
     const measure = useCallback(node => {
@@ -47,7 +51,7 @@ export function DashboardSingle({ item, compact, actions, editing, disabled, onS
         return () => observer.disconnect()
     }, [])
     const { type, item_id: id, title } = item
-    const { Icon, label } = ITEM_TYPES[type]
+    const { Icon } = ITEM_TYPES[type]
     const { openItem } = useItemModal()
     const { detail, summary, occurrenceExpired, missing, color } = useDashboardSingle(item, expanded)
     const descriptionId = useId()
@@ -72,7 +76,7 @@ export function DashboardSingle({ item, compact, actions, editing, disabled, onS
             className="@container/single-tile relative h-full overflow-hidden rounded-xl border bg-card text-card-foreground">
             <header data-single-actions className="absolute top-1 right-1 z-10">{actions}</header>
             {data ? (
-                <button type="button" data-single-open aria-label={`Open ${label.toLowerCase()} ${data.title}`}
+                <button type="button" data-single-open aria-label={t("dashboard:openNamed", { type: t(`shared:object_${item.type}`), title: data.title })}
                     aria-describedby={expanded ? descriptionId : undefined} disabled={disabled}
                     className={`flex size-full min-w-0 cursor-pointer flex-col justify-center gap-1 px-3 py-2 text-left
                         focus-visible:outline-2 focus-visible:outline-offset-[-3px] motion-safe:transition-[background-color,box-shadow]
@@ -102,27 +106,27 @@ export function DashboardSingle({ item, compact, actions, editing, disabled, onS
             ) : (
                 <div className="flex size-full min-w-0 flex-col items-center justify-end gap-0.5 px-1 pb-1 text-center text-xs">
                     {loading ? (
-                        <Spinner aria-label={`Loading ${label.toLowerCase()}`} className="mb-2" />
+                        <Spinner aria-label={t("shared:itemLoading", { item: t(`shared:object_${item.type}`) })} className="mb-2" />
                     ) : selected ? (
                         <>
-                            <span role="alert">Could not load item</span>
+                            <span role="alert">{t("dashboard:loadItemFailed")}</span>
                             <Button type="button" size="xs" variant="outline" disabled={detail.isFetching}
-                                onClick={() => detail.refetch({ cancelRefetch: false })}>Retry</Button>
+                                onClick={() => detail.refetch({ cancelRefetch: false })}>{t("shared:retry")}</Button>
                         </>
                     ) : (
                         <>
                             <span className="max-w-full truncate text-muted-foreground" title={title}>
-                                {missing ? "Item unavailable" : title}
+                                {missing ? t("dashboard:itemUnavailable") : title}
                             </span>
                             <Button type="button" size="xs" variant="ghost" disabled={disabled}
-                                aria-label={`Select an item for ${title}`} onClick={onSettings}>Select an item</Button>
+                                aria-label={t("dashboard:selectFor", { title })} onClick={onSettings}>{t("dashboard:selectItem")}</Button>
                         </>
                     )}
                 </div>
             )}
             {summaryError && (
                 <Button type="button" size="icon-xs" variant="secondary" data-single-summary-retry className="absolute right-1 bottom-1"
-                    aria-label="Retry item summary" disabled={summary.isFetching}
+                    aria-label={t("dashboard:retrySummary")} disabled={summary.isFetching}
                     onClick={() => summary.refetch({ cancelRefetch: false })}>
                     <RotateCw aria-hidden="true" />
                 </Button>

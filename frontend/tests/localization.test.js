@@ -27,6 +27,27 @@ test("English and Czech provide the same feature files and translation keys", as
     }
 })
 
+test("literal translation references resolve in both catalogs", async () => {
+    const source = new URL("../src/", import.meta.url)
+    const entries = await readdir(source, { recursive: true })
+    const files = entries.filter(entry => /\.(js|jsx)$/.test(entry))
+    for (const file of files) {
+        const code = await readFile(new URL(file.replaceAll("\\", "/"), source), "utf8")
+        for (const [, key] of code.matchAll(/\bt\(["\']([a-z]+:[\w.]+)["\']/g)) {
+            for (const lng of ["en", "cs"]) {
+                assert.ok(i18n.exists(key, { lng, fallbackLng: false, count: 2 }), `${file}: ${lng} ${key}`)
+            }
+        }
+    }
+})
+
+test("Czech item and tag counts use the correct grammatical forms", () => {
+    const t = i18n.getFixedT("cs")
+    assert.equal(t("library:confirmDeleteItems", { count: 1 }), "Trvale smazat 1 vybranou položku?")
+    assert.equal(t("library:confirmDeleteItems", { count: 3 }), "Trvale smazat 3 vybrané položky?")
+    assert.equal(t("library:confirmDeleteTags", { count: 8 }), "Trvale smazat 8 vybraných štítků?")
+})
+
 test("first visit detects the browser locale and an explicit choice takes priority", () => {
     assert.equal(detectLanguage(undefined, "cs-CZ"), "cs")
     assert.equal(detectLanguage(undefined, "en-GB"), "en")

@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { useCallback, useLayoutEffect, useState } from "react"
 import { useBeforeUnload, useBlocker, useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom"
 import { Plus } from "lucide-react"
@@ -13,6 +14,7 @@ import { createQuestionIds, MAX_QUESTIONS, moveFormEntry, questionPayload, reord
 import { toast } from "@/lib/toast"
 
 function BuilderConfirmation({ title, description, cancel, action, confirm }) {
+    const { t } = useTranslation()
     return (
         <Dialog open onOpenChange={open => { if (!open) cancel() }}>
             <DialogContent showCloseButton={false}>
@@ -21,7 +23,7 @@ function BuilderConfirmation({ title, description, cancel, action, confirm }) {
                     <DialogDescription>{description}</DialogDescription>
                 </DialogHeader>
                 <DialogFooter>
-                    <Button type="button" variant="outline" onClick={cancel}>Cancel</Button>
+                    <Button type="button" variant="outline" onClick={cancel}>{t("shared:cancel")}</Button>
                     <Button type="button" variant="destructive" onClick={confirm}>{action}</Button>
                 </DialogFooter>
             </DialogContent>
@@ -30,6 +32,7 @@ function BuilderConfirmation({ title, description, cancel, action, confirm }) {
 }
 
 function useDraftNavigation(shouldWarn, working, signal) {
+    const { t } = useTranslation()
     const registerLogoutGuard = useOutletContext()
     // AuthProvider aborts the old session before redirecting. A private draft must never block that redirect.
     const blocker = useBlocker(({ currentLocation, nextLocation }) =>
@@ -40,12 +43,13 @@ function useDraftNavigation(shouldWarn, working, signal) {
         event.returnValue = true
     })
     useLayoutEffect(() => registerLogoutGuard(() =>
-        !working && (!shouldWarn || window.confirm("Discard unsaved questions and log out?"))
-    ), [registerLogoutGuard, shouldWarn, working])
+        !working && (!shouldWarn || window.confirm(t("forms:discardQuestionsLogout")))
+    ), [registerLogoutGuard, shouldWarn, working, t])
     return blocker
 }
 
 function BuilderEditor({ initialForm, session, signal }) {
+    const { t } = useTranslation()
     const location = useLocation()
     const navigate = useNavigate()
     const [base, setBase] = useState(initialForm)
@@ -127,7 +131,7 @@ function BuilderEditor({ initialForm, session, signal }) {
             case "loaded":
                 setReview(null)
                 replaceDraft(result.form)
-                toast.add({ title: result.kind === "loaded" ? "Questions reloaded" : "Questions saved", type: "success" })
+                toast.add({ title: result.kind === "loaded" ? t("forms:questionsReloaded") : t("forms:questionsSaved"), type: "success" })
                 break
             case "confirm":
                 setReview({ ...result, request })
@@ -135,29 +139,29 @@ function BuilderEditor({ initialForm, session, signal }) {
             case "cleanup":
                 replaceDraft(result.form)
                 setReview({ kind: "cleanup" })
-                setNotice("The saved questions match this draft. Finish cleanup to confirm all previous results and attempts were cleared.")
+                setNotice(t("forms:cleanupAdvice"))
                 break
             case "retry":
                 setReview(null)
-                setNotice("The saved questions are unchanged. Review your draft and save again when ready.")
+                setNotice(t("forms:unchangedAdvice"))
                 break
             case "stale":
                 setReview({ kind: "stale" })
-                setNotice("The form changed while you were editing. Load the latest questions before saving again.")
+                setNotice(t("forms:staleAdvice"))
                 break
             case "missing":
                 setReview({ kind: "missing" })
-                setNotice("This form is no longer available. Your draft is still open.")
+                setNotice(t("forms:missingWithDraft"))
                 break
             case "unknown":
                 setReview({ kind: "unknown", request })
-                setNotice("Could not verify the save. Check the saved questions before retrying.")
+                setNotice(t("forms:saveUnverified"))
                 break
             default:
                 // A definite failure on the no-op cleanup request still leaves cleanup unverified.
                 if (review?.kind !== "cleanup") setReview(null)
-                setNotice(result.message || "Could not save questions. Your draft is still open.")
-                toast.add({ title: "Could not save questions", type: "error" })
+                setNotice(result.message || t("forms:saveFailedDraft"))
+                toast.add({ title: t("forms:saveFailed"), type: "error" })
         }
     }
 
@@ -178,7 +182,7 @@ function BuilderEditor({ initialForm, session, signal }) {
         setReloadConfirm(false)
         const result = await reload()
         if (result?.form) showOutcome(result)
-        else if (result) setNotice("Could not load the latest questions. Your draft is still open.")
+        else if (result) setNotice(t("forms:reloadFailedDraft"))
     }
 
     function openTest() {
@@ -194,30 +198,30 @@ function BuilderEditor({ initialForm, session, signal }) {
                     <BackButton />
                 </div>
                 <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-                    <Button type="button" variant="outline" disabled={!canTakeTest} onClick={openTest}>Take test</Button>
+                    <Button type="button" variant="outline" disabled={!canTakeTest} onClick={openTest}>{t("forms:takeTest")}</Button>
                     <Button type="button" onClick={startSave} disabled={!dirty || working || !!review}>
-                        {working ? "Working…" : "Save questions"}
+                        {working ? t("forms:working") : t("forms:saveQuestions")}
                     </Button>
                 </div>
             </header>
             <div className="mx-auto w-full max-w-3xl space-y-6 p-2 sm:p-4">
                 <div className="space-y-1">
-                    <h1 className="text-xl font-semibold">Build questions</h1>
+                    <h1 className="text-xl font-semibold">{t("forms:buildQuestions")}</h1>
                     <p className="break-words text-base font-medium">{base.title}</p>
                     {base.description && <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{base.description}</p>}
                 </div>
                 {notice && <div className="space-y-2 rounded-md border bg-card p-3 text-sm">
                     <p role="status">{notice}</p>
                     {review?.kind === "stale" && <Button type="button" variant="outline" disabled={working}
-                        onClick={() => setReloadConfirm(true)}>Load latest questions</Button>}
+                        onClick={() => setReloadConfirm(true)}>{t("forms:loadLatest")}</Button>}
                     {review?.kind === "unknown" && <Button type="button" variant="outline" disabled={working}
-                        onClick={async () => showOutcome(await check(review.request, base), review.request)}>Check saved questions</Button>}
+                        onClick={async () => showOutcome(await check(review.request, base), review.request)}>{t("forms:checkSaved")}</Button>}
                     {review?.kind === "cleanup" && <Button type="button" variant="outline" disabled={working} onClick={startSave}>
-                        Finish cleanup
+                        {t("forms:finishCleanup")}
                     </Button>}
                 </div>}
                 {error && !error.questionId && <p role="alert" className="text-sm text-destructive">{error.message}</p>}
-                <ol className="space-y-6" aria-label="Questions">
+                <ol className="space-y-6" aria-label={t("forms:questions")}>
                     {questions.map((question, index) => (
                         <li key={question.id} id={`builder-question-${question.id}`} tabIndex={-1} className="scroll-mt-20"
                             {...reorderTarget("question", index, moveQuestion, frozen)}>
@@ -228,37 +232,38 @@ function BuilderEditor({ initialForm, session, signal }) {
                     ))}
                 </ol>
                 <div className="flex justify-center">
-                    <Button type="button" size="icon" variant="outline" aria-label="Add question" onClick={addQuestion}
+                    <Button type="button" size="icon" variant="outline" aria-label={t("forms:addQuestion")} onClick={addQuestion}
                         disabled={frozen || questions.length >= MAX_QUESTIONS}><Plus /></Button>
                 </div>
             </div>
             {blocker.state === "blocked" && !working && <BuilderConfirmation
-                title={shouldWarn ? "Discard unsaved questions?" : "Leave question builder?"}
-                description={shouldWarn ? "Your draft will be lost if you leave this page." : "The request has finished."}
-                action={shouldWarn ? "Discard and leave" : "Leave builder"}
+                title={shouldWarn ? t("forms:discardDraftQuestions") : t("forms:leaveBuilderConfirm")}
+                description={shouldWarn ? t("forms:draftLost") : t("forms:requestFinished")}
+                action={shouldWarn ? t("forms:discardAndLeave") : t("forms:leaveBuilder")}
                 cancel={blocker.reset} confirm={blocker.proceed} />}
             {blocker.state === "blocked" && working && <Dialog open onOpenChange={open => { if (!open) blocker.reset() }}>
                 <DialogContent>
                     <DialogHeader>
-                        <DialogTitle>Questions are being checked</DialogTitle>
-                        <DialogDescription>Stay on this page while the request finishes.</DialogDescription>
+                        <DialogTitle>{t("forms:questionsChecking")}</DialogTitle>
+                        <DialogDescription>{t("forms:stayDuringRequest")}</DialogDescription>
                     </DialogHeader>
-                    <DialogFooter><Button type="button" onClick={blocker.reset}>Stay here</Button></DialogFooter>
+                    <DialogFooter><Button type="button" onClick={blocker.reset}>{t("forms:stayHere")}</Button></DialogFooter>
                 </DialogContent>
             </Dialog>}
             {blocker.state !== "blocked" && review?.kind === "confirm" && !working && <BuilderConfirmation
-                title="Save and delete existing results?"
-                description={`Saving permanently deletes ${review.count} ${review.count === 1 ? "result" : "results"} and invalidates active attempts.`}
-                action="Save and delete results" cancel={() => setReview(null)}
+                title={t("forms:replaceQuestionsConfirm")}
+                description={t("forms:replaceResultsCount", { count: review.count })}
+                action={t("forms:saveAndDelete")} cancel={() => setReview(null)}
                 confirm={() => submit({ ...review.request, confirm: true })} />}
-            {blocker.state !== "blocked" && reloadConfirm && <BuilderConfirmation title="Load the latest questions?"
-                description="Loading replaces your current draft with the saved questions." action="Discard draft and reload"
+            {blocker.state !== "blocked" && reloadConfirm && <BuilderConfirmation title={t("forms:loadLatestConfirm")}
+                description={t("forms:reloadReplacesDraft")} action={t("forms:discardAndReload")}
                 cancel={() => setReloadConfirm(false)} confirm={reloadDraft} />}
         </section>
     )
 }
 
 function BuilderPage({ id, session }) {
+    const { t } = useTranslation()
     const [controller] = useState(() => new AbortController())
     const [signal] = useState(() => AbortSignal.any([controller.signal, session.signal]))
     useLayoutEffect(() => () => controller.abort(), [controller])
@@ -271,13 +276,13 @@ function BuilderPage({ id, session }) {
     return (
         <section className="space-y-4 p-4">
             <BackButton />
-            <h1 className="text-xl font-semibold">Build questions</h1>
-            {missing ? <p role="alert">This form is unavailable.</p> : detail.isError ? (
+            <h1 className="text-xl font-semibold">{t("forms:buildQuestions")}</h1>
+            {missing ? <p role="alert">{t("forms:formUnavailable")}</p> : detail.isError ? (
                 <div className="space-y-2">
-                    <p role="alert">Could not load the form.</p>
-                    <Button type="button" variant="outline" onClick={() => detail.refetch()}>Retry</Button>
+                    <p role="alert">{t("forms:loadFormFailed")}</p>
+                    <Button type="button" variant="outline" onClick={() => detail.refetch()}>{t("shared:retry")}</Button>
                 </div>
-            ) : <p role="status">Loading questions…</p>}
+            ) : <p role="status">{t("forms:loadingQuestions")}</p>}
         </section>
     )
 }

@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { Badge } from "@/components/ui/badge"
 import { TagBadge } from "@/components/tags/TagBadge"
 
@@ -5,6 +6,7 @@ const libraryTagClasses = ["block", "hidden md:block", "hidden lg:block"]
 const libraryOverflowClasses = ["md:hidden", "hidden md:flex lg:hidden", "hidden lg:flex"]
 
 export function ListingTagBadges({ tags, variant = "library" }) {
+    const { t } = useTranslation()
     const responsive = variant !== "library"
     return (
         <span className="flex min-w-0 items-center gap-1 overflow-hidden">
@@ -20,7 +22,7 @@ export function ListingTagBadges({ tags, variant = "library" }) {
                 <Badge key={count} variant="secondary"
                     data-table-overflow={variant === "table" ? count : undefined}
                     data-catalog-overflow={variant === "catalog" ? count : undefined}
-                    aria-label={responsive ? `${tags.length - count} more tags` : undefined}
+                    aria-label={responsive ? t("library:moreTags", { count: tags.length - count }) : undefined}
                     className={`shrink-0 ${responsive ? "" : libraryOverflowClasses[count - 1]}`}>
                     +{tags.length - count}
                 </Badge>

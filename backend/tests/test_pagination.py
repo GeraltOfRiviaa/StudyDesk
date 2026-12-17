@@ -114,6 +114,36 @@ class PaginationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
+    async def test_accent_insensitive_search_across_picker_and_library_routes(self):
+        composed = "Dějepis [třída]"
+        decomposed = "De\u030cjepis — pozna\u0301mky"
+        await self.db.notes.insert_many([
+            {"user_id": owner, "title": title, "tags": [], "created_at": NOW, "updated_at": NOW}
+            for owner, title in ((OWNER, composed), (OTHER, "Dějepis cizí"))
+        ])
+        await self.db.events.insert_one({
+            "user_id": OWNER, "title": decomposed, "tags": [],
+            "created_at": NOW, "updated_at": NOW,
+        })
+        await self.db.tags.insert_many([
+            {"user_id": owner, "name": name, "color": "#335577", "created_at": NOW, "updated_at": NOW}
+            for owner, name in ((OWNER, "Čeština"), (OTHER, "Čeština cizí"))
+        ])
+
+        first = await self.get_page("/library", q="DEJEPIS", limit=1)
+        second = await self.get_page("/library", q="DEJEPIS", limit=1, cursor=first["next_cursor"])
+        self.assertEqual({first["items"][0]["title"], second["items"][0]["title"]}, {composed, decomposed})
+        self.assertFalse(second["has_more"])
+        self.assertEqual((await self.get_page("/library", q="poznámky"))["items"][0]["title"], decomposed)
+        literal = await self.get_page("/library", q="[trida]")
+        self.assertEqual([item["title"] for item in literal["items"]], [composed])
+        self.assertEqual([item["name"] for item in (await self.get_page("/tags/library", q="cestina"))["items"]], ["Čeština"])
+
+        with patch("routers.links.db", self.db):
+            response = await self.client.get("/links/items", params={"q": "dejepis"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual({item["title"] for item in response.json()}, {composed, decomposed})
+
     async def test_notes_array_pagination_exposes_headers_without_changing_body(self):
         origin = {"Origin": "http://localhost:5173"}
         first = await self.client.get("/notes/", params={"limit": 3}, headers=origin)

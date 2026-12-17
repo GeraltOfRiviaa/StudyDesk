@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { useLayoutEffect, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useForm, useWatch } from "react-hook-form"
@@ -28,6 +29,7 @@ import { rebaseItemLinks, sameItemLinks } from "@/lib/itemLinks"
 import { toast } from "@/lib/toast"
 
 function EventEditor({ initialEvent, linkDraft, onClose }) {
+    const { t } = useTranslation()
     const id = initialEvent.id
     const { session } = useUser()
     const queryClient = useQueryClient()
@@ -124,33 +126,33 @@ function EventEditor({ initialEvent, linkDraft, onClose }) {
         const current = await readEventState(forLinks ? getEventLinks : getEvent, id, signal)
         if (signal.aborted) return false
         if (current.missing) {
-            close("Event is no longer available")
+            close(t("events:unavailable"))
             return false
         }
         if (!current.value) {
             setReview(pending)
-            setError(`Could not reload ${forLinks ? "links" : "the event"}. Reload the current values before writing again.`)
+            setError(t(forLinks ? "events:reloadLinksFailed" : "events:reloadEventFailed"))
             return false
         }
 
         setReview(null)
         if (forLinks) {
             reconcileLinks(current.value, pending.links)
-            setError("Review the remaining link changes before saving again.")
+            setError(t("events:reviewLinkChanges"))
         } else if (pending.kind === "delete") {
             adoptExclusions(current.value)
-            setError("The event still exists. Review it before retrying deletion.")
+            setError(t("events:reviewDeletion"))
         } else if (pending.kind === "exclusions") {
             adoptExclusions(current.value)
             setError("")
             const applied = current.value.exceptions.includes(pending.date) === pending.exclude
-            setExclusionError(applied ? "" : "The saved exclusion did not change. You can try again.")
-            if (applied) toast.add({ title: pending.exclude ? "Occurrence excluded" : "Occurrence restored", type: "success" })
+            setExclusionError(applied ? "" : t("events:exclusionUnchanged"))
+            if (applied) toast.add({ title: pending.exclude ? t("events:occurrenceExcluded") : t("events:occurrenceRestored"), type: "success" })
             return applied
         } else {
             const applied = reconcileMetadata(current.value, pending.fields)
-            if (applied && !pending.links) close("Event updated")
-            else setError(applied ? "Event details saved. Link changes are pending." : "Review the remaining event changes before saving again.")
+            if (applied && !pending.links) close(t("events:updated"))
+            else setError(applied ? t("events:savedLinksPending") : t("events:reviewChanges"))
         }
         return false
     }
@@ -161,7 +163,7 @@ function EventEditor({ initialEvent, linkDraft, onClose }) {
         const wantedLinks = savedLinks.current && !sameItemLinks(currentLinks, savedLinks.current) ? currentLinks : null
         if (!Object.keys(fields).length && !wantedLinks) return
         if (Object.hasOwn(fields, "exceptions") &&
-            !window.confirm("Turn off repetition and remove all saved exclusions for this event?")) return
+            !window.confirm(t("events:confirmStopRecurrence"))) return
 
         return run(async write => {
             setOperation("save")
@@ -188,38 +190,38 @@ function EventEditor({ initialEvent, linkDraft, onClose }) {
             if (signal.aborted) return
             if (!outcome.kind) {
                 if (outcome.latest) queryClient.setQueryData(eventKey(session.userId, id, "detail"), outcome.latest)
-                close("Event updated")
+                close(t("events:updated"))
                 return
             }
             if (outcome.kind === "event" && definiteEventFailure(outcome.error)) {
-                const message = await eventErrorMessage(outcome.error, "Review the event details and try again.", form.setError)
+                const message = await eventErrorMessage(outcome.error, t("events:reviewDetails"), form.setError)
                 if (!signal.aborted) setError(message)
             } else {
                 if (outcome.latest) reconcileMetadata(outcome.latest, {})
                 await readBack({ kind: outcome.kind, fields, links: wantedLinks })
             }
-            if (!signal.aborted) toast.add({ title: outcome.kind === "links" ? "Some link changes could not be confirmed" : "Could not save event changes", type: "error" })
+            if (!signal.aborted) toast.add({ title: outcome.kind === "links" ? t("events:linksUnconfirmed") : t("events:updateFailed"), type: "error" })
         })
     }
 
     function remove() {
-        if (viewMode || review || isWorking() || !window.confirm(`Delete “${saved.title}”, including the entire series and its links?`)) return
+        if (viewMode || review || isWorking() || !window.confirm(t("events:confirmDelete", { title: saved.title }))) return
         return run(async write => {
             setOperation("delete")
             setError("")
             try {
                 const result = await write(signal => deleteEvent(id, { signal }), { containers: true })
                 if (signal.aborted) return
-                if (result?.deleted === 1) close("Event deleted")
+                if (result?.deleted === 1) close(t("events:deleted"))
                 else await readBack({ kind: "delete" })
             } catch (error) {
                 if (signal.aborted) return
-                if (error instanceof Response && error.status === 404) close("Event is no longer available")
+                if (error instanceof Response && error.status === 404) close(t("events:unavailable"))
                 else if (definiteEventFailure(error)) {
-                    const message = await eventErrorMessage(error, "Could not delete the event.")
+                    const message = await eventErrorMessage(error, t("events:deleteFailed"))
                     if (!signal.aborted) setError(message)
                 } else await readBack({ kind: "delete" })
-                if (!signal.aborted) toast.add({ title: "Could not confirm event deletion", type: "error" })
+                if (!signal.aborted) toast.add({ title: t("events:deleteUnconfirmed"), type: "error" })
             }
         })
     }
@@ -234,12 +236,12 @@ function EventEditor({ initialEvent, linkDraft, onClose }) {
                 const latest = await write(signal => load(id, date, { signal }))
                 if (signal.aborted) return false
                 adoptExclusions(latest)
-                toast.add({ title: exclude ? "Occurrence excluded" : "Occurrence restored", type: "success" })
+                toast.add({ title: exclude ? t("events:occurrenceExcluded") : t("events:occurrenceRestored"), type: "success" })
                 return true
             } catch (error) {
                 if (signal.aborted) return false
                 if (!definiteEventFailure(error)) return readBack({ kind: "exclusions", date, exclude })
-                const description = await eventErrorMessage(error, "Could not change the excluded date.")
+                const description = await eventErrorMessage(error, t("events:exclusionFailed"))
                 if (!signal.aborted) setExclusionError(description)
                 return false
             }
@@ -247,10 +249,10 @@ function EventEditor({ initialEvent, linkDraft, onClose }) {
     }
 
     const linksStatus = !linksQuery.data && (linksQuery.isError ? <div className="flex flex-wrap items-center gap-2">
-        <span role="alert">Could not load links.</span>
+        <span role="alert">{t("events:loadLinksFailed")}</span>
         <Button type="button" size="sm" variant="outline" disabled={blocked || linksQuery.isFetching}
-            onClick={() => linksQuery.refetch({ cancelRefetch: false })}>Retry links</Button>
-    </div> : <p role="status">Loading links…</p>)
+            onClick={() => linksQuery.refetch({ cancelRefetch: false })}>{t("events:retryLinks")}</Button>
+    </div> : <p role="status">{t("events:loadingLinks")}</p>)
 
     return (
         <form noValidate onSubmit={event => form.handleSubmit(save)(event)} className="flex min-h-0 flex-1 flex-col" aria-busy={working}>
@@ -260,21 +262,21 @@ function EventEditor({ initialEvent, linkDraft, onClose }) {
                     <ItemViewModeSwitch name="event-view-mode" viewMode={viewMode} onViewModeChange={onViewModeChange}
                         disabled={blocked || isSubmitting} />
                 </ItemModalHeader>}
-                footer={<ItemModalFooter viewMode={viewMode} submitLabel={working && operation === "save" ? "Saving…" : "Save changes"}
+                footer={<ItemModalFooter viewMode={viewMode} submitLabel={working && operation === "save" ? t("events:saving") : t("events:saveChanges")}
                     submitDisabled={blocked || !hasDraft} onDelete={remove} deleteDisabled={blocked}
                     className="flex-row flex-wrap justify-center sm:justify-center" />}>
                 {viewMode ? <div className="mx-auto max-w-xl space-y-3 px-1 pb-1">
                     <EventView event={saved} />
-                    {hasDraft && <p className="text-sm text-muted-foreground">Some links are pending. Switch to Edit to review them.</p>}
+                    {hasDraft && <p className="text-sm text-muted-foreground">{t("events:editPendingLinks")}</p>}
                     {linksStatus}
                 </div> : <FieldGroup className="mx-auto max-w-xl px-1 pb-1">
                     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
                     {review && <Button type="button" size="sm" variant="outline" disabled={working} className="self-start"
-                        onClick={() => run(() => readBack(review))}>{review.kind === "links" ? "Reload links" : "Reload event"}</Button>}
+                        onClick={() => run(() => readBack(review))}>{review.kind === "links" ? t("events:reloadLinks") : t("events:reloadEvent")}</Button>}
                     <EventFields form={form} anchor={anchor} onAnchorChange={setAnchor} disabled={blocked} />
                     {savedSchedule.repetition && <>
                         {!draftRepeats && saved.exceptions.length > 0 && <p className="text-sm text-muted-foreground">
-                            Turning off repetition will clear the saved exclusions when you save.
+                            {t("events:exclusionsCleared")}
                         </p>}
                         <EventExclusions event={savedSchedule} onChange={changeExclusion} disabled={blocked} error={exclusionError} />
                     </>}

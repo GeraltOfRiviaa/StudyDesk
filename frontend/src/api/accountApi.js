@@ -2,12 +2,12 @@ import { api } from "@/api/client"
 import { apiErrorMessage } from "@/api/errors"
 import i18n from "@/i18n"
 
-export function authRateLimitMessage(response) {
+export function authRateLimitMessage(response, t = i18n.t.bind(i18n)) {
     if (response?.status !== 429) return null
 
     const seconds = Number(response.headers.get("Retry-After"))
-    if (!Number.isSafeInteger(seconds) || seconds <= 0) return i18n.t("errors:api.rate_limited")
-    return i18n.t("errors:retryAfter", { count: seconds })
+    if (!Number.isSafeInteger(seconds) || seconds <= 0) return t("errors:api.rate_limited")
+    return t("errors:retryAfter", { count: seconds })
 }
 
 export async function identityConflictMessage(response) {

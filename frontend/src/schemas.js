@@ -3,22 +3,22 @@ import { FILE_TITLE_LIMIT } from "@/lib/fileSelection"
 
 export const UsernameField = z
     .string()
-    .min(3, "Username must be at least 3 characters.")
-    .max(50, "Username must be at most 50 characters.")
-    .regex(/^[A-Za-z0-9_.-]+$/, "Only letters, numbers, underscores, dots and hyphens.")
+    .min(3, "auth:usernameMin")
+    .max(50, "auth:usernameMax")
+    .regex(/^[A-Za-z0-9_.-]+$/, "auth:usernamePattern")
 
 export const PasswordField = z
     .string()
-    .min(8, "Password must be at least 8 characters.")
-    .max(128, "Password must be at most 128 characters.")
+    .min(8, "auth:passwordMin")
+    .max(128, "auth:passwordMax")
 
 // Bcrypt limits encoded bytes, so multibyte characters can reach the limit early.
 const NewPasswordField = PasswordField.refine(
     value => new TextEncoder().encode(value).length <= 72,
-    "Password must be at most 72 UTF-8 bytes.",
+    "auth:passwordBytes",
 )
 
-export const EmailField = z.email("Enter a valid email address.").max(254)
+export const EmailField = z.email("auth:invalidEmail").max(254, "auth:emailMax")
 
 export const RegisterSchema = z.object({
     username: UsernameField,
@@ -36,45 +36,45 @@ export const UpdateUserSchema = z.object({
 })
 
 export const ChangePasswordSchema = z.object({
-    oldPassword: z.string().min(1, "Required"),
+    oldPassword: z.string().min(1, "auth:required"),
     newPassword: NewPasswordField,
     confirmPassword: z.string(),
 })
 .refine(d => d.newPassword === d.confirmPassword, {
-    message: "Passwords don't match",
+    message: "auth:passwordMismatch",
     path: ["confirmPassword"],
 })
 .refine(d => d.newPassword !== d.oldPassword, {
-    message: "New password must be different",
+    message: "auth:passwordMustDiffer",
     path: ["newPassword"],
 })
 const NoteContent = z.string().refine(
     value => Array.from(value).length <= 10000,
-    "Content must be at most 10,000 characters.",
+    "library:noteContentLimit",
 )
 
 export const CreateNoteSchema = z.object({
-    title: z.string().min(1, "Title is required").max(150, "Maximum 150 characters"),
+    title: z.string().min(1, "library:itemTitleRequired").max(150, "library:itemTitleLimit"),
     content: NoteContent,
     tags: z.array(z.string())
 });
 export const UpdateNoteSchema = z.object({
-    title: z.string().min(1, "Title is required").max(150),
+    title: z.string().min(1, "library:itemTitleRequired").max(150, "library:itemTitleLimit"),
     content: NoteContent,
     tags: z.array(z.string())
 })
 
 export const CreateFileSchema = z.object({
-    title: z.string().trim().min(1, "Title is required").refine(
+    title: z.string().trim().min(1, "library:itemTitleRequired").refine(
         title => Array.from(title).length <= FILE_TITLE_LIMIT,
-        "Maximum 150 characters",
+        "library:itemTitleLimit",
     ),
-    tags: z.array(z.string()).max(100, "Select up to 100 tags."),
+    tags: z.array(z.string()).max(100, "library:bulkTagsLimit"),
 })
 
 
-const TagName = z.string().trim().min(1, "Name is required").max(50, "Maximum 50 characters")
-const HexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Invalid color")
+const TagName = z.string().trim().min(1, "library:itemNameRequired").max(50, "library:tagNameLimit")
+const HexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "library:invalidColor")
 
 export const CreateTagSchema = z.object({
     name: TagName,

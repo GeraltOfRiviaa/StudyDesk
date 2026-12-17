@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { useCallback, useRef } from 'react'
 import { Navigate, Outlet } from 'react-router-dom'
 import { Navbar } from './components/Navbar'
@@ -8,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { EventReminderManager } from "@/components/events/EventReminderManager"
 
 const Layout = () => {
+  const { t } = useTranslation()
   const { user, session, loading, accountDeleted, verificationFailed, refreshUser } = useUser()
   const logoutGuard = useRef(null)
   const registerLogoutGuard = useCallback(guard => {
@@ -15,12 +17,12 @@ const Layout = () => {
     return () => { if (logoutGuard.current === guard) logoutGuard.current = null }
   }, [])
 
-  if (loading) return <div className="h-screen grid place-items-center w-screen">Loading...</div>
+  if (loading) return <div className="h-screen grid place-items-center w-screen">{t("shared:loadingWait")}</div>
   if (!user || !session) {
     if (verificationFailed) return (
       <div className="grid h-screen place-content-center gap-3 text-center">
-        <p role="alert">Could not verify your session.</p>
-        <Button type="button" onClick={refreshUser}>Retry</Button>
+        <p role="alert">{t("shared:sessionVerificationFailed")}</p>
+        <Button type="button" onClick={refreshUser}>{t("shared:retry")}</Button>
       </div>
     )
     return <Navigate to="/login" replace state={{ accountDeleted }} />

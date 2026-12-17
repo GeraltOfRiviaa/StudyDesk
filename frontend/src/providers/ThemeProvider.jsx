@@ -8,9 +8,13 @@ export function ThemeProvider({
     storageKey = "vite-ui-theme",
     ...props
 }) {
-    const [theme, setTheme] = useState(
-        () => localStorage.getItem(storageKey) || defaultTheme
-    )
+    const [theme, setTheme] = useState(() => {
+        try {
+            return localStorage.getItem(storageKey) || defaultTheme
+        } catch {
+            return defaultTheme
+        }
+    })
 
     useEffect(() => {
         const root = window.document.documentElement
@@ -32,8 +36,12 @@ export function ThemeProvider({
     const value = {
         theme,
         setTheme: (theme) => {
-            localStorage.setItem(storageKey, theme)
             setTheme(theme)
+            try {
+                localStorage.setItem(storageKey, theme)
+            } catch {
+                // The selected theme still applies when storage is disabled.
+            }
         },
     }
 

@@ -15,7 +15,7 @@ from core.items import get_item
 from core.indexes import LINK_PAIR_KEYS
 from core.links import item_links_query, link_exists, normalize_link, to_link
 
-import re
+from core.search_text import substring_filter
 from core.collections import ITEM_COLLECTIONS, visible_item_filter
 from core.api_errors import ApiError
 
@@ -74,6 +74,7 @@ async def search_link_items(
     )
 
     results = []
+    title_filter = substring_filter(q)
 
     for selected_type in selected_types:
         collection = db[ITEM_COLLECTIONS[selected_type]]
@@ -87,10 +88,7 @@ async def search_link_items(
 
         query = {
             "user_id": uid,
-            "title": {
-                "$regex": re.escape(q),
-                "$options": "i",
-            },
+            "title": title_filter,
             "_id": {"$nin": excluded_ids},
             **visible_item_filter(selected_type),
         }

@@ -1,8 +1,8 @@
-import re
 from typing import Literal
 
 from bson import ObjectId
 
+from core.search_text import substring_filter
 from core.collections import ALLOWED_COLLECTIONS, visible_item_filter
 from core.indexes import SIMPLE_COLLATION, TAG_NAME_COLLATION
 from core.pagination import CursorBoundary, cursor_fingerprint, decode_cursor, encode_cursor
@@ -72,7 +72,7 @@ def build_query(
     if ids:
         query["_id"] = {"$in": ids}
     if q:
-        query["title"] = {"$regex": re.escape(q), "$options": "i"}
+        query["title"] = substring_filter(q)
     return query
 
 

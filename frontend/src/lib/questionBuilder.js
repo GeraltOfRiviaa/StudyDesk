@@ -1,11 +1,12 @@
+import i18n from "../i18n/index.js"
 // Keep these limits aligned with backend/models/types.py and backend/models/form.py.
 export const MAX_QUESTIONS = 500
 export const MAX_OPTIONS = 10
 export const MAX_ENTRY_ID = 2 ** 31 - 1
 export const QUESTION_TYPES = {
-    single_choice: "Single choice",
-    multiple_choice: "Multiple choice",
-    true_false: "True / false",
+    single_choice: "forms:singleChoice",
+    multiple_choice: "forms:multipleChoice",
+    true_false: "forms:trueFalse",
 }
 
 const isEntryId = id => Number.isInteger(id) && id > 0 && id <= MAX_ENTRY_ID
@@ -36,33 +37,33 @@ export function sameQuestions(left, right) {
 }
 
 export function validateQuestions(questions) {
-    if (questions.length > MAX_QUESTIONS) return { message: `Use at most ${MAX_QUESTIONS} questions.` }
+    if (questions.length > MAX_QUESTIONS) return { message: i18n.t("forms:maxQuestions", { limit: MAX_QUESTIONS }) }
     const ids = new Set()
     for (const { id, title, input_type, options, correct_options } of questions) {
         const error = (field, message, optionId) => ({ questionId: id, optionId, field, message })
-        if (!isEntryId(id) || ids.has(id)) return error("question", "Question IDs must be unique positive integers.")
+        if (!isEntryId(id) || ids.has(id)) return error("question", i18n.t("forms:questionIds"))
         ids.add(id)
-        if (isBlank(title) || length(title) > 300) return error("title", "Enter a question title from 1 to 300 characters.")
-        if (!Object.hasOwn(QUESTION_TYPES, input_type)) return error("type", "Select a question type.")
-        if (options.length < 2 || options.length > MAX_OPTIONS) return error("options", "Add between 2 and 10 options.")
-        if (input_type === "true_false" && options.length !== 2) return error("options", "True / false requires exactly two options.")
+        if (isBlank(title) || length(title) > 300) return error("title", i18n.t("forms:titleLength"))
+        if (!Object.hasOwn(QUESTION_TYPES, input_type)) return error("type", i18n.t("forms:chooseType"))
+        if (options.length < 2 || options.length > MAX_OPTIONS) return error("options", i18n.t("forms:optionCount"))
+        if (input_type === "true_false" && options.length !== 2) return error("options", i18n.t("forms:exactlyTwo"))
 
         const optionIds = new Set()
         for (const option of options) {
-            if (!isEntryId(option.id) || optionIds.has(option.id)) return error("options", "Option IDs must be unique within the question.")
+            if (!isEntryId(option.id) || optionIds.has(option.id)) return error("options", i18n.t("forms:optionIds"))
             optionIds.add(option.id)
             if (isBlank(option.answer) || length(option.answer) > 150) {
-                return error("answer", "Enter answer text from 1 to 150 characters.", option.id)
+                return error("answer", i18n.t("forms:answerLength"), option.id)
             }
             if (option.description != null && !isBlank(option.description) && length(option.description) > 600) {
-                return error("description", "Use at most 600 characters for the description.", option.id)
+                return error("description", i18n.t("forms:answerDescriptionLength"), option.id)
             }
         }
         if (!correct_options.length || (input_type !== "multiple_choice" && correct_options.length !== 1)) {
-            return error("correct", input_type === "multiple_choice" ? "Select at least one correct answer." : "Select one correct answer.")
+            return error("correct", input_type === "multiple_choice" ? i18n.t("forms:atLeastOneCorrect") : i18n.t("forms:oneCorrect"))
         }
         if (new Set(correct_options).size !== correct_options.length || correct_options.some(id => !optionIds.has(id))) {
-            return error("correct", "Select unique correct answers from this question's options.")
+            return error("correct", i18n.t("forms:uniqueCorrect"))
         }
     }
     return null

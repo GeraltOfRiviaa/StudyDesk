@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { CreateNoteSchema } from "@/schemas";
@@ -16,6 +17,7 @@ import { useModalWork } from "@/hooks/useModalWork";
 
 // CREATE NOTE MODAL
 export function NoteCreateModal({ onClose, initialTagIds = [] }) {
+    const { t } = useTranslation()
     const { signal, write } = useModalWork();
     const form = useForm({
         resolver: zodResolver(CreateNoteSchema),
@@ -42,13 +44,13 @@ export function NoteCreateModal({ onClose, initialTagIds = [] }) {
                 await syncItemLinks("note", note.inserted_id, links, { signal, writeSignal: sessionSignal });
             });
             if (signal.aborted) return;
-            toast.add({ title: "Note created", type: "success" });
+            toast.add({ title: t("library:noteCreated"), type: "success" });
         } catch (error) {
             if (signal.aborted) return;
             console.error("Could not fully save note", error);
             toast.add({
-                title: created ? "Note created, but some links could not be saved" : "Could not confirm note creation",
-                description: created ? "Open the note and try adding the links again." : "Check the Library before retrying.",
+                title: created ? t("library:noteCreateLinkFailed") : t("library:noteCreateUnconfirmed"),
+                description: created ? t("library:retryNoteLinks") : t("library:checkLibrary"),
                 type: "error",
             });
             if (!created) return;
@@ -62,12 +64,12 @@ export function NoteCreateModal({ onClose, initialTagIds = [] }) {
     return (
         <form onSubmit={form.handleSubmit(onSubmit)} className="flex min-h-0 flex-1 flex-col">
             <ItemModalLayout
-                header={<ItemModalHeader title="Create Note" />}
+                header={<ItemModalHeader title={t("library:createNote")} />}
                 footer={
                     <ItemModalFooter
-                        submitLabel="Create"
+                        submitLabel={t("shared:create")}
                         submitDisabled={form.formState.isSubmitting}
-                        actions={<Button type="button" size="sm" variant="outline" onClick={onClose}>Cancel</Button>}
+                        actions={<Button type="button" size="sm" variant="outline" onClick={onClose}>{t("shared:cancel")}</Button>}
                     />
                 }
             >

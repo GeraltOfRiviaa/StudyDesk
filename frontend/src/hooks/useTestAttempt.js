@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { useLayoutEffect, useRef, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { abandonFormAttempt, startFormAttempt, submitFormAttempt } from "@/api/formsApi"
@@ -37,6 +38,7 @@ async function abandonWithin(formId, attemptId, signal) {
 }
 
 export function useTestAttempt(formId, session) {
+    const { t } = useTranslation()
     const queryClient = useQueryClient()
     const [scope] = useState(() => new AbortController())
     const [signal] = useState(() => AbortSignal.any([scope.signal, session.signal]))
@@ -78,8 +80,8 @@ export function useTestAttempt(formId, session) {
             if (!signal.aborted) transition({ stage: "active", ...started, selections: {} })
         } catch (error) {
             if (signal.aborted) return
-            const messages = { 404: "This form is unavailable.", 409: "Add questions to this form before starting a test." }
-            const message = messages[error?.status] ?? "Could not confirm the test start. Use Begin test to try again."
+            const messages = { 404: t("forms:formUnavailable"), 409: t("forms:addQuestionsBeforeTest") }
+            const message = messages[error?.status] ?? t("forms:testStartUnconfirmed")
             transition({ stage: "ready", message })
         }
     }
@@ -139,7 +141,7 @@ export function useTestAttempt(formId, session) {
                 // The backend's TTL still expires the temporary record.
             }
             if (signal.aborted) return false
-            if (!deleted) toast.add({ title: "Could not confirm attempt deletion. It will expire automatically.", type: "error" })
+            if (!deleted) toast.add({ title: t("forms:discardUnconfirmed"), type: "error" })
         }
         transition(READY)
         return true

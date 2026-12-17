@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { useMemo } from "react"
 import { cva } from "class-variance-authority";
 import { cn } from "cn"
@@ -185,15 +186,21 @@ function FieldSeparator({
   )
 }
 
+function translateFieldError(t, message) {
+  // The schemas store keys so a displayed validation error follows language changes.
+  return /^(auth|library|files|forms|events):/.test(message ?? "") ? t(message) : message
+}
+
 function FieldError({
   className,
   children,
   errors,
   ...props
 }) {
+  const { t } = useTranslation()
   const content = useMemo(() => {
     if (children) {
-      return children
+      return typeof children === "string" ? translateFieldError(t, children) : children
     }
 
     if (!errors?.length) {
@@ -205,18 +212,18 @@ function FieldError({
     ]
 
     if (uniqueErrors?.length == 1) {
-      return uniqueErrors[0]?.message
+      return translateFieldError(t, uniqueErrors[0]?.message)
     }
 
     return (
       <ul className="ml-4 flex list-disc flex-col gap-1">
         {uniqueErrors.map(
           (error, index) =>
-            error?.message && <li key={index}>{error.message}</li>
+            error?.message && <li key={index}>{translateFieldError(t, error.message)}</li>
         )}
       </ul>
     )
-  }, [children, errors])
+  }, [children, errors, t])
 
   if (!content) {
     return null

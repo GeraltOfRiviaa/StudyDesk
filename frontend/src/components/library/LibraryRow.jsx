@@ -1,14 +1,13 @@
+import { formatDate } from "@/i18n/regional"
+import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ListingTagBadges } from "./ListingTagBadges";
 import { useItemModal } from "@/context/ItemsModalContext";
 import { ITEM_TYPES } from "@/lib/itemTypes";
 
-function formatDate(date) {
-    return date ? new Date(date).toLocaleDateString() : "—";
-}
-
 export function LibraryRow({ item, tags, selected, onToggle, openLabel, compact = false }) {
+    const { t } = useTranslation()
     const { openItem } = useItemModal();
     const { type, id, title } = item;
     const itemType = ITEM_TYPES[type];
@@ -25,7 +24,7 @@ export function LibraryRow({ item, tags, selected, onToggle, openLabel, compact 
             : "grid grid-cols-[minmax(0,1fr)_7rem] md:grid-cols-[minmax(0,1fr)_11rem_7rem] lg:grid-cols-[minmax(0,1fr)_14rem_8rem_8rem] items-center gap-2 px-2 min-h-9 border-b"}>
             <div role="cell" className="flex min-w-0 items-center gap-2">
                 <Checkbox
-                    aria-label={`Select ${itemType?.label ?? "item"} ${title}`}
+                    aria-label={t("library:selectTitledItem", { type: t(`shared:selection_${type}`), title })}
                     checked={selected.has(`${type}:${id}`)}
                     onCheckedChange={() => onToggle(type, id)}
                 />
@@ -52,8 +51,8 @@ export function LibraryRow({ item, tags, selected, onToggle, openLabel, compact 
 
             {!compact && (
                 <>
-                    <span role="cell" className="hidden truncate text-sm text-muted-foreground md:block">{formatDate(item.created_at)}</span>
-                    <span role="cell" className="hidden truncate text-sm text-muted-foreground lg:block">{formatDate(item.updated_at)}</span>
+                    <span role="cell" className="hidden truncate text-sm text-muted-foreground md:block">{formatDate(item.created_at, { dateStyle: "short" })}</span>
+                    <span role="cell" className="hidden truncate text-sm text-muted-foreground lg:block">{formatDate(item.updated_at, { dateStyle: "short" })}</span>
                 </>
             )}
         </div>

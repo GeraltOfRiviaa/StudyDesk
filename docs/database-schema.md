@@ -307,7 +307,7 @@ MongoDB indexes the individual values of each `tags` or `filter_tags` array. The
 
 Tag sorting computes the first owned tag name by joining to the tags collection after the item filters. The key stays in the query and cursor. Catalog listings project the existing event and form descriptions from the same item aggregation.
 
-Title search uses case-insensitive substring regex. The owner prefix can limit the candidates, and the regex is evaluated against those titles. The occurrence API calculates schedules from owner-scoped Event candidates. The current baseline does not include dedicated calendar or recurrence indexes. [Occurrences](features/events.md#api)
+Title and tag searches use case- and diacritic-insensitive substring matching on the stored text. The owner prefix can limit candidates, and MongoDB evaluates the generated regex against their titles or names. [Search behavior](localization-v1.md#search) The occurrence API calculates schedules from owner-scoped Event candidates. The current baseline does not include dedicated calendar or recurrence indexes. [Occurrences](features/events.md#api)
 
 Run the [read-only deployment preflight](deployment.md#database-index-deployment) before starting the updated API against an existing database.
 

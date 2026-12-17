@@ -9,6 +9,8 @@ StudyDesk keeps owned Notes, Files, Events, and Forms in separate MongoDB collec
 3. Shared helpers map typed IDs to known collections and perform asynchronous, owner-scoped MongoDB operations. MongoDB stores BSON ObjectIds and UTC dates. API response models expose IDs as strings. Lists use lightweight projections and details load separately. File metadata uses MongoDB, and binaries use the managed uploads volume. [MongoDB connection](../backend/database.py) · [Collection mapping](../backend/core/collections.py) · [Files](features/files.md)
 4. The frontend renders the response or surfaces the error, then refreshes relevant account-scoped entries on write settlement. The API can finish a write already sent while the browser is closing a modal or canceling a request. [Modal write handling](../frontend/src/hooks/useModalWork.js)
 
+Application errors can include a stable `code` and safe `params` alongside the existing English `detail`. Request validation includes Pydantic error types and field locations. The frontend translates these codes and retains the original response for recovery decisions. [Error handling contract](localization-v1.md#localized-api-errors)
+
 ## Item modals and session state
 
 Notes, Files, Events, and Forms open in **View** from the Library, Dashboard, or a linked item. The header shows the title, tags, and clickable links. Notes display Markdown, Files show metadata and preview actions, Events summarize the saved schedule, and Forms show details and completed-attempt scores.

@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
@@ -29,6 +30,7 @@ function tagLabelSuffixes(tags) {
 }
 
 export function TagSelector({ value = [], onChange, allowCreate = true, disabled = false, modalSignal, maxTags = Infinity }) {
+    const { t } = useTranslation()
     const [query, setQuery] = useState("");
     const [chosenTags, setChosenTags] = useState([]);
     const [keyboardNavigation, setKeyboardNavigation] = useState(false);
@@ -106,8 +108,8 @@ export function TagSelector({ value = [], onChange, allowCreate = true, disabled
             if (!isObsolete()) selectTag(created);
         } catch {
             if (!isObsolete()) toast.add({
-                title: "Could not confirm tag creation",
-                description: "Search for the tag before retrying.",
+                title: t("library:tagCreateUnconfirmed"),
+                description: t("library:searchTagBeforeRetry"),
                 type: "error",
             });
         } finally {
@@ -138,8 +140,8 @@ export function TagSelector({ value = [], onChange, allowCreate = true, disabled
                         setQuery(value);
                         setKeyboardNavigation(false);
                     }}
-                    aria-label="Search tags"
-                    placeholder={allowCreate ? "Search or create tags..." : "Search tags..."}
+                    aria-label={t("library:searchTags")}
+                    placeholder={allowCreate ? t("library:searchOrCreateTags") : t("library:searchTagsHint")}
                     maxLength={50}
                     disabled={locked}
                     onKeyDown={event => {
@@ -148,7 +150,7 @@ export function TagSelector({ value = [], onChange, allowCreate = true, disabled
                     }}
                 />
                 <CommandList>
-                    {search.loading && <p role="status" className="px-3 py-2">Searching tags…</p>}
+                    {search.loading && <p role="status" className="px-3 py-2">{t("library:searchingTags")}</p>}
                     {!search.loading && (suggestions.length > 0 || canCreate) && (
                         <CommandGroup className="border my-2 rounded-md">
                             {suggestions.map(tag => (
@@ -160,38 +162,38 @@ export function TagSelector({ value = [], onChange, allowCreate = true, disabled
                             {canCreate && (
                                 <CommandItem key="create" value="create" disabled={locked}
                                     onSelect={createTag} className={optionClass}>
-                                    Create “{name}”
+                                    {t("library:createNamedTag", { name })}
                                 </CommandItem>
                             )}
                         </CommandGroup>
                     )}
                     {!search.loading && !search.error && !suggestions.length && !search.hasMore && !canCreate && (
-                        <p className="px-3 py-2 text-sm text-muted-foreground">No matching tags.</p>
+                        <p className="px-3 py-2 text-sm text-muted-foreground">{t("library:noMatchingTags")}</p>
                     )}
                 </CommandList>
             </Command>
-            {atLimit && <p className="text-sm text-muted-foreground">Choose up to {maxTags} tags.</p>}
+            {atLimit && <p className="text-sm text-muted-foreground">{t("library:selectTagsLimit", { limit: maxTags })}</p>}
             {search.error && (
                 <div className="flex items-center gap-2">
-                    <p role="alert" className="text-sm">Could not load tags.</p>
-                    <Button type="button" variant="outline" size="sm" disabled={locked} onClick={search.retry}>Retry</Button>
+                    <p role="alert" className="text-sm">{t("library:loadTagsFailed")}</p>
+                    <Button type="button" variant="outline" size="sm" disabled={locked} onClick={search.retry}>{t("shared:retry")}</Button>
                 </div>
             )}
             {search.hasMore && !search.error && (
                 <Button type="button" size="sm" variant="outline" className="self-start"
                     disabled={locked || search.loadingMore} onClick={search.loadMore}>
-                    {search.loadingMore ? "Loading tags…" : "Load more"}
+                    {search.loadingMore ? t("library:loadingTags") : t("library:loadMore")}
                 </Button>
             )}
             <div className="flex flex-wrap gap-1">
                 {selected.map(tag => (
                     <div key={tag.id} className="flex min-w-0 max-w-full items-center gap-1">
                         {tag.name ? renderLabel(tag) : (
-                            <span className="truncate text-sm text-muted-foreground">Tag · {tag.id.slice(-8)}</span>
+                            <span className="truncate text-sm text-muted-foreground">{t("library:tagMissing", { suffix: tag.id.slice(-8) })}</span>
                         )}
                         <button type="button" className="shrink-0 rounded-md" disabled={locked}
                             onClick={() => removeTag(tag.id)}
-                            aria-label={`Remove ${tag.name ?? "tag"}${suffixes.has(tag.id) || !tag.name ? ` · ${suffixes.get(tag.id) ?? tag.id.slice(-8)}` : ""}`}>
+                            aria-label={t("library:removeNamed", { name: tag.name ?? t("shared:object_tag") }) + (suffixes.has(tag.id) || !tag.name ? ` · ${suffixes.get(tag.id) ?? tag.id.slice(-8)}` : "")}>
                             <X className="size-3" />
                         </button>
                     </div>

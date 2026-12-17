@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { ChevronDown } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ITEM_TYPES } from "@/lib/itemTypes"
@@ -18,6 +19,7 @@ export function ItemTypesButton({
     onChange,
     disabled = false,
 }) {
+    const { t } = useTranslation()
     const allSelected = value.length === 0
 
     const toggleType = (type) => {
@@ -43,7 +45,7 @@ export function ItemTypesButton({
                     >
                         <ChevronDown data-icon="inline-start" />
 
-                        Types {value.length > 0 && `(${value.length})`}
+                        {t("library:types")} {value.length > 0 && `(${value.length})`}
                     </Button>
                 }
             />
@@ -54,18 +56,18 @@ export function ItemTypesButton({
                         checked={allSelected}
                         onCheckedChange={() => onChange?.([])}
                     >
-                        All
+                        {t("library:all")}
                     </DropdownMenuCheckboxItem>
 
                     <DropdownMenuSeparator />
 
-                    {itemTypes.map(({ collection, label }) => (
+                    {itemTypes.map(({ collection, type }) => (
                         <DropdownMenuCheckboxItem
                             key={collection}
                             checked={value.includes(collection)}
                             onCheckedChange={() => toggleType(collection)}
                         >
-                            {label}
+                            {t(`shared:${type}`)}
                         </DropdownMenuCheckboxItem>
                     ))}
                 </DropdownMenuGroup>

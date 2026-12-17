@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { useMutation } from "@tanstack/react-query"
 import { toast } from "@/lib/toast"
 import { bulkDeleteItems, bulkDeleteTags, bulkErrorDescription } from "@/api/bulkApi"
@@ -6,6 +7,7 @@ import { bulkDeleteFeedback } from "@/lib/bulkFeedback"
 import { bulkDeleteMutationKey } from "@/lib/reminderMonitor"
 
 export function useBulkDelete(onDeleteSettled) {
+    const { t } = useTranslation()
     const { session } = useUser()
     return useMutation({
         mutationKey: bulkDeleteMutationKey(session),
@@ -17,7 +19,7 @@ export function useBulkDelete(onDeleteSettled) {
         onError: (error, { items }) => {
             if (session.signal.aborted) return
             toast.add({
-                title: "Bulk deletion failed",
+                title: t("library:bulkDeleteFailed"),
                 description: bulkErrorDescription(error, items.length, "deleted", "deletions"),
                 type: "error",
             })

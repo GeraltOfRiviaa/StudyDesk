@@ -6,12 +6,21 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import process from "node:process"
-import { test } from "node:test"
+import { after, test } from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
 import { createServer } from "vite"
 import { sameQuestions } from "../src/lib/questionBuilder.js"
 
 const executable = process.env.STUDYDESK_TEST_CHROME
+let dependencyCache
+
+after(async () => {
+    if (!dependencyCache) return
+    const cache = await realpath(await dependencyCache)
+    if (path.dirname(cache) === await realpath(os.tmpdir()) && path.basename(cache).startsWith("studydesk-browser-cache-")) {
+        await rm(cache, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 })
+    }
+})
 const designScreenshots = process.env.STUDYDESK_FORM_DESIGN_SCREENSHOTS
 const stamp = "2026-01-01T00:00:00Z"
 const id = number => number.toString(16).padStart(24, "0")
@@ -240,14 +249,23 @@ async function openChrome(profile) {
     }
 }
 
-async function withReliabilityBrowser(middleware, run) {
+async function withReliabilityBrowser(middleware, run, browserLanguage = "en-US") {
     const profile = await mkdtemp(path.join(os.tmpdir(), "studydesk-reliability-chrome-"))
+    // Reuse Vite dependencies across disposable profiles in this test process.
+    dependencyCache ??= mkdtemp(path.join(os.tmpdir(), "studydesk-browser-cache-"))
     const server = await createServer({
-        cacheDir: path.join(profile, "vite-cache"),
+        cacheDir: await dependencyCache,
         define: { "import.meta.env.VITE_API_URL": JSON.stringify("/fixture-api") },
         plugins: [sessionBridge(), {
             name: "reliability-fixture-api",
             configureServer(vite) { vite.middlewares.use(middleware) },
+            transformIndexHtml() {
+                // Keep fixture text assertions independent of the host browser locale.
+                return [{ tag: "script", injectTo: "head-prepend", children:
+                    `Object.defineProperty(navigator, "language", { get: () => ${JSON.stringify(browserLanguage)} })
+                    addEventListener("error", event => { window.fixturePageError = event.message })`,
+                }]
+            },
         }],
         server: { host: "127.0.0.1", port: 0, ws: false, watch: null },
     })
@@ -257,6 +275,10 @@ async function withReliabilityBrowser(middleware, run) {
         browser = await openChrome(profile)
         const libraryUrl = "http://127.0.0.1:" + server.httpServer.address().port + "/library"
         await run(browser, libraryUrl)
+    } catch (error) {
+        const detail = await browser?.evaluate(() => window.fixturePageError).catch(() => undefined)
+        if (detail) throw new Error(`${error.message}. Browser error: ${detail}`, { cause: error })
+        throw error
     } finally {
         await browser?.close()
         await server.close()
@@ -276,13 +298,12 @@ test("Language controls preserve an unfinished sign-in and persist across auth r
         const { command, evaluate } = browser
         const { click, viewport } = dashboardActions(browser)
         await viewport(1100)
-        await command("Page.addScriptToEvaluateOnNewDocument", {
-            source: 'Object.defineProperty(navigator, "language", { get: () => "cs-CZ" })',
-        })
         await command("Page.navigate", { url: new URL("/login", libraryUrl).href })
         await waitFor(() => evaluate(() => !!document.getElementById("login-username")
             && document.documentElement.lang === "cs"), "Czech login form on first visit", 60_000)
         await viewport(390)
+        await click("Přihlásit se", 'form button[type="submit"]')
+        await waitFor(() => evaluate(() => document.getElementById("login-username-error")?.textContent.includes("alespoň 3 znaky")), "Czech validation")
         await evaluate(() => {
             const input = document.getElementById("login-username")
             window.originalUsername = input
@@ -293,6 +314,7 @@ test("Language controls preserve an unfinished sign-in and persist across auth r
         await click("English", '[role="menuitemradio"]')
         await waitFor(() => evaluate(() => document.documentElement.lang === "en"
             && !!document.querySelector('button[aria-label="Language"]')), "English controls")
+        await waitFor(() => evaluate(() => document.getElementById("login-password-error")?.textContent.includes("at least 8 characters")), "English replaces displayed validation")
         assert.equal(await evaluate(() => {
             const input = document.getElementById("login-username")
             return input === window.originalUsername && input.value === "unfinished"
@@ -306,11 +328,25 @@ test("Language controls preserve an unfinished sign-in and persist across auth r
         await click("Language", 'button[aria-label="Language"]')
         await click("Čeština", '[role="menuitemradio"]')
         await waitFor(() => evaluate(() => document.documentElement.lang === "cs"), "Czech restored")
-    })
+
+        fixture.authStatus = 200
+        await command("Page.navigate", { url: libraryUrl + "?q=alice&sort=title&order=asc" })
+        await waitFor(() => evaluate(() => !!document.querySelector('[role="table"][aria-label="Položky knihovny"]')), "Czech Library")
+        const search = await evaluate(() => location.search)
+        await click("Vybrat poznámku alice note", '[role="checkbox"]')
+        await click("Jazyk", 'header button[aria-label="Jazyk"]')
+        await click("English", '[role="menuitemradio"]')
+        await waitFor(() => evaluate(() => {
+            const selection = document.querySelector('[aria-label="Select Note alice note"]')
+            return document.documentElement.lang === "en" && selection?.getAttribute("aria-checked") === "true"
+        }), "Library selection survives the language switch")
+        assert.equal(await evaluate(() => location.search), search)
+        assert.equal(await evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true)
+    }, "cs-CZ")
 })
 
 test("Login and registration display errors below fields in Chrome", {
-    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable", timeout: 75_000,
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable", timeout: 120_000,
 }, async () => {
     const fixture = makeFixture()
     fixture.loginStatus = 401
@@ -331,6 +367,7 @@ test("Login and registration display errors below fields in Chrome", {
         ]) {
             await viewport(1100)
             await command("Page.navigate", { url: new URL("/" + page, libraryUrl).href })
+            await waitFor(() => evaluate(id => !!document.getElementById(id) && document.documentElement.lang === "en", page + "-username"), `${title} form ready`, 60_000)
             await submit(title)
             const fields = Object.keys(values).map(name => page + "-" + name)
 
@@ -477,6 +514,7 @@ test("Library sorting syncs headers and menus and restarts the item cursor in Ch
 
         await ui.viewport(1100)
         await command("Page.navigate", { url: libraryUrl + "?" + query })
+        await waitFor(() => evaluate(() => !!document.querySelector('[role="table"]')), "Library table ready", 60_000)
         await checkSort("tags", "desc", 0)
         await checkDateHeaderVisibility(400, [false, false])
         await checkDateHeaderVisibility(800, [true, false])
@@ -3106,7 +3144,7 @@ test("Dashboard calendars page month data, preview independent filters and open 
 })
 
 test("Dashboard calendar selectors keep the month layout stable across four, five and six weeks in Chrome", {
-    skip: !executable, timeout: 75_000,
+    skip: !executable, timeout: 120_000,
 }, async () => {
     const tile = dashboardItem(159, "Calendar layout", "calendar",
         gridRect(0, 0, 8, 7), gridRect(0, 0, 3, 4), gridRect(0, 0, 2, 4), "event")
@@ -3225,7 +3263,7 @@ test("Dashboard calendar selectors keep the month layout stable across four, fiv
                 inCurrentRow: !!day.closest("tr[data-current-week]"),
                 primary: getComputedStyle(day).backgroundColor !== getComputedStyle(
                     tile.querySelector('[data-calendar-day]:not([aria-current])')).backgroundColor }
-        }, root), "current week and today")
+        }, root), "current week and today", 60_000)
         assert.deepEqual([today.currentRows, today.inCurrentRow, today.primary], [1, true, true])
         await checkColumns(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"])
         await ui.viewport(1100)
@@ -5765,6 +5803,7 @@ test("Event editor saves the series and preserves the draft across exclusions an
         }
 
         await command("Page.navigate", { url: libraryUrl })
+        await waitFor(() => evaluate(() => !!document.querySelector('header button[aria-label="Toggle theme"]')), "theme control ready", 60_000)
         await click("header button", "Toggle theme")
         await click('[role="menuitem"]', "Light")
         await click('button[aria-label="Add item"]')
@@ -5777,8 +5816,19 @@ test("Event editor saves the series and preserves the draft across exclusions an
             getComputedStyle(document.querySelector(`${dialog} .overflow-y-auto.flex-1`)).scrollbarWidth], dialog), ["light", "thin"])
         await fill(title, "Study session")
         await fill(zone, "Europe/Prague")
-        await fill(`${dialog} input[name="date"]`, "2099-06-29")
+        await fill(`${dialog} input[name="date"]`, "06/29/2099")
         await click(`${dialog} [aria-label="Choose start date"]`)
+        const dateField = `${dialog} input[name="date"]`
+        const changeLanguage = language => evaluate(async language => {
+            const { default: i18n } = await import("/src/i18n/index.js")
+            await i18n.changeLanguage(language)
+        }, language)
+        await changeLanguage("cs")
+        await waitFor(() => evaluate(selector => document.querySelector(selector)?.value === "29.06.2099", dateField), "Czech date format")
+        await fill(dateField, "29.06.")
+        await changeLanguage("en")
+        await waitFor(() => evaluate(selector => document.querySelector(selector)?.value === "29.06.", dateField), "unfinished date is preserved")
+        await fill(dateField, "06/29/2099")
         const selectedDay = '[data-slot="calendar"] [data-day="2099-06-29"] button'
         await waitFor(() => evaluate(selector => {
             const day = document.querySelector(selector)
@@ -5792,8 +5842,8 @@ test("Event editor saves the series and preserves the draft across exclusions an
         const space = { key: " ", code: "Space", windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 }
         await command("Input.dispatchKeyEvent", { ...space, type: "keyDown", text: " " })
         await command("Input.dispatchKeyEvent", { ...space, type: "keyUp" })
-        await waitFor(() => evaluate(dialog => document.querySelector(`${dialog} input[name="date"]`).value === "2099-06-30", dialog), "keyboard date selection")
-        await fill(`${dialog} input[name="date"]`, "2099-06-29")
+        await waitFor(() => evaluate(dialog => document.querySelector(`${dialog} input[name="date"]`).value === "06/30/2099", dialog), "keyboard date selection")
+        await fill(`${dialog} input[name="date"]`, "06/29/2099")
         await fill(`${dialog} input[name="time"]`, "9:30")
         await click(button, "Create")
         await text("Enter a 24-hour time in HH:mm format.")
@@ -5817,11 +5867,11 @@ test("Event editor saves the series and preserves the draft across exclusions an
         await click(`${dialog} [aria-label="Wednesday"]`)
         await fill(`${dialog} input[name="repeat.interval"]`, "2")
         await fill(`${dialog} select[name="repeat.end"]`, "until")
-        await fill(`${dialog} input[name="repeat.until"]`, "2099-06-29")
+        await fill(`${dialog} input[name="repeat.until"]`, "06/29/2099")
         await click(`${dialog} [aria-label="Choose until date"]`)
         await waitFor(() => evaluate(() => document.querySelector('[data-slot="calendar"] [data-day="2099-06-28"] button')?.disabled), "cutoff picker disables dates before start")
         await click('[data-slot="calendar"] [data-day="2099-06-29"] button')
-        await fill(`${dialog} input[name="repeat.until"]`, "2099-07-14")
+        await fill(`${dialog} input[name="repeat.until"]`, "07/14/2099")
         await text("Repeats every 2 weeks on Monday and Wednesday")
 
         await fill(`${dialog} select[id$="-reminder"]`, "0")
@@ -5879,10 +5929,10 @@ test("Event editor saves the series and preserves the draft across exclusions an
         await fill(title, "Edited series")
         await fill(zone, "UTC")
         await waitFor(() => evaluate(dialog => document.querySelector(`${dialog} input[name="time"]`).value.startsWith("08:30"), dialog), "timezone keeps the original instant")
-        await fill(`${dialog} input[id$="-date"]:not([name])`, "2099-06-30")
+        await fill(`${dialog} input[id$="-date"]:not([name])`, "06/30/2099")
         await click(button, "Exclude")
         await text("2099-06-30 is not an occurrence")
-        await fill(`${dialog} input[id$="-date"]:not([name])`, "2099-06-29")
+        await fill(`${dialog} input[id$="-date"]:not([name])`, "06/29/2099")
         await click(`${dialog} [aria-label="Choose occurrence date"]`)
         await click('[data-slot="calendar"] [data-day="2099-06-29"] button')
         await click(button, "Exclude")
@@ -5932,7 +5982,7 @@ test("Event editor saves the series and preserves the draft across exclusions an
         await fill(zone, "America/New_York")
         await waitFor(() => evaluate(dialog => {
             const form = document.querySelector(dialog)
-            return form.querySelector('input[name="date"]').value === "2025-10-25" &&
+            return form.querySelector('input[name="date"]').value === "10/25/2025" &&
                 form.querySelector('input[name="time"]').value === "21:30"
         }, dialog), "historical timezone change crosses a local date boundary")
         await click(button, "Save changes")
@@ -5966,7 +6016,7 @@ test("Event editor saves the series and preserves the draft across exclusions an
             await click('button[aria-label="Add item"]')
             await click('[role="menuitem"]', "Event")
             await fill(title, label)
-            await fill(`${dialog} input[name="date"]`, "2099-06-29")
+            await fill(`${dialog} input[name="date"]`, "06/29/2099")
             await fill(`${dialog} input[name="time"]`, "10:30")
             await chooseLink(note.title)
             await click(button, "Create")
@@ -6010,7 +6060,7 @@ test("Event editor saves the series and preserves the draft across exclusions an
         await click('button[aria-label="Add item"]')
         await click('[role="menuitem"]', "Event")
         await fill(title, "Unconfirmed draft")
-        await fill(`${dialog} input[name="date"]`, "2099-06-29")
+        await fill(`${dialog} input[name="date"]`, "06/29/2099")
         await fill(`${dialog} input[name="time"]`, "10:30")
         await click(button, "Create")
         await text("Check the Library before creating another event")

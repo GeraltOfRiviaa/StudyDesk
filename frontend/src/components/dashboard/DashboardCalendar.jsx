@@ -1,3 +1,6 @@
+import { formatDate, regionalDateFormat } from "@/i18n/regional"
+import { useTranslation } from "react-i18next"
+import i18n from "../../i18n/index.js"
 import { createContext, useCallback, useContext, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { Temporal } from "@js-temporal/polyfill"
@@ -25,22 +28,18 @@ const DayContents = createContext(null)
 const utcDate = day => new TZDate(`${day}T12:00:00Z`, "UTC")
 const dayString = value => value.toISOString().slice(0, 10)
 const monthStart = day => Temporal.PlainDate.from(day).with({ day: 1 }).toString()
-const weekdays = new Intl.DateTimeFormat(undefined, { weekday: "long", timeZone: "UTC" })
-const dayHeading = new Intl.DateTimeFormat(undefined, { dateStyle: "long", timeZone: "UTC" })
-const monthLabel = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" })
 
-function monthOptions(format) {
-    const formatter = new Intl.DateTimeFormat(undefined, { month: format, timeZone: "UTC" })
+
+function monthOptions(format, language) {
+    const formatter = regionalDateFormat({ month: format, timeZone: "UTC" }, language)
     return Array.from({ length: 12 }, (_, index) => {
         const value = String(index + 1)
         return { value, label: formatter.format(new Date(Date.UTC(2000, index, 1))) }
     })
 }
 
-const longMonths = monthOptions("long")
-const shortMonths = monthOptions("short")
-
 function CalendarYearPicker({ year, onSelect }) {
+    const { t } = useTranslation()
     const [open, setOpen] = useState(false)
     const [search, setSearch] = useState("")
     const value = search.trim()
@@ -50,16 +49,16 @@ function CalendarYearPicker({ year, onSelect }) {
         : /^\d{1,4}$/.test(value) && Number(value) >= 1 ? [Number(value)] : []
 
     return (
-        <FieldPopover title="Choose year" open={open} onOpenChange={next => {
+        <FieldPopover title={t("events:chooseYear")} open={open} onOpenChange={next => {
             if (next) setSearch("")
             setOpen(next)
-        }} trigger={<Button variant="ghost" size="sm" aria-label="Year" aria-description={String(year)} className="w-16 justify-between px-1.5">
+        }} trigger={<Button variant="ghost" size="sm" aria-label={t("events:year")} aria-description={String(year)} className="w-16 justify-between px-1.5">
             {year}<ChevronDown aria-hidden="true" />
         </Button>}>
-            <Command label="Choose year" shouldFilter={false} className="w-36">
-                <CommandInput aria-label="Search year" inputMode="numeric" value={search} onValueChange={setSearch} />
+            <Command label={t("events:chooseYear")} shouldFilter={false} className="w-36">
+                <CommandInput aria-label={t("events:searchYear")} inputMode="numeric" value={search} onValueChange={setSearch} />
                 <CommandList>
-                    <CommandEmpty>Enter a year from 1 to 9999.</CommandEmpty>
+                    <CommandEmpty>{t("events:yearRange")}</CommandEmpty>
                     {years.map(option => (
                         <CommandItem key={option} value={String(option)} data-checked={option === year} onSelect={() => {
                             onSelect(option)
@@ -73,19 +72,20 @@ function CalendarYearPicker({ year, onSelect }) {
 }
 
 function CalendarNavigation({ title, month, mobile, changeMonth, today, filters, navigationRef }) {
+    const { t } = useTranslation()
     const current = Temporal.PlainDate.from(month)
-    const months = mobile ? shortMonths : longMonths
+    const months = monthOptions(mobile ? "short" : "long", i18n.resolvedLanguage)
     const previous = current.year > 1 || current.month > 1
     const next = current.year < 9999 || current.month < 12
 
     return (
         <div className="dashboard-calendar-navigation flex shrink-0 flex-wrap items-center justify-between gap-1 px-2 py-1"
-            role="group" aria-label={`Navigate ${title}`}>
+            role="group" aria-label={t("events:navigateTitle", { title })}>
             <div className="dashboard-calendar-pickers flex items-center gap-1">
                 <Select items={months} value={String(current.month)} modal={false} onValueChange={value => {
                     if (value) changeMonth(current.with({ month: Number(value) }).toString())
                 }}>
-                    <SelectTrigger ref={navigationRef} aria-label="Month" aria-description={months[current.month - 1].label}
+                    <SelectTrigger ref={navigationRef} aria-label={t("events:month")} aria-description={months[current.month - 1].label}
                         className={mobile ? "w-16" : "w-28"}>
                         <SelectValue className="truncate" />
                     </SelectTrigger>
@@ -96,10 +96,10 @@ function CalendarNavigation({ title, month, mobile, changeMonth, today, filters,
                 <CalendarYearPicker year={current.year} onSelect={year => changeMonth(current.with({ year }).toString())} />
             </div>
             <div className="dashboard-calendar-navigation-actions flex items-center gap-1">
-                <Button type="button" size="icon-sm" variant="outline" aria-label="Previous month" disabled={!previous}
+                <Button type="button" size="icon-sm" variant="outline" aria-label={t("events:previousMonth")} disabled={!previous}
                     onClick={() => changeMonth(current.subtract({ months: 1 }).toString())}><ChevronLeft /></Button>
-                <Button type="button" size="sm" variant="outline" onClick={today}>Today</Button>
-                <Button type="button" size="icon-sm" variant="outline" aria-label="Next month" disabled={!next}
+                <Button type="button" size="sm" variant="outline" onClick={today}>{t("events:today")}</Button>
+                <Button type="button" size="icon-sm" variant="outline" aria-label={t("events:nextMonth")} disabled={!next}
                     onClick={() => changeMonth(current.add({ months: 1 }).toString())}><ChevronRight /></Button>
                 <FilterButton size="sm" compact tagOnly disabled={filters.disabled}
                     selectedTags={filters.draft.filter_tags} match={filters.draft.filter_match}
@@ -117,6 +117,7 @@ function EventDot({ color, today = false }) {
 }
 
 function CalendarDayButton({ day, modifiers, children, ...props }) {
+    const { t } = useTranslation()
     const { rows, colorFor, previewLimit, ready } = useContext(DayContents)
     const occurrences = rows?.get(day.isoDate)?.occurrences ?? []
     const total = occurrences.length
@@ -124,7 +125,7 @@ function CalendarDayButton({ day, modifiers, children, ...props }) {
     return (
         <DayButton {...props} day={day} modifiers={modifiers} data-calendar-day={day.isoDate}
             aria-haspopup="dialog" aria-current={modifiers.today ? "date" : undefined}
-            aria-label={ready ? `${props["aria-label"]}, ${total} ${total === 1 ? "event" : "events"}` : props["aria-label"]}>
+            aria-label={ready ? `${props["aria-label"]}, ${t("events:dayEventCount", { count: total })}` : props["aria-label"]}>
             <span className="shrink-0 text-xs leading-4 font-medium">{children}</span>
             <span aria-hidden="true" className="flex w-full min-w-0 flex-wrap items-center justify-center gap-x-1 gap-y-0.5 @min-[720px]/dashboard-calendar:gap-x-2">
                 {occurrences.slice(0, previewLimit).map(({ item }) => (
@@ -160,7 +161,9 @@ function CalendarWeekdays(props) {
 }
 
 const dayComponents = { DayButton: CalendarDayButton, Week: CalendarWeek, Weekday: CalendarWeekday, Weekdays: CalendarWeekdays }
-const formatters = { formatWeekdayName: date => weekdays.format(date) }
+const formatters = {
+    formatWeekdayName: date => formatDate(date, { weekday: "long", timeZone: "UTC" }),
+}
 const calendarClasses = {
     month_caption: "sr-only",
     months: "w-full",
@@ -177,24 +180,25 @@ function occurrenceTime({ start, end }, day, formatter) {
     if (!end) return show(start)
     const continues = Temporal.Instant.compare(start, day.start) < 0
     const carriesOver = Temporal.Instant.compare(end, day.end) > 0
-    if (continues && carriesOver) return "Continues throughout the day"
-    if (continues) return Temporal.Instant.compare(end, day.end) === 0 ? "Continues until midnight" : `Continues until ${show(end)}`
-    if (carriesOver) return `${show(start)} · continues the next day`
-    const endLabel = end.equals(day.end) ? "midnight" : show(end)
+    if (continues && carriesOver) return i18n.t("events:continuesAllDay")
+    if (continues) return Temporal.Instant.compare(end, day.end) === 0 ? i18n.t("events:continuesUntilMidnight") : i18n.t("events:continuesUntil", { time: show(end) })
+    if (carriesOver) return i18n.t("events:carriesOver", { time: show(start) })
+    const endLabel = end.equals(day.end) ? i18n.t("events:midnight") : show(end)
     return `${show(start)} – ${endLabel}`
 }
 
 function CalendarDayDialog({ open, date, day, query, timezone, colorFor, close, complete, selectEvent, finalFocus }) {
-    const formatter = new Intl.DateTimeFormat(undefined, { timeStyle: "short", timeZone: timezone })
+    const { t } = useTranslation()
+    const formatter = regionalDateFormat({ timeStyle: "short", timeZone: timezone })
     return (
         <Dialog open={open} onOpenChange={state => { if (!state) close() }} onOpenChangeComplete={complete}>
             <DialogContent className="flex max-h-[85dvh] flex-col gap-3" finalFocus={finalFocus}>
-                <DialogTitle className="pr-10">{date && dayHeading.format(utcDate(date))}</DialogTitle>
-                <DialogDescription>Occurrences in {timezone}</DialogDescription>
+                <DialogTitle className="pr-10">{date && formatDate(utcDate(date), { dateStyle: "long", timeZone: "UTC" })}</DialogTitle>
+                <DialogDescription>{t("events:occurrencesZone", { timezone })}</DialogDescription>
                 <div className="min-h-0 overflow-y-auto">
-                    {query.isError ? <p role="status">Could not load this day. Retry from the calendar.</p> :
-                        !day ? <p role="status">Loading occurrences…</p> :
-                            !day.occurrences.length ? <p>No events on this day.</p> : (
+                    {query.isError ? <p role="status">{t("events:loadDayFailed")}</p> :
+                        !day ? <p role="status">{t("events:loadingOccurrences")}</p> :
+                            !day.occurrences.length ? <p>{t("events:emptyDay")}</p> : (
                                 <ul className="grid gap-1">
                                     {day.occurrences.map(occurrence => {
                                         const { item } = occurrence
@@ -220,6 +224,7 @@ function CalendarDayDialog({ open, date, day, query, timezone, colorFor, close, 
 }
 
 export function DashboardCalendar({ item, slot, headerSlot, listingDrafts, working, breakpoint }) {
+    const { t } = useTranslation()
     const { today, timezone } = useCalendarClock()
     const [month, setMonth] = useState(() => monthStart(today))
     const [selected, setSelected] = useState(null)
@@ -272,23 +277,23 @@ export function DashboardCalendar({ item, slot, headerSlot, listingDrafts, worki
                 {query.isPending && (
                     <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center">
                         <div className="rounded-full bg-card p-1.5 text-muted-foreground shadow-sm">
-                            <Spinner aria-label="Loading occurrences" />
+                            <Spinner aria-label={t("events:loadingCalendarOccurrences")} />
                         </div>
                     </div>
                 )}
                 {query.isError ? (
                     <div className="dashboard-calendar-error space-y-2 p-2 text-center text-sm" role="status">
                         <p>{query.error instanceof OccurrenceRequestLimit
-                            ? "Could not load the full month. Try narrower filters or retry."
-                            : "Could not load the calendar. Try narrower filters or retry."}</p>
+                            ? t("events:incompleteMonth")
+                            : t("events:loadCalendarFailed")}</p>
                         <Button type="button" size="sm" variant="outline" onClick={() => query.refetch({ cancelRefetch: false })}
-                            disabled={query.isFetching}>Retry</Button>
+                            disabled={query.isFetching}>{t("shared:retry")}</Button>
                     </div>
                 ) : (
                     <DayContents.Provider value={{ rows: query.data?.days, colorFor, previewLimit, ready,
                         weekStart: weekStart.toString(), weekEnd }}>
                         <Calendar timeZone="UTC" month={utcDate(month)} today={utcDate(today)} weekStartsOn={1}
-                            aria-label={monthLabel.format(utcDate(month))} onMonthChange={date => changeMonth(monthStart(dayString(date)))}
+                            aria-label={formatDate(utcDate(month), { month: "long", year: "numeric", timeZone: "UTC" })} onMonthChange={date => changeMonth(monthStart(dayString(date)))}
                             startMonth={utcDate("0001-01-01")} endMonth={utcDate("9999-12-01")}
                             hideNavigation components={dayComponents} classNames={calendarClasses} formatters={formatters}
                             onDayClick={(date, _modifiers, event) => {

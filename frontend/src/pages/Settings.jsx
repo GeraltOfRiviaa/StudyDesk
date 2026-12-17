@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import {
     InputGroup,
@@ -15,6 +16,7 @@ import { useUser} from "@/context/AuthContext"
 import { DeleteAccountButton } from "@/components/settings/DeleteAccountButton"
 
 function Settings() {
+    const { t } = useTranslation()
     const { user, session, refreshUser } = useUser()
     const navigate = useNavigate()
 
@@ -32,14 +34,14 @@ function Settings() {
             if (session.signal.aborted) return
             form.reset()
             toast.add(outcome === "unavailable"
-                ? { title: "Profile saved, but could not be refreshed", description: "Try refreshing the page.", type: "info" }
-                : { title: "User updated", type: "success" })
+                ? { title: t("auth:profileRefreshFailed"), description: t("auth:refreshPage"), type: "info" }
+                : { title: t("auth:profileUpdated"), type: "success" })
         } catch (err) {
             if (session.signal.aborted) return
             const description = await identityConflictMessage(err) ?? await apiErrorMessage(err)
             if (session.signal.aborted) return
             toast.add({
-                title: "Could not update the user",
+                title: t("auth:profileUpdateFailed"),
                 description,
                 type: "error",
             })
@@ -65,7 +67,7 @@ function Settings() {
                     control={form.control}
                     render={({ field, fieldState }) => (
                         <div className="flex flex-col my-2 gap-3 justify-between">
-                            <p className="font-semibold text-xl">Username</p>
+                            <p className="font-semibold text-xl">{t("auth:username")}</p>
                             <InputGroup>
                                 <InputGroupInput
                                     {...field}
@@ -75,7 +77,7 @@ function Settings() {
                             </InputGroup>
                             {fieldState.invalid && (
                                 <p className="text-sm text-destructive">
-                                    {fieldState.error?.message}</p>
+                                    {fieldState.error?.message && t(fieldState.error.message)}</p>
                             )}
                         </div>
                     )}
@@ -87,7 +89,7 @@ function Settings() {
                     control={form.control}
                     render={({ field, fieldState }) => (
                         <div className="flex flex-col my-2 gap-3 justify-between">
-                            <p className="font-semibold text-xl">Email</p>
+                            <p className="font-semibold text-xl">{t("auth:email")}</p>
                             <InputGroup>
                                 <InputGroupInput
                                     {...field}
@@ -97,7 +99,7 @@ function Settings() {
                             </InputGroup>
                             {fieldState.invalid && (
                                 <p className="text-sm text-destructive">
-                                    {fieldState.error?.message}</p>
+                                    {fieldState.error?.message && t(fieldState.error.message)}</p>
                             )}
                         </div>
                     )}
@@ -105,8 +107,8 @@ function Settings() {
             </form>
 
             <div className="flex flex-row justify-between mt-4 ">
-                <Button variant="default" size="sm" className="rounded-md" type="submit" form="settings-mobile">Save</Button>
-                <Button variant="outline" size="sm" className="rounded-md" type="button" onClick={changePassword}>Change password</Button>
+                <Button variant="default" size="sm" className="rounded-md" type="submit" form="settings-mobile">{t("shared:save")}</Button>
+                <Button variant="outline" size="sm" className="rounded-md" type="button" onClick={changePassword}>{t("auth:changePassword")}</Button>
                 <DeleteAccountButton />
             </div>
         </div>

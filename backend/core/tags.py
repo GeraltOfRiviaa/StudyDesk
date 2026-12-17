@@ -1,5 +1,4 @@
 import logging
-import re
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from typing import Any, Literal
@@ -10,6 +9,7 @@ from pymongo.errors import PyMongoError
 from models.tag import PaginatedTags, TagPublic
 from database import db
 from core.async_work import finish_on_cancel
+from core.search_text import substring_filter
 from core.collections import ALLOWED_COLLECTIONS, ITEM_COLLECTIONS, visible_item_filter
 from core.container_writes import remove_filter_tags, settle_pending_write
 from core.indexes import SIMPLE_COLLATION, TAG_NAME_COLLATION
@@ -34,7 +34,7 @@ def to_tag(doc: dict) -> TagPublic:
 def build_tag_list_query(user_id: str, q: str | None) -> dict[str, Any]:
     query: dict[str, Any] = {"user_id": ObjectId(user_id)}
     if q:
-        query["name"] = {"$regex": re.escape(q), "$options": "i"}
+        query["name"] = substring_filter(q)
     return query
 
 

@@ -1,9 +1,11 @@
+import { useTranslation } from "react-i18next"
 import { cn } from "cn";
 import { Children } from "react";
 import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
 
 export function ItemModalFooter({ viewMode = false, submitLabel, submitDisabled, onDelete, deleteDisabled, actions, className }) {
+    const { t } = useTranslation()
     const hasEditorActions = !viewMode && (submitLabel || onDelete);
     if (!hasEditorActions && !Children.toArray(actions).length) return null;
 
@@ -17,7 +19,7 @@ export function ItemModalFooter({ viewMode = false, submitLabel, submitDisabled,
             {actions}
             {!viewMode && onDelete && (
                 <Button type="button" size="sm" variant="destructive" onClick={onDelete} disabled={deleteDisabled}>
-                    Delete
+                    {t("shared:delete")}
                 </Button>
             )}
         </DialogFooter>

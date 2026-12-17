@@ -1,3 +1,6 @@
+import { apiErrorMessage } from "@/api/errors"
+import { useTranslation } from "react-i18next"
+import i18n from "../../i18n/index.js"
 import { useId, useLayoutEffect, useRef, useState } from "react"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -18,20 +21,20 @@ import { CreateFileSchema } from "@/schemas"
 const REJECTED_UPLOAD_STATUSES = new Set([400, 401, 403, 408, 409, 413, 415, 422, 429])
 
 async function uploadErrorToast(error) {
-    const body = error instanceof Response ? await error.clone().json().catch(() => null) : null
-    const detail = typeof body?.detail === "string" ? body.detail : body?.detail?.[0]?.msg
+    const detail = await apiErrorMessage(error)
     if (error instanceof Response && REJECTED_UPLOAD_STATUSES.has(error.status)) {
-        return { title: "Could not upload file", description: detail, type: "error" }
+        return { title: i18n.t("files:uploadFailed"), description: detail, type: "error" }
     }
 
     return {
-        title: "Could not confirm file upload",
-        description: [detail, "Check the Library before retrying."].filter(Boolean).join(" "),
+        title: i18n.t("files:uploadUnconfirmed"),
+        description: [detail, i18n.t("files:checkLibrary")].filter(Boolean).join(" "),
         type: "error",
     }
 }
 
 export function FileCreateModal({ onClose, initialTagIds = [] }) {
+    const { t } = useTranslation()
     const id = useId()
     const [selection, setSelection] = useState(null)
     const [dragging, setDragging] = useState(false)
@@ -78,18 +81,18 @@ export function FileCreateModal({ onClose, initialTagIds = [] }) {
     async function onSubmit(metadata) {
         if (signal.aborted || isSubmitting()) return
         if (!selection) {
-            toast.add({ title: "Select a file to upload.", type: "error" })
+            toast.add({ title: t("files:selectFile"), type: "error" })
             return
         }
 
         try {
             const result = await submit(selection.file, { ...metadata, links: form.getValues("links") })
             if (!result || signal.aborted) return
-            toast.add({ title: "File uploaded", type: "success" })
+            toast.add({ title: t("files:uploaded"), type: "success" })
             if (result.linksFailed) {
                 toast.add({
-                    title: "Some links could not be saved",
-                    description: "Check the upload in the Library.",
+                    title: t("files:linksSaveFailed"),
+                    description: t("files:checkUpload"),
                     type: "error",
                 })
             }
@@ -103,18 +106,18 @@ export function FileCreateModal({ onClose, initialTagIds = [] }) {
 
     function showValidationError(errors) {
         if (!signal.aborted && !isSubmitting()) {
-            toast.add({ title: "Check the file details", description: errors.title?.message ?? errors.tags?.message, type: "error" })
+            toast.add({ title: t("files:checkDetails"), description: t(errors.title?.message ?? errors.tags?.message ?? "errors:invalidValue"), type: "error" })
         }
     }
 
     return (
         <form onSubmit={form.handleSubmit(onSubmit, showValidationError)} className="flex min-h-0 flex-1 flex-col" aria-busy={isPending}>
             <ItemModalLayout
-                header={<ItemModalHeader title="Upload File" />}
+                header={<ItemModalHeader title={t("files:uploadTitle")} />}
                 footer={<ItemModalFooter
-                    submitLabel={isPending ? <><Spinner aria-hidden="true" /> Uploading…</> : "Upload"}
+                    submitLabel={isPending ? <><Spinner aria-hidden="true" /> {t("files:uploading")}</> : t("files:upload")}
                     submitDisabled={isPending || !selection}
-                    actions={<Button type="button" size="sm" variant="outline" onClick={onClose} disabled={isPending}>Cancel</Button>}
+                    actions={<Button type="button" size="sm" variant="outline" onClick={onClose} disabled={isPending}>{t("shared:cancel")}</Button>}
                 />}
             >
                 <FieldGroup>
@@ -153,7 +156,7 @@ export function FileCreateModal({ onClose, initialTagIds = [] }) {
                                     {selection.preview ? (
                                         <img src={selection.preview} alt="" className="max-h-44 w-full rounded-md bg-muted object-contain" />
                                     ) : (
-                                        <div className="grid h-24 place-items-center rounded-md bg-muted" role="img" aria-label="PDF preview placeholder">
+                                        <div className="grid h-24 place-items-center rounded-md bg-muted" role="img" aria-label={t("files:pdfPlaceholder")}>
                                             <FileText className="size-8 text-muted-foreground" aria-hidden="true" />
                                         </div>
                                     )}
@@ -175,17 +178,17 @@ export function FileCreateModal({ onClose, initialTagIds = [] }) {
                                     onClick={() => { if (!isSubmitting()) picker.current?.click() }}
                                 >
                                     <Upload aria-hidden="true" />
-                                    {selection ? "Change file" : "Choose file"}
+                                    {selection ? t("files:changeFile") : t("files:chooseFile")}
                                 </Button>
-                                {selection && <Button type="button" variant="ghost" size="sm" onClick={removeFile} disabled={isPending}>Remove</Button>}
+                                {selection && <Button type="button" variant="ghost" size="sm" onClick={removeFile} disabled={isPending}>{t("files:remove")}</Button>}
                             </div>
                             <FieldDescription id={`${id}-formats`} className="mt-2">
-                                Or drop a PDF, PNG, JPG, or JPEG here. Up to 10 MiB.
+                                {t("files:formats")}
                             </FieldDescription>
                         </div>
                     </Field>
                     <Field data-invalid={!!titleError}>
-                        <FieldLabel htmlFor={`${id}-title`} className="text-lg">Title</FieldLabel>
+                        <FieldLabel htmlFor={`${id}-title`} className="text-lg">{t("library:title")}</FieldLabel>
                         <Input
                             {...title}
                             id={`${id}-title`}

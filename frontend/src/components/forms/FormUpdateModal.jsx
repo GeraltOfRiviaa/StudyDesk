@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { useLayoutEffect, useRef, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { useForm, useWatch } from "react-hook-form"
@@ -28,13 +29,14 @@ const metadataFields = {
     title: "title", description: "description", minutes: "time_to_finish", seconds: "time_to_finish", tags: "tags",
 }
 const resetMessages = {
-    reset: "Results reset.",
-    conflict: "The result history changed. Review the latest history before confirming another reset.",
-    rejected: "Could not reset results. Review the current history before trying again.",
-    uncertain: "Could not confirm the reset. Retry the same reset to verify that cleanup finished.",
+    reset: "forms:resetDone",
+    conflict: "forms:resetConflict",
+    rejected: "forms:resetFailed",
+    uncertain: "forms:resetUnconfirmed",
 }
 
 function FormEditor({ detail, linkDraft, onClose }) {
+    const { t } = useTranslation()
     const form = detail.data
     const location = useLocation()
     const navigate = useNavigate()
@@ -155,7 +157,7 @@ function FormEditor({ detail, linkDraft, onClose }) {
             const result = await save({ metadata, links: pendingLinks })
             if (!result || signal.aborted) return
             if (result.saved) {
-                close("Form updated")
+                close(t("forms:updated"))
                 return
             }
 
@@ -164,31 +166,31 @@ function FormEditor({ detail, linkDraft, onClose }) {
             if (result.form) reconcileMetadata(result.form, draft, result.stage === "metadata")
             if (result.links) reconcileLinks(result.links, draft.links)
             if (metadataMatches && !pendingLinks) {
-                close("Form updated")
+                close(t("forms:updated"))
                 return
             }
             const reread = result.stage === "metadata" ? result.form : result.links
             setReview(reread ? null : result.stage)
             toast.add({
-                title: metadataMatches ? "Form details saved. Link changes are pending."
-                    : result.stage === "metadata" ? "Could not confirm the form update"
-                    : result.form ? "Form details saved, but some links may not have been saved" : "Could not confirm all link changes",
-                description: reread ? "Review the remaining changes before saving again." : "Reload the current values before saving again.",
+                title: metadataMatches ? t("forms:detailsSavedLinksPending")
+                    : result.stage === "metadata" ? t("forms:updateUnconfirmed")
+                    : result.form ? t("forms:someLinksPending") : t("forms:linksUnconfirmed"),
+                description: reread ? t("forms:reviewChanges") : t("forms:reloadBeforeSave"),
                 type: "error",
             })
         } catch {
-            if (!signal.aborted) toast.add({ title: "Could not confirm the form update", type: "error" })
+            if (!signal.aborted) toast.add({ title: t("forms:updateUnconfirmed"), type: "error" })
         }
     }
 
     async function onDelete() {
         if (viewMode || signal.aborted || review || isWorking() || isResetting() ||
-            !window.confirm(`Delete “${form.title}” and its associated links, attempts, and results?`)) return
+            !window.confirm(t("forms:confirmDelete", { title: form.title }))) return
         try {
             const result = await remove()
             if (!result || signal.aborted) return
             if (result.deleted || result.missing) {
-                close(result.deleted ? "Form deleted" : "Form is no longer available")
+                close(result.deleted ? t("forms:deleted") : t("forms:noLongerAvailable"))
                 return
             }
             const draft = getValues()
@@ -196,9 +198,9 @@ function FormEditor({ detail, linkDraft, onClose }) {
             if (result.links) reconcileLinks(result.links, draft.links)
             if (!result.form) setReview("delete")
             else if (!result.links && savedLinks.current) setReview("links")
-            toast.add({ title: "Could not confirm form deletion", type: "error" })
+            toast.add({ title: t("forms:deleteUnconfirmed"), type: "error" })
         } catch {
-            if (!signal.aborted) toast.add({ title: "Could not confirm form deletion", type: "error" })
+            if (!signal.aborted) toast.add({ title: t("forms:deleteUnconfirmed"), type: "error" })
         }
     }
 
@@ -208,9 +210,9 @@ function FormEditor({ detail, linkDraft, onClose }) {
         if (signal.aborted) return
         if (result.isError) {
             if (review === "delete" && result.error instanceof Response && result.error.status === 404) {
-                close("Form is no longer available")
+                close(t("forms:noLongerAvailable"))
             } else {
-                toast.add({ title: `Could not reload ${review === "links" ? "links" : "the form"}`, type: "error" })
+                toast.add({ title: t(review === "links" ? "forms:reloadLinksFailed" : "forms:reloadFormFailed"), type: "error" })
             }
             return
         }
@@ -222,12 +224,12 @@ function FormEditor({ detail, linkDraft, onClose }) {
 
     const linksStatus = !currentLinks.data && (currentLinks.isError ? (
         <div className="flex flex-wrap items-center gap-2">
-            <span role="alert">Could not load links.</span>
+            <span role="alert">{t("forms:loadLinksFailed")}</span>
             <Button type="button" size="sm" variant="outline" disabled={working || currentLinks.isFetching}
-                onClick={() => currentLinks.refetch({ cancelRefetch: false })}>Retry links</Button>
+                onClick={() => currentLinks.refetch({ cancelRefetch: false })}>{t("forms:retryLinks")}</Button>
         </div>
-    ) : <p role="status">Loading links…</p>)
-    const questionsHint = !form.questions?.length && <p className="text-sm text-muted-foreground">Add questions before taking this test.</p>
+    ) : <p role="status">{t("forms:loadingLinks")}</p>)
+    const questionsHint = !form.questions?.length && <p className="text-sm text-muted-foreground">{t("forms:addQuestionsToTake")}</p>
 
     return (
         <form noValidate onSubmit={event => handleSubmit(onSubmit)(event)} className="flex min-h-0 flex-1 flex-col" aria-busy={working}>
@@ -239,44 +241,44 @@ function FormEditor({ detail, linkDraft, onClose }) {
                 </ItemModalHeader>}
                 footer={<ItemModalFooter
                     viewMode={viewMode}
-                    submitLabel={saving ? "Saving…" : "Save changes"}
+                    submitLabel={saving ? t("forms:saving") : t("library:saveChanges")}
                     submitDisabled={blocked || !isDirty}
                     onDelete={onDelete}
                     deleteDisabled={blocked}
                     className="flex-row flex-wrap justify-center sm:justify-center"
                     actions={<>
                         <Button type="button" size="sm" variant="outline" disabled={blocked} onClick={() => openFormPage("questions")}>
-                            Edit questions
+                            {t("forms:editQuestions")}
                         </Button>
                         <Button type="button" size="sm" variant="outline" disabled={blocked} onClick={() => openFormPage("results")}>
-                            View results
+                            {t("forms:viewResults")}
                         </Button>
                         <Button type="button" size="sm" variant="outline" disabled={blocked || !form.questions?.length}
-                            onClick={() => openFormPage("test")}>Take test</Button>
+                            onClick={() => openFormPage("test")}>{t("forms:takeTest")}</Button>
                         {!viewMode && canReset && <Button type="button" size="sm" variant="destructive" disabled={blocked || isSubmitting}
-                            onClick={() => setConfirmRevision(history.revision)}>Reset results</Button>}
+                            onClick={() => setConfirmRevision(history.revision)}>{t("forms:resetResults")}</Button>}
                     </>}
                 />}
             >
                 {viewMode ? <div className="mx-auto max-w-xl space-y-3 px-1 pb-1">
                     <FormView form={form} history={history} />
                     <FormHistoryStatus history={history} />
-                    {hasDraft && <p className="text-sm text-muted-foreground">Some links are pending. Switch to Edit to review them.</p>}
+                    {hasDraft && <p className="text-sm text-muted-foreground">{t("forms:editPendingLinks")}</p>}
                     {linksStatus}
                     {questionsHint}
                 </div> : <FieldGroup className="mx-auto max-w-xl px-1 pb-1">
                     {review && (
                         <div className="space-y-2">
-                            <p role="alert" className="text-sm">Reload the current values before trying again.</p>
+                            <p role="alert" className="text-sm">{t("forms:reloadBeforeRetry")}</p>
                             <Button type="button" size="sm" variant="outline" disabled={working} onClick={reviewChanges}>
-                                {review === "links" ? "Reload links" : "Reload form"}
+                                {review === "links" ? t("forms:reloadLinks") : t("forms:reloadForm")}
                             </Button>
                         </div>
                     )}
-                    {resetting && <p role="status" className="text-sm">Resetting results…</p>}
-                    {resetNotice && <p role="status" className="text-sm">{resetNotice}</p>}
+                    {resetting && <p role="status" className="text-sm">{t("forms:resettingResults")}</p>}
+                    {resetNotice && <p role="status" className="text-sm">{t(resetNotice)}</p>}
                     {recoveryRevision !== null && <Button type="button" variant="outline" disabled={blocked || isSubmitting}
-                        className="self-start" onClick={() => confirmResultsReset(recoveryRevision)}>Retry same reset</Button>}
+                        className="self-start" onClick={() => confirmResultsReset(recoveryRevision)}>{t("forms:retryReset")}</Button>}
                     <FormHistoryStatus history={history} disabled={working} showLoading={false} />
                     <FormMetadataFields register={register} errors={errors} disabled={working} />
                     <ItemRelationsFields
@@ -293,12 +295,12 @@ function FormEditor({ detail, linkDraft, onClose }) {
             {confirmRevision !== null && <Dialog open onOpenChange={open => { if (!open) setConfirmRevision(null) }}>
                 <DialogContent showCloseButton={false}>
                     <DialogHeader>
-                        <DialogTitle>Reset results?</DialogTitle>
-                        <DialogDescription>This permanently deletes all results for this form and invalidates unfinished attempts.</DialogDescription>
+                        <DialogTitle>{t("forms:confirmReset")}</DialogTitle>
+                        <DialogDescription>{t("forms:confirmResetBody")}</DialogDescription>
                     </DialogHeader>
                     <DialogFooter>
-                        <Button type="button" variant="outline" onClick={() => setConfirmRevision(null)}>Cancel</Button>
-                        <Button type="button" variant="destructive" onClick={() => confirmResultsReset(confirmRevision)}>Reset results</Button>
+                        <Button type="button" variant="outline" onClick={() => setConfirmRevision(null)}>{t("shared:cancel")}</Button>
+                        <Button type="button" variant="destructive" onClick={() => confirmResultsReset(confirmRevision)}>{t("forms:resetResults")}</Button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>}

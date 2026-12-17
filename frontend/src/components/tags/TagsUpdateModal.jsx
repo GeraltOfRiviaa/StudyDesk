@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { useForm } from "react-hook-form";
@@ -16,6 +17,7 @@ import { useModalWork } from "@/hooks/useModalWork";
 // UPDATE TAG FORM
 // Rendered inside TagRow's DialogContent. `tag` is the detail response (with usage).
 export function UpdateTag({ tag, onUpdated, onClose }) {
+    const { t } = useTranslation()
     const { signal, write } = useModalWork();
     const [confirmingDelete, setConfirmingDelete] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
@@ -34,14 +36,14 @@ export function UpdateTag({ tag, onUpdated, onClose }) {
             }));
             if (signal.aborted) return;
 
-            toast.add({ title: "Tag updated", type: "success" });
+            toast.add({ title: t("library:tagUpdated"), type: "success" });
             onUpdated?.({ ...tag, ...updatedTag });
             onClose?.();
         } catch {
             if (signal.aborted) return;
             toast.add({
-                title: "Could not update tag",
-                description: "Try again later",
+                title: t("library:tagUpdateFailed"),
+                description: t("library:tryLater"),
                 type: "error",
             });
         }
@@ -71,7 +73,7 @@ export function UpdateTag({ tag, onUpdated, onClose }) {
                     if (!signal.aborted && refreshError.status === 404) onClose?.();
                 }
             } else {
-                setDeleteError("Could not delete this tag. Try again.");
+                setDeleteError(t("library:tagDeleteFailed"));
             }
         } finally {
             if (!signal.aborted) setIsDeleting(false);
@@ -86,33 +88,33 @@ export function UpdateTag({ tag, onUpdated, onClose }) {
             else void form.handleSubmit(onSubmit)(event)
         }} className="flex min-h-0 flex-1 flex-col">
             <ItemModalLayout
-                header={<DialogHeader className="shrink-0 pb-3"><DialogTitle className="text-2xl">Edit Tag</DialogTitle></DialogHeader>}
+                header={<DialogHeader className="shrink-0 pb-3"><DialogTitle className="text-2xl">{t("library:editTag")}</DialogTitle></DialogHeader>}
                 footer={<DialogFooter className="shrink-0 sm:justify-start">
                     {confirmingDelete ? <>
                         <Button type="button" size="sm" variant="destructive" disabled={isDeleting} onClick={handleDelete}>
-                            Confirm delete
+                            {t("library:confirmDelete")}
                         </Button>
                         <Button type="button" size="sm" variant="outline" disabled={isDeleting} onClick={() => {
                             setConfirmingDelete(false);
                             setDeleteError(null);
-                        }}>Back</Button>
+                        }}>{t("shared:back")}</Button>
                     </> : <>
-                        <Button type="submit" size="sm" disabled={form.formState.isSubmitting}>Save changes</Button>
-                        <Button type="button" size="sm" variant="destructive" onClick={() => setConfirmingDelete(true)}>Delete</Button>
-                        <Button type="button" size="sm" variant="outline" onClick={onClose}>Cancel</Button>
+                        <Button type="submit" size="sm" disabled={form.formState.isSubmitting}>{t("library:saveChanges")}</Button>
+                        <Button type="button" size="sm" variant="destructive" onClick={() => setConfirmingDelete(true)}>{t("shared:delete")}</Button>
+                        <Button type="button" size="sm" variant="outline" onClick={onClose}>{t("shared:cancel")}</Button>
                     </>}
                 </DialogFooter>}>
                 <div className="flex flex-col gap-4">
                     <TagFields form={form} prefix="edit-tag" />
                     <div className="text-sm text-muted-foreground">
                         {total === 0
-                            ? "Not used anywhere yet."
-                            : `Used on ${total} item${total === 1 ? "" : "s"}: ` +
-                            Object.entries(by_collection).filter(([, n]) => n > 0).map(([coll, n]) => `${coll} (${n})`).join(", ")}
+                            ? t("library:unusedTag")
+                            : t("library:tagUsage", { count: total }) + " " +
+                            Object.entries(by_collection).filter(([, n]) => n > 0).map(([coll, n]) => `${t(`shared:${coll}`)} (${n})`).join(", ")}
                     </div>
                     {confirmingDelete && <div className="flex flex-col gap-2">
                         <p className="text-sm">
-                            {total > 0 ? `Used on ${total} item${total === 1 ? "" : "s"}, delete anyway?` : "Delete this tag?"}
+                            {total > 0 ? t("library:tagUsageConfirm", { count: total }) : t("library:deleteTag")}
                         </p>
                         {deleteError && <p role="alert" className="text-destructive">{deleteError}</p>}
                     </div>}
