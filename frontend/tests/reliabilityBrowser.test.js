@@ -334,6 +334,26 @@ test("Language controls preserve an unfinished sign-in and persist across auth r
         await waitFor(() => evaluate(() => !!document.querySelector('[role="table"][aria-label="Položky knihovny"]')), "Czech Library")
         const search = await evaluate(() => location.search)
         await click("Vybrat poznámku alice note", '[role="checkbox"]')
+        const verifyHeader = async (groupLabel, themeLabel, themes) => {
+            for (const [theme, className] of themes) {
+                await click(themeLabel, "header button")
+                await click(theme, '[role="menuitem"]')
+                await waitFor(() => evaluate(name => document.documentElement.classList.contains(name) &&
+                    !document.querySelector('[role="menuitem"]')?.getClientRects().length, className), theme)
+                for (const width of [320, 1280]) {
+                    await viewport(width)
+                    await waitFor(() => evaluate((label, width) => {
+                        const group = [...document.querySelectorAll(`header [aria-label="${label}"]`)]
+                            .find(element => element.getClientRects().length > 0)
+                        const box = group?.getBoundingClientRect()
+                        return innerWidth === width && box && box.left >= 0 && box.right <= width &&
+                            document.documentElement.scrollWidth <= width
+                    }, groupLabel, width), `${groupLabel} fits at ${width}px in the ${className} theme`)
+                }
+            }
+        }
+        await verifyHeader("Vzhled", "Změnit motiv", [["Světlý", "light"], ["Tmavý", "dark"]])
+        await viewport(390)
         await click("Jazyk", 'header button[aria-label="Jazyk"]')
         await click("English", '[role="menuitemradio"]')
         await waitFor(() => evaluate(() => {
@@ -341,7 +361,7 @@ test("Language controls preserve an unfinished sign-in and persist across auth r
             return document.documentElement.lang === "en" && selection?.getAttribute("aria-checked") === "true"
         }), "Library selection survives the language switch")
         assert.equal(await evaluate(() => location.search), search)
-        assert.equal(await evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true)
+        await verifyHeader("Appearance", "Toggle theme", [["Light", "light"], ["Dark", "dark"]])
     }, "cs-CZ")
 })
 
@@ -1000,7 +1020,7 @@ test("Dashboard floating controls keep the last tile reachable and the native gu
             const item = group.querySelector("button")
             return style.backgroundColor === "rgba(0, 0, 0, 0)" && style.borderTopWidth === "0px" &&
                 style.borderRadius === "0px" && style.boxShadow === "none" && style.columnGap === "6px" &&
-                Math.round(item.getBoundingClientRect().left - group.getBoundingClientRect().left) === 7
+                Math.abs(item.getBoundingClientRect().left - group.getBoundingClientRect().left) <= 1
         })
         await viewport(1250, 800)
         await command("Page.navigate", { url: new URL("/", libraryUrl).href })
@@ -1602,11 +1622,12 @@ test("Dashboard creation wizard validates choices and keeps immediate adds acros
         }
         rotateVersions(["tablet"])
         await choose("Finish")
-        await ui.toast("The dashboard layout changed.")
+        await ui.toast("The dashboard layout changed. Reload before retrying.")
         assert.equal(await evaluate(() => document.querySelector('[role=dialog] input[maxlength="150"]').value), "  Events calendar  ")
         assert.equal(writes.length, 1)
         const retryVersions = { ...snapshot.layout_versions }
         fixture.addWrite = (_res, send, next) => send({
+            code: "container_create_unconfirmed",
             detail: 'Could not confirm container creation. Reload before retrying (ID: ' + next.id + ').',
         }, 503)
         // The editor's synchronous guard covers two submits in the same event loop turn.
@@ -2584,8 +2605,8 @@ test("Dashboard single shortcuts adapt to tile dimensions and load only their ne
         await inTile(form, "Latest result 89.25%")
         await waitFor(() => evaluate((selector, start) => {
             const time = document.querySelector(selector + " time")
-            return time?.dateTime === start && time.textContent === new Intl.DateTimeFormat(undefined, {
-                timeZone: "Asia/Tokyo", dateStyle: "medium", timeStyle: "short",
+            return time?.dateTime === start && time.textContent === new Intl.DateTimeFormat("en-US", {
+                timeZone: "Asia/Tokyo", dateStyle: "medium", timeStyle: "short", hourCycle: "h23",
             }).format(new Date(start))
         }, tile(event), startTime), "next start formatted in the event timezone")
         assert.ok(summaryQueries.every(query => query.limit === "1" && !query.cursor))
@@ -2845,7 +2866,7 @@ function calendarControls({ command, evaluate }) {
     const openMonth = tile => click(tile + ' button[aria-label="Month"]')
     const openYear = tile => click(tile + ' button[aria-label="Year"]')
     const monthName = (month, format) => evaluate((month, format) =>
-        new Intl.DateTimeFormat(undefined, { month: format, timeZone: "UTC" })
+        new Intl.DateTimeFormat("en-US", { month: format, timeZone: "UTC" })
             .format(new Date(Date.UTC(2000, month - 1, 1))), month, format)
     const searchYear = year => waitFor(() => evaluate(year => {
         const input = document.querySelector('input[aria-label="Search year"]')
@@ -3103,9 +3124,10 @@ test("Dashboard calendars page month data, preview independent filters and open 
         await ui.text("No events on this day.")
         await ui.click("Close", ui.dialog + " button")
         await ui.click("Add event to Course calendar", tile(first) + " header button")
+        const [chosenYear, chosenMonth, chosenDay] = chosen.split("-")
         await waitFor(() => evaluate(date =>
             document.querySelector('[role=dialog] input[name=date]')?.value === date &&
-            !!document.querySelector('[role=dialog] [aria-label^="Remove Course"]'), chosen),
+            !!document.querySelector('[role=dialog] [aria-label^="Remove Course"]'), `${chosenMonth}/${chosenDay}/${chosenYear}`),
         "editable date and tag defaults")
         await field("title", "Created in the calendar")
         await field("time", "12:30")
@@ -4185,7 +4207,7 @@ test("test taking preserves answers and makes abandonment win over the countdown
             const replay = savedAttempts.has(attempt.attempt_id)
             const receivedAt = Date.now()
             submissions.push({ attemptId: attempt.attempt_id, body: JSON.parse(body), receivedAt })
-            if (submitError) return send({ detail: submitError.detail }, submitError.status)
+            if (submitError) return send({ detail: submitError.detail, code: submitError.code }, submitError.status)
             if (!replay && receivedAt >= Date.parse(attempt.expires_at)) return send({ detail: "Attempt expired" }, 410)
             savedAttempts.add(attempt.attempt_id)
             if (rejectFirst && !replay) return send({ detail: "Result written but acknowledgement lost" }, 503)
@@ -4448,7 +4470,8 @@ test("test taking preserves answers and makes abandonment win over the countdown
         await begin()
         await waitFor(hasTimer, "timed attempt before logout")
         await evaluate(() => { window.confirm = () => true })
-        await click('header button:has([data-slot="avatar"])')
+        await command("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
+        await click('header button[aria-label="Account menu"]')
         await click("[role=menuitem]", "Logout")
         await waitFor(() => releaseDelete, "logout waits for deletion")
         assert.equal(loggedOut(), 0)
@@ -4462,9 +4485,9 @@ test("test taking preserves answers and makes abandonment win over the countdown
 
         fixture.authStatus = 200
         duration = null
-        for (const [status, detail] of [[409, "The form's questions changed. Start a new attempt."],
-            [410, "This test attempt has expired."]]) {
-            submitError = { status, detail }
+        for (const [status, code, detail] of [[409, "attempt_questions_changed", "The form's questions changed. Start a new attempt."],
+            [410, "attempt_expired", "This test attempt has expired."]]) {
+            submitError = { status, code, detail }
             await go(testPath)
             const prior = starts.length
             await waitFor(() => text("main button", "Begin test"), "direct visit needs Begin")
@@ -5611,7 +5634,7 @@ test("Event View shows the saved local schedule and guards drafts in Chrome", {
         assert.deepEqual(seriesSchedule[0].times.map(([date]) => date), ["2026-03-28", "2026-03-29"])
         assert.deepEqual(seriesSchedule[1].times, [[series.start_time, "23:30"], ["2026-03-29T02:30:00Z", "04:30"]])
         assert.match(seriesSchedule[1].text, /Europe\/Prague/)
-        const cutoff = await evaluate(() => new Intl.DateTimeFormat(undefined, { dateStyle: "long", timeZone: "UTC" })
+        const cutoff = await evaluate(() => new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" })
             .format(new Date("2026-04-04")))
         assert.equal(seriesSchedule[2].text, `Repeats every 2 weeks on Monday and Saturday until ${cutoff}.`)
         assert.deepEqual(await evaluate(dialog => [...document.querySelectorAll(dialog + " dl li")].map(item => item.textContent), dialog),
@@ -5728,7 +5751,9 @@ test("Event editor saves the series and preserves the draft across exclusions an
         if (route.startsWith(`${eventPath}/exceptions/`)) {
             const date = route.split("/").at(-1)
             exceptions.push([method, date])
-            if (date === "2099-06-30") return send({ detail: "2099-06-30 is not an occurrence of this event" }, 422)
+            if (date === "2099-06-30") return send({
+                code: "event_date_not_occurrence", detail: "2099-06-30 is not an occurrence of this event",
+            }, 422)
             saved = { ...saved, exceptions: method === "PUT" ? [date] : [] }
             return send(saved)
         }
@@ -5931,7 +5956,7 @@ test("Event editor saves the series and preserves the draft across exclusions an
         await waitFor(() => evaluate(dialog => document.querySelector(`${dialog} input[name="time"]`).value.startsWith("08:30"), dialog), "timezone keeps the original instant")
         await fill(`${dialog} input[id$="-date"]:not([name])`, "06/30/2099")
         await click(button, "Exclude")
-        await text("2099-06-30 is not an occurrence")
+        await text("This event does not occur on the selected date.")
         await fill(`${dialog} input[id$="-date"]:not([name])`, "06/29/2099")
         await click(`${dialog} [aria-label="Choose occurrence date"]`)
         await click('[data-slot="calendar"] [data-day="2099-06-29"] button')

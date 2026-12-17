@@ -86,7 +86,6 @@ class FormValidationTests(unittest.TestCase):
             (question(input_type="single"), "enum"),
             (question(options=[{"id": 1, "answer": "Yes"}]), "at least 2"),
             (question(options=[{"id": 1, "answer": "Yes"}, {"id": 1, "answer": "No"}]), "option IDs must be unique"),
-            (question(correct_options=[3]), "correct option ID 3 is missing"),
             (question(input_type="multiple_choice", correct_options=[]), "at least 1"),
             (question(input_type="single_choice", correct_options=[1, 2]), "exactly one correct option"),
             (question(input_type="true_false", correct_options=[1, 2]), "exactly one correct option"),
@@ -97,6 +96,11 @@ class FormValidationTests(unittest.TestCase):
         for entry, message in cases:
             with self.subTest(entry=entry), self.assertRaisesRegex(ValidationError, message):
                 Question.model_validate(entry)
+
+    def test_missing_correct_option_uses_a_stable_validation_code(self):
+        with self.assertRaises(ValidationError) as error:
+            Question.model_validate(question(correct_options=[3]))
+        self.assertEqual(error.exception.errors()[0]["type"], "correct_option_missing")
 
     def test_duplicate_correct_option_ids_are_rejected_for_multiple_choice(self):
         with self.assertRaises(ValidationError) as error:

@@ -27,13 +27,17 @@ function translate(t, group, code, params = {}) {
     return t(key, { replace })
 }
 
+export function formatValidationIssue(issue, t = i18n.t.bind(i18n)) {
+    return translate(t, "validation", issue?.type, issue?.ctx) ?? t("errors:invalidValue")
+}
+
 export function formatApiError(error, payload, { t = i18n.t.bind(i18n), fallback } = {}) {
     if (error?.name === "AbortError") return null
     if (error instanceof TypeError) return t("errors:network")
     const detail = payload?.detail
     if (Array.isArray(detail) && detail.length) {
         return detail.map(issue => {
-            const message = translate(t, "validation", issue?.type, issue?.ctx) ?? t("errors:invalidValue")
+            const message = formatValidationIssue(issue, t)
             // Field paths can contain array indices. Prefer the closest documented field label.
             const location = Array.isArray(issue?.loc) ? issue.loc : []
             const field = location.slice(1).reverse().find(name =>

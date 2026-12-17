@@ -33,7 +33,7 @@ test("literal translation references resolve in both catalogs", async () => {
     const files = entries.filter(entry => /\.(js|jsx)$/.test(entry))
     for (const file of files) {
         const code = await readFile(new URL(file.replaceAll("\\", "/"), source), "utf8")
-        for (const [, key] of code.matchAll(/\bt\(["\']([a-z]+:[\w.]+)["\']/g)) {
+        for (const [, key] of code.matchAll(/\bt\(["']([a-z]+:[\w.]+)["']/g)) {
             for (const lng of ["en", "cs"]) {
                 assert.ok(i18n.exists(key, { lng, fallbackLng: false, count: 2 }), `${file}: ${lng} ${key}`)
             }
