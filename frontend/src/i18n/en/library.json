@@ -195,7 +195,7 @@
   "deleted_note": "note deleted",
   "deleted_file": "file deleted",
   "deleted_event": "event deleted",
-  "deleted_form": "form deleted",
+  "deleted_form": "quiz deleted",
   "deleted_tag": "tag deleted",
   "deleteFailed": "Could not delete {{item}}",
   "bulkProgress": "{{message}} {{completed}} of {{total}} targets completed. {{confirmed}}.",

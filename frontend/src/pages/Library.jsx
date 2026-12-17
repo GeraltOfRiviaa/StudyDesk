@@ -23,13 +23,12 @@ import { useTagLookup } from "@/hooks/useTagLookup"
 import { ITEM_TYPES } from "@/lib/itemTypes"
 import { refreshAccountQueries } from "@/lib/accountQueries"
 
-const itemCreateOptions = Object.values(ITEM_TYPES).map(({ type, label, canCreate }) => ({
+const itemCreateOptions = Object.values(ITEM_TYPES).map(({ type, canCreate }) => ({
     type,
-    label,
     disabled: !canCreate,
 }))
 
-const tagCreateOptions = [{ type: "tag", label: "Tag" }]
+const tagCreateOptions = [{ type: "tag" }]
 
 function hasRestrictiveFilters(filters, itemsMode) {
     if (!itemsMode) return !!filters.q.trim()

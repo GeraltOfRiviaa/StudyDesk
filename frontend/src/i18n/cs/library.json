@@ -195,7 +195,7 @@
   "deleted_note": "Poznámka byla smazána.",
   "deleted_file": "Soubor byl smazán.",
   "deleted_event": "Událost byla smazána.",
-  "deleted_form": "Test byl smazán.",
+  "deleted_form": "Kvíz byl smazán.",
   "deleted_tag": "Štítek byl smazán.",
   "deleteFailed": "Nepodařilo se smazat {{item}}.",
   "bulkProgress": "{{message}} Dokončeno: {{completed}} z {{total}}. {{confirmed}}.",

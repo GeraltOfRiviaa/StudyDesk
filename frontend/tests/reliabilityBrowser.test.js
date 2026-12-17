@@ -1573,8 +1573,17 @@ test("Dashboard creation wizard validates choices and keeps immediate adds acros
         await command("Page.navigate", { url: new URL("/", libraryUrl).href })
         await ui.click("Edit dashboard")
         await ui.click("Add container")
-        await ui.text("Choose a widget type")
-        assert.deepEqual(await cards("Item type"), [["Event", "false"], ["Note", "false"], ["File", "false"], ["Form", "false"]])
+        await ui.text("Choose an item type")
+        assert.deepEqual(await cards("Item type"), [["Event", "false"], ["Note", "false"], ["File", "false"], ["Quiz", "false"]])
+        const changeLanguage = language => evaluate(async language => {
+            const { default: i18n } = await import("/src/i18n/index.js")
+            await i18n.changeLanguage(language)
+        }, language)
+        await changeLanguage("cs")
+        await ui.text("Vybrat typ položky")
+        assert.deepEqual(await cards("Typ položky"), [["Událost", "false"], ["Poznámka", "false"], ["Soubor", "false"], ["Kvíz", "false"]])
+        await changeLanguage("en")
+        await ui.text("Choose an item type")
         assert.equal(await evaluate(() => document.querySelector('[role=dialog] button[type=submit]') === null), true)
         await waitFor(() => evaluate(() => {
             const note = [...document.querySelectorAll('[aria-label="Item type"] button')]
@@ -2663,7 +2672,7 @@ test("Dashboard single shortcuts adapt to tile dimensions and load only their ne
         await openedInView(evaluate, ui.dialog, fileData.title)
         await waitFor(() => fixture.requests.some(request => request.route.endsWith("/preview")), "binary preview after open")
         await ui.click("Close", ui.dialog + " button")
-        await ui.click("Open form Practice quiz", tile(form) + " button")
+        await ui.click("Open quiz Practice quiz", tile(form) + " button")
         await openedInView(evaluate, ui.dialog, formData.title)
         await waitFor(() => fixture.requests.some(request => request.route === "/forms/" + form.item_id), "questions after open")
         await ui.click("", ui.dialog + " " + itemViewSwitch)
@@ -2672,14 +2681,14 @@ test("Dashboard single shortcuts adapt to tile dimensions and load only their ne
         await ui.text("Results reset.")
         await ui.click("Close", ui.dialog + " button")
         await inTile(form, "Not taken yet")
-        await ui.click("Open form Practice quiz", tile(form) + " button")
+        await ui.click("Open quiz Practice quiz", tile(form) + " button")
         await openedInView(evaluate, ui.dialog, formData.title)
-        await ui.click("Take test", ui.dialog + " button")
-        await ui.click("Begin test", "main button")
+        await ui.click("Take quiz", ui.dialog + " button")
+        await ui.click("Begin quiz", "main button")
         await ui.text("Check understanding")
         await ui.click("Submit", "main button")
-        await ui.click("Submit test", ui.dialog + " button")
-        await ui.text("Test complete")
+        await ui.click("Submit quiz", ui.dialog + " button")
+        await ui.text("Quiz complete")
         await ui.click("Back", "a")
         await inTile(form, "Latest result 0%")
         await ui.click("Open event Study group", tile(event) + " button")
@@ -3469,7 +3478,7 @@ test("desktop and mobile navigation open each item creation modal in Chrome", {
             element.click()
             return true
         }, selector, label), label ?? selector)
-        const items = [["Note", "Create Note"], ["Form", "Create Form"], ["File", "Upload File"], ["Event", "Create Event"]]
+        const items = [["Note", "Create Note"], ["Quiz", "Create Quiz"], ["File", "Upload File"], ["Event", "Create Event"]]
 
         await command("Page.navigate", { url: new URL("/", libraryUrl).href })
         for (const width of [1024, 390]) {
@@ -3900,7 +3909,7 @@ test("question builder protects drafts and reconciles versioned saves in Chrome"
         const addQuestion = () => click(add)
         const draftTitle = () => evaluate(selector => document.querySelector(selector)?.value, questionTitle)
         const save = () => click("main button", "Save questions")
-        const takeTestIsDisabled = () => text("main header button:disabled", "Take test")
+        const takeTestIsDisabled = () => text("main header button:disabled", "Take quiz")
         const build = () => click('[role=dialog] button', "Edit questions")
         const builderReady = () => waitFor(() => evaluate(selector => !!document.querySelector(selector), add), "builder loaded")
         const unloadIsBlocked = () => evaluate(() =>
@@ -3917,7 +3926,7 @@ test("question builder protects drafts and reconciles versioned saves in Chrome"
 
         fixture.authStatus = 200
         await go("/library?q=Builder&sort=title#forms")
-        await click('button[aria-label="Open form Builder quiz"]')
+        await click('button[aria-label="Open quiz Builder quiz"]')
         await modal("Builder quiz")
         await waitFor(() => text('[role=dialog] dd', "65%"), "results before editing questions")
         await click('[role=dialog] ' + itemViewSwitch)
@@ -4032,7 +4041,7 @@ test("question builder protects drafts and reconciles versioned saves in Chrome"
         assert.deepEqual(puts[2].questions[1].options.map(option => option.id), [2, 1])
         assert.deepEqual(puts[2].questions[1].correct_options, [2])
         assert.equal(puts[2].questions[2].options[0].description, "Optional detail")
-        await click("main header button", "Take test")
+        await click("main header button", "Take quiz")
         await waitFor(() => at(formPath + "/test"), "builder opens the test route after saving")
         await waitFor(() => text("main p", "Time limit 1:30. The clock starts when you begin."), "test uses saved metadata")
         await click("main a", "Back")
@@ -4040,17 +4049,17 @@ test("question builder protects drafts and reconciles versioned saves in Chrome"
         await click("main a", "Back")
         await waitFor(() => evaluate(() => location.pathname === "/library" &&
             location.search === "?q=Builder&sort=title" && location.hash === "#forms"), "originating Library URL")
-        await click('button[aria-label="Open form Builder quiz"]')
+        await click('button[aria-label="Open quiz Builder quiz"]')
         await modal("Builder quiz")
         await waitFor(() => text('[role=dialog] p', "Not taken yet"), "question changes cleared the modal statistics")
         assert.equal(await text('[role=dialog] dd', "3"), true)
         await build()
         await builderReady()
         assert.equal(await draftTitle(), "True false question")
-        assert.equal(await text("main header button:not(:disabled)", "Take test"), true)
+        assert.equal(await text("main header button:not(:disabled)", "Take quiz"), true)
 
         await fill(questionTitle, "Committed with error")
-        await waitFor(takeTestIsDisabled, "draft edits disable Take test")
+        await waitFor(takeTestIsDisabled, "draft edits disable Take quiz")
         commitWithError = true
         failReadback = true
         await save()
@@ -4066,7 +4075,7 @@ test("question builder protects drafts and reconciles versioned saves in Chrome"
         assert.equal(puts.length, 4)
         await click("main button", "Finish cleanup")
         await waitFor(async () => !(await text("main button", "Finish cleanup")), "cleanup verified")
-        assert.equal(await text("main header button:not(:disabled)", "Take test"), true)
+        assert.equal(await text("main header button:not(:disabled)", "Take quiz"), true)
         assert.deepEqual(puts[4], { ...puts[3], expected_questions_version: 3 })
 
         await fill(questionTitle, "Stale draft")
@@ -4124,7 +4133,7 @@ test("question builder protects drafts and reconciles versioned saves in Chrome"
 
         fixture.authStatus = 200
         await go("/forms/" + id(2051) + "/questions")
-        await waitFor(() => text("[role=alert]", "This form is unavailable."), "inaccessible form does not open an editor")
+        await waitFor(() => text("[role=alert]", "This quiz is unavailable."), "inaccessible form does not open an editor")
         await go("/forms/" + formId.toUpperCase() + "/questions")
         await builderReady()
         await addQuestion()
@@ -4243,15 +4252,15 @@ test("test taking preserves answers and makes abandonment win over the countdown
         const question = title => waitFor(() => text('fieldset[data-active] [data-slot="test-question-title"]', title), title)
         const progress = () => evaluate(() =>
             [...document.querySelectorAll('[aria-label="Question progress"] div[aria-hidden] > span > span')].map(el => el.style.width))
-        const begin = () => main("Begin test")
+        const begin = () => main("Begin quiz")
         const hasTimer = () => evaluate(() => !!document.querySelector('[role="timer"]'))
         const choose = id => click(`fieldset[data-active] input[value="${id}"]`)
         const selection = () => evaluate(() => [...document.querySelectorAll("fieldset[data-active] input:checked")].map(el => el.value))
-        const completed = () => waitFor(() => text("main h2", "Test complete"), "completion summary")
+        const completed = () => waitFor(() => text("main h2", "Quiz complete"), "completion summary")
         const unloadIsBlocked = () => evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })))
         const loggedOut = () => fixture.requests.filter(request => request.route === "/auth/logout").length
         const startFromLibrary = async () => {
-            await click('button[aria-label="Open form Test quiz"]')
+            await click('button[aria-label="Open quiz Test quiz"]')
             await dialog("Test quiz")
             if (savedAttempts.size) {
                 const formatted = await evaluate(() => new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(66.67) + "%")
@@ -4261,7 +4270,7 @@ test("test taking preserves answers and makes abandonment win over the countdown
             } else {
                 await waitFor(() => text('[role="dialog"] p', "Not taken yet"), "no completed tests yet")
             }
-            await dialogButton("Take test")
+            await dialogButton("Take quiz")
             await waitFor(() => at(testPath), "test route")
         }
         const pastDeadline = async attempt => {
@@ -4274,10 +4283,10 @@ test("test taking preserves answers and makes abandonment win over the countdown
         assert.equal(starts.length, 0)
         fixture.authStatus = 200
         await go("/library?q=quiz")
-        await click('button[aria-label="Open form Empty quiz"]')
+        await click('button[aria-label="Open quiz Empty quiz"]')
         await dialog("Empty quiz")
         assert.equal(await evaluate(() =>
-            [...document.querySelectorAll('[role="dialog"] button:disabled')].some(el => el.textContent.trim() === "Take test")), true)
+            [...document.querySelectorAll('[role="dialog"] button:disabled')].some(el => el.textContent.trim() === "Take quiz")), true)
         await dialogButton("Close")
         await startFromLibrary()
         assert.equal(starts.length, 0)
@@ -4322,7 +4331,7 @@ test("test taking preserves answers and makes abandonment win over the countdown
         assert.equal(await text("main form button", "Next"), false)
         assert.equal(await text("main header button", "Submit"), true)
         await click("main form button", "Submit")
-        await dialog("Submit test?")
+        await dialog("Submit quiz?")
         assert.equal(await text('[data-slot="dialog-description"]', "1 question is unanswered."), true)
         await dialogButton("Cancel")
         assert.equal(submissions.length, 0)
@@ -4340,12 +4349,12 @@ test("test taking preserves answers and makes abandonment win over the countdown
         assert.deepEqual(await selection(), ["8", "3"])
         await captureFormDesign(command, evaluate, "test-taking")
         await main("Submit")
-        await dialog("Submit test?")
+        await dialog("Submit quiz?")
         assert.equal(await text('[data-slot="dialog-description"]', "1 question is unanswered."), true)
         await dialogButton("Cancel")
         assert.equal(submissions.length, 0)
         await main("Submit")
-        await dialogButton("Submit test")
+        await dialogButton("Submit quiz")
         await waitFor(() => text("main button", "Retry submission"), "uncertain submission")
         assert.deepEqual(submissions[0].body, { answers: [{ question_id: 22, option_ids: [8, 3] }, { question_id: 10, option_ids: [2] }] })
         await main("Retry submission")
@@ -4415,7 +4424,7 @@ test("test taking preserves answers and makes abandonment win over the countdown
         await completed()
         const startsBeforeRetry = starts.length
         await main("Try again")
-        await waitFor(() => text("main button", "Begin test"), "retry returns to the start screen")
+        await waitFor(() => text("main button", "Begin quiz"), "retry returns to the start screen")
         assert.equal(starts.length, startsBeforeRetry)
         await back()
         await waitFor(() => evaluate(() => location.pathname === "/library" && location.search === "?q=quiz"), "Library filters restored")
@@ -4425,11 +4434,11 @@ test("test taking preserves answers and makes abandonment win over the countdown
         await begin()
         await waitFor(hasTimer, "timed attempt")
         await evaluate(() => history.back())
-        await dialog("Discard this test attempt?")
+        await dialog("Discard this quiz attempt?")
         await dialogButton("Cancel")
         await waitFor(() => at(testPath), "canceled browser Back")
         await main("Submit")
-        await dialog("Submit test?")
+        await dialog("Submit quiz?")
         await waitFor(() => text("main button", "Retry submission"), "timer submits during manual confirmation")
         const automatic = submissions.at(-1)
         assert.equal(automatic.attemptId, starts.at(-1).attempt_id)
@@ -4455,7 +4464,7 @@ test("test taking preserves answers and makes abandonment win over the countdown
         await begin()
         await waitFor(hasTimer, "timed attempt to abandon")
         await back()
-        await dialog("Discard this test attempt?")
+        await dialog("Discard this quiz attempt?")
         await dialogButton("Discard and leave")
         await waitFor(() => releaseDelete, "pending DELETE")
         assert.equal(await hasTimer(), false)
@@ -4485,17 +4494,17 @@ test("test taking preserves answers and makes abandonment win over the countdown
 
         fixture.authStatus = 200
         duration = null
-        for (const [status, code, detail] of [[409, "attempt_questions_changed", "The form's questions changed. Start a new attempt."],
-            [410, "attempt_expired", "This test attempt has expired."]]) {
+        for (const [status, code, detail] of [[409, "attempt_questions_changed", "The quiz's questions changed. Start a new attempt."],
+            [410, "attempt_expired", "This quiz attempt has expired."]]) {
             submitError = { status, code, detail }
             await go(testPath)
             const prior = starts.length
-            await waitFor(() => text("main button", "Begin test"), "direct visit needs Begin")
+            await waitFor(() => text("main button", "Begin quiz"), "direct visit needs Begin")
             assert.equal(starts.length, prior)
             await begin()
             await question("Choose two")
             await main("Submit")
-            await dialogButton("Submit test")
+            await dialogButton("Submit quiz")
             await waitFor(() => text("main [role=alert]", detail), "definitive submission failure")
             assert.equal(await unloadIsBlocked(), false)
         }
@@ -4504,7 +4513,7 @@ test("test taking preserves answers and makes abandonment win over the countdown
         submitError = { status: 401, detail: "Session expired" }
         fixture.authStatus = 401
         await main("Submit")
-        await dialogButton("Submit test")
+        await dialogButton("Submit quiz")
         await waitFor(() => at("/login"), "session expiry leaves the active test")
         assert.equal(deletions.length, 2)
     })
@@ -4620,14 +4629,14 @@ test("Forms modal and history publish complete statistics and safely retry reset
             await dialogButton("Reset results")
             await modal("Reset results?")
             assert.equal(await text('[data-slot="dialog-description"]',
-                "This permanently deletes all results for this form and invalidates unfinished attempts."), true)
+                "This permanently deletes all results for this quiz and invalidates unfinished attempts."), true)
         }
 
         await go(historyPath + "/" + recent.id)
         await waitFor(() => evaluate(() => location.pathname === "/login"), "guest result review redirects")
         fixture.authStatus = 200
         await go("/library?q=Exam")
-        await click('button[aria-label="Open form Exam"]')
+        await click('button[aria-label="Open quiz Exam"]')
         await modal("Exam")
         await waitFor(() => releaseCursor, "second modal history page requested automatically")
         await see(dialog + " p", "Loading all attempts for statistics…")
@@ -4703,7 +4712,7 @@ test("Forms modal and history publish complete statistics and safely retry reset
         await click("main button", "Summary")
         await see("main dd", "2:05")
         await click("main a", "Try again")
-        await see("main button", "Begin test")
+        await see("main button", "Begin quiz")
         await click("main a", "Back")
         await waitFor(() => evaluate(path => location.pathname === path, historyPath + "/" + recent.id), "returns to the originating attempt")
         await click("main a", "Back")
@@ -4723,7 +4732,7 @@ test("Forms modal and history publish complete statistics and safely retry reset
 
         await click("main a", "Back")
         await waitFor(() => evaluate(() => location.pathname === "/library" && location.search === "?q=Exam"), "Library filters restored")
-        await click('button[aria-label="Open form Exam"]')
+        await click('button[aria-label="Open quiz Exam"]')
         await modal("Exam")
         await modalScore("Average score", "60%")
         await toggle()
@@ -4897,8 +4906,8 @@ test("Forms Library and metadata modals reconcile writes in Chrome", {
         const toggle = () => clickText(`${dialog} ${itemViewSwitch}`, "")
         const openCreate = async () => {
             await clickText('button[aria-label="Add item"]', "")
-            await clickText("[role=menuitem]", "Form")
-            await waitForTitle("Create Form")
+            await clickText("[role=menuitem]", "Quiz")
+            await waitForTitle("Create Quiz")
         }
 
         await command("Page.navigate", { url: libraryUrl })
@@ -4924,7 +4933,7 @@ test("Forms Library and metadata modals reconcile writes in Chrome", {
                 labels: [...modal.querySelectorAll('[data-slot=dialog-footer] button')].map(button => button.textContent.trim()),
                 values: [...modal.querySelectorAll("dl dd")].map(value => value.textContent),
             }
-        }, dialog), { description: true, fields: false, labels: ["Edit questions", "View results", "Take test"], values: ["0", "1:15"] })
+        }, dialog), { description: true, fields: false, labels: ["Edit questions", "View results", "Take quiz"], values: ["0", "1:15"] })
         await toggle()
         await waitFor(() => evaluate(dialog => !!document.querySelector(`${dialog} [aria-label="Remove Alice note"]:not(:disabled)`), dialog),
             "link draft in the created form editor")
@@ -4949,7 +4958,7 @@ test("Forms Library and metadata modals reconcile writes in Chrome", {
                     scrolled: scroll.scrollTop > 0,
                 }
             }, dialog)
-            assert.deepEqual(footer.labels, ["Save changes", "Edit questions", "View results", "Take test", "Delete"])
+            assert.deepEqual(footer.labels, ["Save changes", "Edit questions", "View results", "Take quiz", "Delete"])
             assert.deepEqual(footer.offscreen, [])
             assert.equal(footer.scrolled, true)
         } finally {
@@ -4958,15 +4967,15 @@ test("Forms Library and metadata modals reconcile writes in Chrome", {
         await evaluate(dialog => { document.querySelector(`${dialog} .overflow-y-auto.flex-1`).scrollTop = 0 }, dialog)
         await captureFormDesign(command, evaluate, "form-modal")
         assert.deepEqual(await evaluate(dialog => [...document.querySelectorAll(`${dialog} button:disabled`)]
-            .map(el => el.textContent.trim()).filter(label => ["Edit questions", "Take test", "View results"].includes(label)), dialog),
-        ["Take test"])
+            .map(el => el.textContent.trim()).filter(label => ["Edit questions", "Take quiz", "View results"].includes(label)), dialog),
+        ["Take quiz"])
         await clickText(`${dialog} button`, "Save changes")
         await closed()
         assert.equal(createPayloads.length, 1)
         assert.deepEqual(patches, [])
         assert.deepEqual(linkPayloads, Array(2).fill({ item_a_type: "form", item_a_id: formId, item_b_type: "note", item_b_id: note.id }))
 
-        await clickText('button[aria-label="Open form Study quiz"]', "Study quiz")
+        await clickText('button[aria-label="Open quiz Study quiz"]', "Study quiz")
         await openedInView(evaluate, dialog, "Study quiz")
         await waitFor(() => evaluate(dialog => document.querySelector(`${dialog} [data-slot="dialog-header"]`)
             ?.textContent.includes("Late tag"), dialog), "saved Form tag in the header")
@@ -4986,7 +4995,7 @@ test("Forms Library and metadata modals reconcile writes in Chrome", {
         assert.deepEqual(patches, [{ description: null, time_to_finish: null }])
         failLinkRead = false
 
-        await clickText('button[aria-label="Open form Study quiz"]', "Study quiz")
+        await clickText('button[aria-label="Open quiz Study quiz"]', "Study quiz")
         await waitForTitle("Study quiz")
         await toggle()
         await fill(`${dialog} input[name=title]`, "Unsaved quiz")
@@ -5001,7 +5010,7 @@ test("Forms Library and metadata modals reconcile writes in Chrome", {
         await fill(`${dialog} input[name=title]`, "Discard on close")
         await clickText(`${dialog} button`, "Close")
         await closed()
-        await clickText('button[aria-label="Open form Study quiz"]', "Study quiz")
+        await clickText('button[aria-label="Open quiz Study quiz"]', "Study quiz")
         await openedInView(evaluate, dialog, "Study quiz")
         await toggle()
         assert.equal(await evaluate(dialog => document.querySelector(`${dialog} input[name=title]`).value, dialog), "Study quiz")
@@ -5009,11 +5018,11 @@ test("Forms Library and metadata modals reconcile writes in Chrome", {
         failPatch = true
         await clickText(`${dialog} button`, "Save changes")
         await waitFor(() => evaluate(dialog => document.querySelector(`${dialog} button[type=submit]`)?.disabled &&
-            [...document.querySelectorAll(`${dialog} button`)].some(el => el.textContent === "Reload form"), dialog), "blocked uncertain edit")
+            [...document.querySelectorAll(`${dialog} button`)].some(el => el.textContent === "Reload quiz"), dialog), "blocked uncertain edit")
         assert.equal(await evaluate(dialog => document.querySelector(`${dialog} input[name=title]`).value, dialog), "Revised quiz")
         failPatch = false
         failFormRead = false
-        await clickText(`${dialog} button`, "Reload form")
+        await clickText(`${dialog} button`, "Reload quiz")
         await clickText(`${dialog} button`, "Save changes")
         await closed()
         assert.deepEqual(patches.slice(1), [{ title: "Revised quiz" }, { title: "Revised quiz" }])
@@ -5024,7 +5033,7 @@ test("Forms Library and metadata modals reconcile writes in Chrome", {
         await clickText(`${dialog} button`, "Close")
         await closed()
 
-        await clickText('button[aria-label="Open form Revised quiz"]', "Revised quiz")
+        await clickText('button[aria-label="Open quiz Revised quiz"]', "Revised quiz")
         await waitForTitle("Revised quiz")
         await toggle()
         await evaluate(() => {
@@ -5036,7 +5045,7 @@ test("Forms Library and metadata modals reconcile writes in Chrome", {
         await clickText(`${dialog} button`, "Delete")
         await closed()
         assert.match(await evaluate(() => window.formConfirmation), /links, attempts, and results/)
-        await waitFor(() => evaluate(() => !document.querySelector('[aria-label="Open form Revised quiz"]')), "removed Library row")
+        await waitFor(() => evaluate(() => !document.querySelector('[aria-label="Open quiz Revised quiz"]')), "removed Library row")
 
         uncertainCreate = true
         await openCreate()

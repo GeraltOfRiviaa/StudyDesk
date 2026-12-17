@@ -1,6 +1,6 @@
 # Application architecture
 
-StudyDesk keeps owned Notes, Files, Events, and Forms in separate MongoDB collections. The Library browses those items together. The Dashboard saves containers that display them through Table, Catalog, Calendar, and Single views. Tags are owned documents referenced by ID, and the links collection stores bidirectional typed relationships. [Database schema](database-schema.md) · [Library](features/library.md) · [Dashboard](features/dashboard.md)
+StudyDesk keeps owned Notes, Files, Events, and Quizzes in separate MongoDB collections. The Library browses those items together. The Dashboard saves containers that display them through Table, Catalog, Calendar, and Single views. Tags are owned documents referenced by ID, and the links collection stores bidirectional typed relationships. [Database schema](database-schema.md) · [Library](features/library.md) · [Dashboard](features/dashboard.md)
 
 ## Request and data flow
 
@@ -13,7 +13,7 @@ Application errors can include a stable `code` and safe `params` alongside the e
 
 ## Item modals and session state
 
-Notes, Files, Events, and Forms open in **View** from the Library, Dashboard, or a linked item. The header shows the title, tags, and clickable links. Notes display Markdown, Files show metadata and preview actions, Events summarize the saved schedule, and Forms show details and completed-attempt scores.
+Notes, Files, Events, and Quizzes open in **View** from the Library, Dashboard, or a linked item. The header shows the title, tags, and clickable links. Notes display Markdown, Files show metadata and preview actions, Events summarize the saved schedule, and Quizzes show details and completed-attempt scores.
 
 Turn off **View** to edit fields, tags, and links or use **Save changes** and **Delete**. Use the header **X** to close in either mode. Closing or switching back to View prompts before discarding unsaved edits. Creation and confirmation dialogs still offer **Cancel**. [Item modal checkpoint log](progress/item-view-modes.md#cp4--final-frontend-verification)
 

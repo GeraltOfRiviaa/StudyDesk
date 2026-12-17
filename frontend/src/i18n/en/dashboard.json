@@ -115,7 +115,7 @@
   "closeUncertainDraft": "The settings update could still take effect. Close the draft?",
   "savedPositionChanged": "Its saved position changed.",
   "draftPositionOccupied": "The draft position is occupied.",
-  "chooseWidget": "Choose a widget type",
+  "chooseWidget": "Choose an item type",
   "chooseView": "Choose a view type",
   "finishSetup": "Finish up",
   "view_table": "Table",

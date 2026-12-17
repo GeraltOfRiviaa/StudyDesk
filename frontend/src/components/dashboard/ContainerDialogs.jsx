@@ -113,7 +113,7 @@ export function CreateContainerDialog({ working, trigger, onClose, onAdd }) {
                         <fieldset disabled={working} className="grid min-w-0 gap-4">
                             {step === 0 && (
                                 <ChoiceCards label={t("dashboard:itemType")} value={type}
-                                    options={typeChoices.map(value => ({ value, ...ITEM_TYPES[value] }))}
+                                    options={typeChoices.map(value => ({ value, label: t(`shared:${value}`), Icon: ITEM_TYPES[value].Icon }))}
                                     onChange={chooseType} />
                             )}
                             {step === 1 && (

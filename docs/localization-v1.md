@@ -11,7 +11,7 @@ StudyDesk is adding English (`en`) and Czech (`cs`) interface text. The localiza
 | CP3 — Shared UI and authentication | Complete |
 | CP4 — Library, notes, tags and references | Complete |
 | CP5 — Files | Complete |
-| CP6 — Forms | Complete |
+| CP6 — Quizzes | Complete |
 | CP7 — Events and calendar | Complete |
 | CP8 — Dashboard | Complete |
 | CP9 — Regional formatting | Complete |
@@ -47,15 +47,15 @@ The Library, item and tag pickers, note editor, and shared listing controls use 
 
 The file creation and update modals use the `files` catalog for picker instructions, validation, upload feedback, metadata, preview and download controls. `uploadErrorToast` calls the common API error formatter. It retains the distinction between a rejected upload and a write that could have succeeded. Preview status maps to a translation key, while the original filename stays available for the image description and download.
 
-## Forms, events and calendars
+## Quizzes, events and calendars
 
-Form metadata, question editing, attempt controls and result history use the `forms` catalog. Question-type selectors translate stable option keys. Result feedback uses the existing score bands and resolves the chosen message at render time.
+Quiz metadata, question editing, attempt controls and result history use the `forms` catalog. Question-type selectors translate stable option keys. Result feedback uses the existing score bands and resolves the chosen message at render time.
 
 Event editing, recurrence, exclusions, reminders and calendar controls use the `events` catalog. Recurrence summaries and reminder timing use locale-aware plural forms. The calendar uses the locale supplied by the shared DayPicker wrapper and starts on Monday. Locale choices do not affect occurrence identities, fetch windows or how local start times are converted with Temporal.
 
 ## Dashboard views and editing
 
-Dashboard controls use the `dashboard` catalog. The creation wizard translates the view IDs in `dashboardSettings.js` at render time. The editor retains draft rectangle, filter, title and recovery state while toolbar and view labels update.
+Dashboard controls use the `dashboard` catalog. The creation wizard translates item types through the shared catalog and view IDs in `dashboardSettings.js` at render time. The editor retains draft rectangle, filter, title and recovery state while toolbar and view labels update.
 
 ## Regional formatting
 
@@ -72,7 +72,10 @@ The Library, Dashboard listing and item pickers, tag searches, and reference pic
 - Targeted localization, regional formatting and API error checks passed all 12 tests after the Event fix. ESLint and the production build passed. Vite reported its existing chunk-size warning.
 - The focused Chromium header check passed in English and Czech at 320px and 1280px in light and dark themes. It also checked that changing languages retains an unfinished login, Library filters, and row selection.
 
+The Quiz terminology update passed 40 targeted frontend tests and eight Chromium scenarios covering the Dashboard wizard in both languages, Library sorting, navigation, shortcuts, editing, attempts, and results. ESLint and the production build passed. Vite reported its existing chunk-size warning.
+
 ### Manual visual review
 
 - At mobile and desktop widths, switch between English and Czech in light and dark themes. Inspect the navigation, Library filters, tooltips, and dialogs for clipped or overlapping labels.
-- Check Czech plurals in Library bulk confirmations and spacing in the Event date and recurrence pickers. Open File preview, Form results, and Dashboard editing controls in each locale.
+- Check Czech plurals in Library bulk confirmations and spacing in the Event date and recurrence pickers. Open File preview, Quiz results, and Dashboard editing controls in each locale.
+- Open Dashboard **Add container** on mobile and desktop in both themes. Confirm that the item cards show Quiz in English and Kvíz in Czech.

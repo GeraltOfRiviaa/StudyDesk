@@ -1,6 +1,6 @@
 # Library
 
-The Library browses all owned Notes, Files, Events, and Forms. Its default is all item types, 30 rows per page, sorted by most recently updated. Tag browsing has its own mode and supports tag management.
+The Library browses all owned Notes, Files, Events, and Quizzes. Its default is all item types, 30 rows per page, sorted by most recently updated. Tag browsing has its own mode and supports tag management.
 
 ## Query parameters
 
