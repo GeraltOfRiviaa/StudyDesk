@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { useRef, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { deleteAccount } from "@/api/accountApi"
@@ -18,6 +19,7 @@ import { useUser } from "@/context/AuthContext"
 import { refreshAccountQueries } from "@/lib/accountQueries"
 
 export function DeleteAccountButton() {
+    const { t } = useTranslation()
     const [open, setOpen] = useState(false)
     const confirmation = useRef(null)
     const { clearSession, session } = useUser()
@@ -70,19 +72,18 @@ export function DeleteAccountButton() {
             <DialogTrigger
                 render={<Button variant="destructive" size="sm" className="rounded-md" type="button" />}
             >
-                Delete
+                {t("shared:delete")}
             </DialogTrigger>
             <DialogContent showCloseButton={false}>
                 <DialogHeader>
-                    <DialogTitle>Delete account?</DialogTitle>
+                    <DialogTitle>{t("auth:deleteConfirmation")}</DialogTitle>
                     <DialogDescription>
-                        This permanently deletes your account and all your StudyDesk data.
-                        Enter your password to confirm.
+                        {t("auth:deleteConfirmationBody")}
                     </DialogDescription>
                 </DialogHeader>
                 <form className="grid gap-4" onSubmit={handleSubmit}>
                     <div className="grid gap-2">
-                        <Label htmlFor="delete-account-password">Password</Label>
+                        <Label htmlFor="delete-account-password">{t("auth:password")}</Label>
                         <Input
                             id="delete-account-password"
                             name="password"
@@ -101,10 +102,10 @@ export function DeleteAccountButton() {
                     )}
                     <DialogFooter>
                         <DialogClose render={<Button type="button" variant="outline" disabled={isPending} />}>
-                            Cancel
+                            {t("shared:cancel")}
                         </DialogClose>
                         <Button type="submit" variant="destructive" disabled={isPending}>
-                            {isPending ? "Deleting account…" : "Delete account"}
+                            {isPending ? t("auth:deletingAccount") : t("auth:deleteAccount")}
                         </Button>
                     </DialogFooter>
                 </form>

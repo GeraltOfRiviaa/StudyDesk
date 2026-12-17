@@ -6,7 +6,6 @@ from typing import BinaryIO
 
 from anyio import CapacityLimiter, WouldBlock
 from bson import ObjectId
-from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError, WriteError
@@ -24,6 +23,7 @@ from database import db
 from models.files import FileCreate, FilePublic, FileStatusEnum, FileUpdate
 from models.types import MimeTypesEnum, PyObjectId, TypesEnum
 from models.users import UserPublic
+from core.api_errors import ApiError
 
 
 logger = logging.getLogger(__name__)
@@ -43,7 +43,7 @@ async def update_file_metadata(user_id: PyObjectId, file_id: PyObjectId, data: F
         {"$set": changes}, return_document=ReturnDocument.AFTER,
     )
     if document is None:
-        raise HTTPException(404, "File not found")
+        raise ApiError(404, "File not found", code="file_not_found")
     return to_file(document)
 
 
@@ -64,11 +64,11 @@ class FileUploadService:
     @asynccontextmanager
     async def upload_slot(self):
         if self._recovery_state.reservation is not None and not self._reserving:
-            raise HTTPException(503, _RECOVERY_PAUSE_DETAIL)
+            raise ApiError(503, _RECOVERY_PAUSE_DETAIL, code="file_recovery_paused")
         try:
             self._upload_slots.acquire_nowait()
         except WouldBlock:
-            raise HTTPException(503, "Too many uploads are in progress.") from None
+            raise ApiError(503, "Too many uploads are in progress.", code="upload_concurrency") from None
         try:
             yield
         finally:
@@ -82,32 +82,32 @@ class FileUploadService:
                     timeout=self.settings.validation_timeout, memory_bytes=self.settings.validation_memory,
                 ))
         except UploadValidationError as error:
-            raise HTTPException(error.status_code, str(error)) from None
+            raise ApiError(error.status_code, str(error), code=error.code) from None
         except OSError:
             logger.exception("Could not read or validate the incoming upload")
-            raise HTTPException(503, "File validation is temporarily unavailable.") from None
+            raise ApiError(503, "File validation is temporarily unavailable.", code="file_validation_unavailable") from None
 
         try:
             async with account_writer(user):
                 try:
                     item = await prepare_item_create(user.id, metadata.title, metadata.tags)
-                except HTTPException as error:
+                except ApiError as error:
                     if error.status_code == 400:
-                        raise HTTPException(422, error.detail) from None
+                        raise ApiError(422, error.detail, code=error.code) from None
                     raise
                 async with self._upload_lock:
                     # Once admission starts, cancellation waits for both database and filesystem work.
                     document = await finish_on_cancel(self._publish(item, verified, incoming.file))
         except (PyMongoError, OSError, StorageError):
             logger.exception("Could not complete the file upload")
-            raise HTTPException(503, "File storage is temporarily unavailable.") from None
+            raise ApiError(503, "File storage is temporarily unavailable.", code="file_storage_unavailable") from None
         return to_file(document)
 
     async def _publish(self, item: dict, verified: ValidatedUpload, source: BinaryIO) -> dict:
         if self._recovery_state.reservation is not None:
-            raise HTTPException(503, _RECOVERY_PAUSE_DETAIL)
+            raise ApiError(503, _RECOVERY_PAUSE_DETAIL, code="file_recovery_paused")
         if not self._collection.write_concern.acknowledged:
-            raise HTTPException(503, "File uploads require acknowledged storage writes.")
+            raise ApiError(503, "File uploads require acknowledged storage writes.", code="file_write_unavailable")
         await self._check_capacity(item["user_id"], verified.size)
 
         file_id = ObjectId()
@@ -158,9 +158,9 @@ class FileUploadService:
                 raise
             except PyMongoError:
                 logger.exception("MongoDB did not confirm the reservation for File %s", guard.file_id)
-                raise HTTPException(503, _RECOVERY_PAUSE_DETAIL) from None
+                raise ApiError(503, _RECOVERY_PAUSE_DETAIL, code="file_recovery_paused") from None
             if not result.acknowledged:
-                raise HTTPException(503, _RECOVERY_PAUSE_DETAIL)
+                raise ApiError(503, _RECOVERY_PAUSE_DETAIL, code="file_recovery_paused")
             await self._recovery_state.set_reservation(None)
         finally:
             self._reserving = False
@@ -184,9 +184,9 @@ class FileUploadService:
         totals = await cursor.to_list(length=1)
         usage = totals[0] if totals else {"global_size": 0, "user_size": 0}
         if usage["user_size"] + size > self.settings.user_quota:
-            raise HTTPException(409, "Your file storage quota would be exceeded.")
+            raise ApiError(409, "Your file storage quota would be exceeded.", code="file_quota_user")
         if usage["global_size"] + size > self.settings.global_quota:
-            raise HTTPException(409, "The global file storage quota would be exceeded.")
+            raise ApiError(409, "The global file storage quota would be exceeded.", code="file_quota_global")
         free_space = await run_in_threadpool(available_disk_bytes, self.settings.root, self._recovery_state.identity)
         if free_space - size < self.settings.disk_headroom:
-            raise HTTPException(503, "Insufficient disk space for the upload.")
+            raise ApiError(503, "Insufficient disk space for the upload.", code="file_disk_full")

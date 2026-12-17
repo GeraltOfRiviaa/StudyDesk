@@ -3,7 +3,6 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 
 from bson import ObjectId
-from fastapi import HTTPException
 from pymongo.errors import InvalidOperation, PyMongoError
 
 from core.collections import FORM_ATTEMPTS_COLLECTION
@@ -26,6 +25,7 @@ from models.form_response import (
     validate_response_against_form,
 )
 from models.types import PyObjectId, TypesEnum
+from core.api_errors import ApiError
 
 
 logger = logging.getLogger(__name__)
@@ -117,7 +117,7 @@ async def get_form_result(user_id: PyObjectId, form_id: PyObjectId, response_id:
         "_id": ObjectId(response_id),
     })
     if document is None:
-        raise HTTPException(status_code=404, detail="Result not found")
+        raise ApiError(status_code=404, detail="Result not found", code="result_not_found")
     return _result_details(document, form)
 
 
@@ -137,7 +137,7 @@ async def _discard_attempt(scope: dict[str, ObjectId]) -> None:
 async def _replay_result(scope: dict[str, ObjectId], document: dict, data: FormAttemptSubmit, form: dict) -> FormResult:
     saved = FormResponseBase.model_validate(document)
     if _answered_selections(saved.answers) != _answered_selections(data.answers):
-        raise HTTPException(status_code=409, detail="This attempt was already submitted with different answers.")
+        raise ApiError(status_code=409, detail="This attempt was already submitted with different answers.", code="attempt_already_submitted")
     result = _result_details(document, form)
     await _discard_attempt(scope)
     return result
@@ -180,22 +180,22 @@ async def submit_form_attempt(
     if existing is not None:
         return await finish_on_cancel(_replay_result(scope, existing, data, form_doc)), False
     if attempt is None:
-        raise HTTPException(status_code=404, detail="Attempt not found")
+        raise ApiError(status_code=404, detail="Attempt not found", code="attempt_not_found")
     if attempt.get("results_revision", 0) != revision:
-        raise HTTPException(status_code=409, detail="This attempt was invalidated. Start a new attempt.")
+        raise ApiError(status_code=409, detail="This attempt was invalidated. Start a new attempt.", code="attempt_invalidated")
 
     now = datetime.now(timezone.utc)
     if now >= attempt["expires_at"]:
-        raise HTTPException(status_code=410, detail="This test attempt has expired.")
+        raise ApiError(status_code=410, detail="This test attempt has expired.", code="attempt_expired")
 
     form = FormDB.model_validate(form_doc)
     if not form.questions or attempt["questions_version"] != form.questions_version:
-        raise HTTPException(status_code=409, detail="The form's questions changed. Start a new attempt.")
+        raise ApiError(status_code=409, detail="The form's questions changed. Start a new attempt.", code="attempt_questions_changed")
     submission = FormResponseCreate(answers=data.answers, questions_version=attempt["questions_version"])
     try:
         validate_response_against_form(submission, form, form_id=form_id, user_id=user_id)
     except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
+        raise ApiError(status_code=422, detail=str(error), code="attempt_answers_invalid") from None
 
     questions = score_questions(form, submission.answers)
     earned_points = sum(question.earned_points for question in questions)

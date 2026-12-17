@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 
 import { useEffect, useState } from "react";
 import { api } from "@/api/client";
@@ -23,6 +24,7 @@ export function LinkSelector({
     sourceId = null,
     disabled = false,
 }) {
+    const { t } = useTranslation()
     const [query, setQuery] = useState("");
     const [result, setResult] = useState(null);
     const { activeItem, openItem } = useItemModal();
@@ -119,7 +121,7 @@ export function LinkSelector({
                 <CommandInput
                     value={query}
                     onValueChange={setQuery}
-                    placeholder="Search items to link..."
+                    placeholder={t("library:searchLinkItems")}
                     disabled={disabled}
                 />
 
@@ -139,7 +141,7 @@ export function LinkSelector({
                                         {item.title}
                                     </span>
 
-                                    <Badge variant="secondary" title={ITEM_TYPES[item.type]?.label}>
+                                    <Badge variant="secondary" title={t(`shared:${item.type}`)}>
                                         {item.type}
                                     </Badge>
                                 </CommandItem>
@@ -149,8 +151,8 @@ export function LinkSelector({
                         {suggestions.length === 0 && (
                             <CommandEmpty>
                                 {loading
-                                    ? "Searching..."
-                                    : "No matching items found"}
+                                    ? t("library:searching")
+                                    : t("library:noMatchingItems")}
                             </CommandEmpty>
                         )}
                     </CommandList>
@@ -184,7 +186,7 @@ export function LinkSelector({
                                 </Button>
                             )}
 
-                            <span className="shrink-0 text-muted-foreground" title={ITEM_TYPES[link.item_type]?.label}>
+                            <span className="shrink-0 text-muted-foreground" title={t(`shared:${link.item_type}`)}>
                                 {link.item_type}
                             </span>
                         </Badge>
@@ -193,7 +195,7 @@ export function LinkSelector({
                             type="button"
                             className="shrink-0 rounded-md"
                             onClick={() => removeLink(link)}
-                            aria-label={`Remove ${link.title}`}
+                            aria-label={t("library:removeNamed", { name: link.title })}
                             disabled={disabled}
                         >
                             <X className="size-3" />

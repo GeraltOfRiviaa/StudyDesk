@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { CalendarDays, GripVertical, LayoutGrid, Settings, Table2, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -5,7 +6,8 @@ import { hasFilterDraft, MAX_CONTAINER_TEXT } from "@/lib/dashboardSettings"
 import { DashboardSingle } from "./DashboardSingle"
 
 export function ContainerTitleInput({ title, value, onChange, disabled }) {
-    return <Input aria-label={`Container title for ${title}`} aria-invalid={!value.trim() || undefined}
+    const { t } = useTranslation()
+    return <Input aria-label={t("dashboard:titleForContainer", { title })} aria-invalid={!value.trim() || undefined}
         required maxLength={MAX_CONTAINER_TEXT} value={value} onChange={event => onChange(event.target.value)}
         disabled={disabled} className="h-8 min-w-0 flex-1 rounded-md bg-background px-2 font-semibold" />
 }
@@ -52,25 +54,26 @@ const views = { table: TableView, catalog: CatalogView, single: DashboardSingle,
 
 export function DashboardContainer({ item, breakpoint, editing, disabled, grip, onSettings, onRemove, slot, headerSlot,
     titleValue, onRename }) {
+    const { t } = useTranslation()
     const View = views[item.view]
     const single = item.view === "single"
     const actions = (
         <div className="flex shrink-0 items-center gap-1">
             {editing && (
-                <Button type="button" size="icon-sm" variant={single ? "default" : "outline"} aria-label={`Move or resize ${item.title}`}
-                    title="Drag to move. Use arrow keys to move or Shift+arrow to resize."
+                <Button type="button" size="icon-sm" variant={single ? "default" : "outline"} aria-label={t("dashboard:moveResize", { title: item.title })}
+                    title={t("dashboard:dragInstructions")}
                     data-dashboard-grip disabled={disabled} {...grip}>
                     <GripVertical aria-hidden="true" />
                 </Button>
             )}
             {single && !editing && (
-                <Button type="button" size="icon-sm" variant="outline" aria-label={`Settings for ${item.title}`}
+                <Button type="button" size="icon-sm" variant="outline" aria-label={t("dashboard:settingsFor", { title: item.title })}
                     disabled={disabled} onClick={onSettings}>
                     <Settings variant="secondary" aria-hidden="true" />
                 </Button>
             )}
             {editing && (
-                <Button type="button" size="icon-sm" variant={single ? "default" : "destructive"} aria-label={`Remove ${item.title}`}
+                <Button type="button" size="icon-sm" variant={single ? "default" : "destructive"} aria-label={t("dashboard:removeNamed", { title: item.title })}
                     disabled={disabled} onClick={onRemove}>
                     <Trash2 aria-hidden="true" />
                 </Button>

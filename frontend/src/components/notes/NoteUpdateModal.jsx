@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { UpdateNoteSchema } from "@/schemas";
@@ -25,6 +26,7 @@ export function UpdateNote({
     onUpdated,
     onClose
 }) {
+    const { t } = useTranslation()
     const [linksLoading, setLinksLoading] = useState(true);
     const [linksError, setLinksError] = useState(null);
     const [linkAttempt, setLinkAttempt] = useState(0);
@@ -76,7 +78,7 @@ export function UpdateNote({
             .catch(error => {
                 if (readSignal.aborted) return;
                 console.error("Could not load note links", error);
-                setLinksError("Could not load links. Try reopening the note.");
+                setLinksError("library:reopenNote");
                 setLinksLoading(false);
             });
 
@@ -116,15 +118,15 @@ export function UpdateNote({
                 onUpdated?.(updatedNote);
             }
             toast.add({
-                title: updatedNote ? "Note text saved, but links could not be fully saved" : "Could not confirm note update",
-                description: updatedNote ? "Try saving the links again." : "Check the Library before retrying.",
+                title: updatedNote ? t("library:noteSavedLinkFailed") : t("library:noteUpdateUnconfirmed"),
+                description: updatedNote ? t("library:retrySaveLinks") : t("library:checkLibrary"),
                 type: "error",
             });
             return;
         }
 
         if (signal.aborted) return;
-        toast.add({ title: "Note updated", type: "success" });
+        toast.add({ title: t("library:noteUpdated"), type: "success" });
         allowNavigation.current = true;
         onUpdated?.(updatedNote);
         onClose?.();
@@ -144,8 +146,8 @@ export function UpdateNote({
         }
     }
 
-    const linkStatus = linksLoading ? <p role="status">Loading links...</p>
-        : linksError && <p role="alert">{linksError}</p>;
+    const linkStatus = linksLoading ? <p role="status">{t("library:loadingLinks")}</p>
+        : linksError && <p role="alert">{t(linksError)}</p>;
 
     return (
         <form onSubmit={event => form.handleSubmit(onSubmit)(event)} className="flex min-h-0 flex-1 flex-col">
@@ -160,7 +162,7 @@ export function UpdateNote({
                     <ItemModalFooter
                         viewMode={viewMode}
                         className="flex-row justify-center sm:justify-center"
-                        submitLabel="Save changes"
+                        submitLabel={t("library:saveChanges")}
                         submitDisabled={working || linksLoading || !!linksError}
                         onDelete={handleDelete}
                         deleteDisabled={working}

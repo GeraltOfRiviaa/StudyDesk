@@ -1,12 +1,12 @@
 export const matchModes = [
-    { label: "Any selected tag", value: "any" },
-    { label: "All selected tags", value: "all" },
-    { label: "Exactly selected tags", value: "exact" },
-    { label: "Without tags", value: "none" },
+    { label: "library:matchAny", value: "any" },
+    { label: "library:matchAll", value: "all" },
+    { label: "library:matchExact", value: "exact" },
+    { label: "library:matchNone", value: "none" },
 ]
 
 export const sortOptions = [
-    { label: "Title", value: "title" },
-    { label: "Created at", value: "created_at" },
-    { label: "Updated at", value: "updated_at" },
+    { label: "library:title", value: "title" },
+    { label: "library:createdAt", value: "created_at" },
+    { label: "library:updatedAt", value: "updated_at" },
 ]

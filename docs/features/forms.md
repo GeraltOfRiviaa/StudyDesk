@@ -1,16 +1,18 @@
-# Forms and self-tests
+# Quizzes
 
-Forms are private study items with an authored question set and a history of completed attempts. Create them from the Library and run timed or untimed self-tests.
+Quizzes are private study items with an authored question set and a history of completed attempts. Create them from the Library and take timed or untimed quizzes.
 
-## Using forms
+## Using quizzes
 
-Create a form from the Library's add-item menu. The form modal opens in View with the description, question count, optional time limit, latest completed score, and average across all completed attempts. The scores appear after all history pages load. An empty history shows **Not taken yet**. Turn off **View** to edit metadata, tags, links, or the time limit.
+Create a quiz from the Library's add-item menu. The quiz modal opens in View with the description, question count, optional time limit, latest completed score, and average across all completed attempts. The scores appear after all history pages load. An empty history shows **Not taken yet**. Turn off **View** to edit metadata, tags, links, or the time limit.
 
-Use **Edit questions**, **Take test**, or **View results** from the footer in either mode. The builder displays questions in authored order and enables **Take test** once a nonempty question list is saved and there are no pending edits or unresolved writes. Form pages use an in-app **Back** button that restores the originating route and its Library filters, when present.
+Use **Edit questions**, **Take quiz**, or **View results** from the footer in either mode. The builder displays questions in authored order and enables **Take quiz** once a nonempty question list is saved and there are no pending edits or unresolved writes. Quiz pages use an in-app **Back** button that restores the originating route and its Library filters, when present.
 
-The test page displays one shuffled question at a time and keeps unfinished selections in memory. The header **Submit** accepts unanswered questions after confirmation. The last question also offers **Submit** once an answer is selected. Leaving an active test prompts the user before discarding the attempt.
+The quiz page displays one shuffled question at a time and keeps unfinished selections in memory. The header **Submit** accepts unanswered questions after confirmation. The last question also offers **Submit** once an answer is selected. Leaving an active quiz prompts the user before discarding the attempt.
 
-Results show points, percentage, completion time, and question detail when available. The detail uses green for selected correct answers, red for selected incorrect answers, and yellow with a **!** for missed correct answers. Unselected incorrect answers use default styling. History loads all pages before calculating attempt count, average, best score, and score progression. To reset results, use **Reset results** in the form modal's Edit mode. Confirming the reset also invalidates unfinished attempts.
+Results show points, percentage, completion time, and question detail when available. The detail uses green for selected correct answers, red for selected incorrect answers, and yellow with a **!** for missed correct answers. Unselected incorrect answers use default styling. History loads all pages before calculating attempt count, average, best score, and score progression. To reset results, use **Reset results** in the quiz modal's Edit mode. Confirming the reset also invalidates unfinished attempts.
+
+The interface uses Quiz in English and Kvíz in Czech. The item type is `form`, and the collection and API paths continue to use `forms`.
 
 ## Data flow
 
@@ -21,7 +23,7 @@ Results show points, percentage, completion time, and question detail when avail
 
 ## API
 
-Forms appear in `/library` by default and can be selected with `collections=forms`. They also participate in Tags, Links, and bulk actions. Forms routes use the session cookie and the same browser write protection as Notes. See the API reference for request bodies, response fields, and error statuses. [Generated API reference](http://localhost:8000/docs#/Forms)
+Quizzes appear in `/library` by default and can be selected with `collections=forms`. They also participate in Tags, Links, and bulk actions. Forms routes use the session cookie and the same browser write protection as Notes. See the API reference for request bodies, response fields, and error statuses. [Generated API reference](http://localhost:8000/docs#/Forms)
 
 | Endpoint | Behavior |
 | --- | --- |

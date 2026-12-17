@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { useRef, useState } from "react"
 import { ChevronDown } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -25,6 +26,7 @@ import { bulkErrorDescription, bulkTargetKey } from "@/api/bulkApi"
 import { useUser } from "@/context/AuthContext"
 
 export function BulkActionsButton({ size, selected, itemsMode, onDeleteSettled, compact = false, disabled = false }) {
+    const { t } = useTranslation()
     const { session } = useUser()
     const [action, setAction] = useState(null)
     const submitting = useRef(false)
@@ -38,26 +40,24 @@ export function BulkActionsButton({ size, selected, itemsMode, onDeleteSettled, 
 
     const confirmations = {
         unlinkTags: {
-            title: "Unlink tags",
-            description: count => `Clear all tags from ${count}. The tags will still be available in the Library.`,
+            title: t("library:unlinkTags"),
+            description: count => t("library:confirmUnlinkTags", { count }),
             submit: unlinkTags.mutateAsync,
         },
         removeLinks: {
-            title: "Remove links",
-            description: count => `Remove every link involving ${count}. The linked items will stay in the Library.`,
+            title: t("library:removeLinks"),
+            description: count => t("library:confirmRemoveLinks", { count }),
             submit: removeLinks.mutateAsync,
         },
         delete: {
-            title: "Delete",
-            description: count => `Permanently delete ${count}?`,
+            title: t("shared:delete"),
+            description: count => t(itemsMode ? "library:confirmDeleteItems" : "library:confirmDeleteTags", { count }),
             submit: bulkDelete.mutateAsync,
         },
     }
 
     const confirmation = confirmations[action?.kind]
     const itemCount = action?.items.length ?? 0
-    const noun = !itemsMode ? "tag" : "item"
-    const selection = `${itemCount} selected ${noun}${itemCount === 1 ? "" : "s"}`
 
     const openAction = kind => setAction({ kind, items: selected })
     const closeAction = () => {
@@ -95,25 +95,25 @@ export function BulkActionsButton({ size, selected, itemsMode, onDeleteSettled, 
                 <DropdownMenuTrigger
                     disabled={disabled || !selected.length || isPending}
                     render={
-                        <Button variant="outline" size={size} className="px-2" aria-label="Bulk actions">
+                        <Button variant="outline" size={size} className="px-2" aria-label={t("library:bulkActions")}>
                             <ChevronDown data-icon="inline-start" />
-                            {compact ? <span className="hidden @min-[360px]/tile:inline">Bulk actions</span> : "Bulk actions"}
+                            {compact ? <span className="hidden @min-[360px]/tile:inline">{t("library:bulkActions")}</span> : t("library:bulkActions")}
                         </Button>
                     }
                 />
                 <DropdownMenuContent>
                     <DropdownMenuGroup>
                         <DropdownMenuItem disabled={itemActionsDisabled} onClick={() => openAction("setTags")}>
-                            Set tags
+                            {t("library:setTags")}
                         </DropdownMenuItem>
                         <DropdownMenuItem disabled={itemActionsDisabled} onClick={() => openAction("unlinkTags")}>
-                            Unlink tags
+                            {t("library:unlinkTags")}
                         </DropdownMenuItem>
                         <DropdownMenuItem disabled={itemActionsDisabled} onClick={() => openAction("removeLinks")}>
-                            Remove links
+                            {t("library:removeLinks")}
                         </DropdownMenuItem>
                         <DropdownMenuItem variant="destructive" onClick={() => openAction("delete")}>
-                            Delete
+                            {t("shared:delete")}
                         </DropdownMenuItem>
                     </DropdownMenuGroup>
                 </DropdownMenuContent>
@@ -135,12 +135,12 @@ export function BulkActionsButton({ size, selected, itemsMode, onDeleteSettled, 
                     <DialogContent showCloseButton={!isPending}>
                         <DialogHeader>
                             <DialogTitle>{confirmation.title}</DialogTitle>
-                            <DialogDescription>{confirmation.description(selection)}</DialogDescription>
+                            <DialogDescription>{confirmation.description(itemCount)}</DialogDescription>
                         </DialogHeader>
                         {action.errorMessage && <p role="alert" className="text-destructive">{action.errorMessage}</p>}
                         <DialogFooter>
                             <Button type="button" variant="outline" disabled={isPending} onClick={closeAction}>
-                                Cancel
+                                {t("shared:cancel")}
                             </Button>
                             <Button
                                 type="button"
@@ -148,7 +148,7 @@ export function BulkActionsButton({ size, selected, itemsMode, onDeleteSettled, 
                                 disabled={isPending}
                                 onClick={() => submitAction(confirmation.submit)}
                             >
-                                {isPending ? "Working…" : confirmation.title}
+                                {isPending ? t("library:working") : confirmation.title}
                             </Button>
                         </DialogFooter>
                     </DialogContent>

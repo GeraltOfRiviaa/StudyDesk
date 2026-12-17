@@ -155,7 +155,7 @@ class AuthenticationTests(unittest.TestCase):
                 with self.subTest(case=case):
                     response = client.get("/auth/user", headers={"Cookie": f"access_token={invalid}"})
                     self.assertEqual(response.status_code, 401)
-                    self.assertEqual(response.json(), {"detail": "Invalid credentials"})
+                    self.assertEqual(response.json(), {"code": "invalid_credentials", "detail": "Invalid credentials"})
         with patch.dict(os.environ, {"JWT_SECRET": token_hex(32)}), self.client() as (_, client):
             self.assertEqual(client.get("/auth/user", headers={"Cookie": f"access_token={token}"}).status_code, 401)
 
@@ -305,7 +305,7 @@ class AuthenticationTests(unittest.TestCase):
             for username in ("student", "unknown"):
                 for _ in range(5):
                     response = self.login(client, username, "wrong")
-                    self.assertEqual((response.status_code, response.json()), (401, {"detail": "Could not log in the user"}))
+                    self.assertEqual((response.status_code, response.json()), (401, {"code": "login_failed", "detail": "Could not log in the user"}))
                     self.assertNotIn("set-cookie", response.headers)
                 limited = self.login(client, username)
                 self.assertEqual((limited.status_code, limited.headers["retry-after"]), (429, "15"))
@@ -338,7 +338,7 @@ class AuthenticationTests(unittest.TestCase):
                     check.reset_mock()
                     hash_password.reset_mock()
                     response = self.login(client, username, password)
-                    self.assertEqual((response.status_code, response.json()), (401, {"detail": "Could not log in the user"}))
+                    self.assertEqual((response.status_code, response.json()), (401, {"code": "login_failed", "detail": "Could not log in the user"}))
                     self.assertNotIn("set-cookie", response.headers)
                     self.assertEqual([call.args[1] for call in check.call_args_list], [value.encode() for value in stored_hashes])
                     if expects_dummy_work:

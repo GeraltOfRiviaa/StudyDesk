@@ -1,3 +1,5 @@
+import { formatPercentage } from "@/i18n/regional"
+import { useTranslation } from "react-i18next"
 import { useCallback, useRef, useState } from "react"
 import { Download, Minus, Plus, RotateCcw, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -5,6 +7,7 @@ import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "
 import { Spinner } from "@/components/ui/spinner"
 
 export function FileImageViewer({ url, filename, onDownload, downloading, disabled }) {
+    const { t } = useTranslation()
     const [open, setOpen] = useState(false)
     const [zoom, setZoom] = useState(1)
     const [size, setSize] = useState(null)
@@ -50,7 +53,7 @@ export function FileImageViewer({ url, filename, onDownload, downloading, disabl
     return (
         <Dialog open={open} onOpenChange={changeOpen}>
             <DialogTrigger disabled={disabled} render={<Button type="button" variant="outline" size="sm" />}>
-                Open preview
+                {t("files:openPreview")}
             </DialogTrigger>
             <DialogContent
                 showCloseButton={false}
@@ -59,21 +62,21 @@ export function FileImageViewer({ url, filename, onDownload, downloading, disabl
                 <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
                     <DialogTitle className="min-w-0 wrap-anywhere">{filename}</DialogTitle>
                     <div className="flex flex-wrap items-center gap-1">
-                        <Button type="button" variant="outline" size="icon-sm" aria-label="Zoom out" disabled={zoom === 1} onClick={() => setZoom(value => Math.max(1, value - 0.5))}>
+                        <Button type="button" variant="outline" size="icon-sm" aria-label={t("files:zoomOut")} disabled={zoom === 1} onClick={() => setZoom(value => Math.max(1, value - 0.5))}>
                             <Minus aria-hidden="true" />
                         </Button>
-                        <output className="w-12 text-center tabular-nums" aria-label="Zoom">{Math.round(zoom * 100)}%</output>
-                        <Button type="button" variant="outline" size="icon-sm" aria-label="Zoom in" disabled={zoom === 3} onClick={() => setZoom(value => Math.min(3, value + 0.5))}>
+                        <output className="w-12 text-center tabular-nums" aria-label={t("files:zoom")}>{formatPercentage(zoom * 100, 0)}</output>
+                        <Button type="button" variant="outline" size="icon-sm" aria-label={t("files:zoomIn")} disabled={zoom === 3} onClick={() => setZoom(value => Math.min(3, value + 0.5))}>
                             <Plus aria-hidden="true" />
                         </Button>
-                        <Button type="button" variant="outline" size="icon-sm" aria-label="Reset zoom" onClick={() => setZoom(1)}>
+                        <Button type="button" variant="outline" size="icon-sm" aria-label={t("files:resetZoom")} onClick={() => setZoom(1)}>
                             <RotateCcw aria-hidden="true" />
                         </Button>
                         <Button type="button" variant="outline" size="sm" onClick={onDownload} disabled={downloading}>
                             {downloading ? <Spinner aria-hidden="true" /> : <Download aria-hidden="true" />}
-                            Download
+                            {t("files:download")}
                         </Button>
-                        <DialogClose render={<Button type="button" variant="outline" size="icon-sm" aria-label="Close preview" />}>
+                        <DialogClose render={<Button type="button" variant="outline" size="icon-sm" aria-label={t("files:closePreview")} />}>
                             <X aria-hidden="true" />
                         </DialogClose>
                     </div>
@@ -81,7 +84,7 @@ export function FileImageViewer({ url, filename, onDownload, downloading, disabl
                 <div
                     ref={observeViewport}
                     role="region"
-                    aria-label="Image preview"
+                    aria-label={t("files:imagePreview")}
                     tabIndex={0} // NOSONAR -- Focus lets keyboard users scroll the zoomed image.
                     className="min-h-0 min-w-0 flex-1 overflow-auto rounded-md bg-muted"
                     onPointerDown={startPan}

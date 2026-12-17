@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import {
@@ -34,6 +35,7 @@ function savedContainer(result, id) {
 }
 
 export function useDashboardEditor(session, snapshot, width) {
+    const { t } = useTranslation()
     const [draft, setDraft] = useState(null)
     const [titles, setTitles] = useState({})
     const [pending, setPending] = useState(null)
@@ -107,7 +109,7 @@ export function useDashboardEditor(session, snapshot, width) {
         try {
             return await task(signal)
         } catch {
-            if (!signal.aborted) notify("Could not complete the Dashboard operation.", "error")
+            if (!signal.aborted) notify(t("dashboard:operationFailed"), "error")
         } finally {
             locked.current = false
             if (!signal.aborted) setWorking(false)
@@ -136,7 +138,7 @@ export function useDashboardEditor(session, snapshot, width) {
 
     function finishLayout(withTitles = false) {
         closeEditor()
-        notify(withTitles ? "Dashboard changes saved" : "Dashboard layout saved", "success")
+        notify(withTitles ? t("dashboard:dashboardSaved") : t("dashboard:layoutSaved"), "success")
     }
 
     function changeTitle(item, value) {
@@ -220,13 +222,13 @@ export function useDashboardEditor(session, snapshot, width) {
             setDraft(rebaseReviewed(draft, latest, recovery.submitted, recovery.interruption))
             setPending(null)
             if (recovery.mayHaveWritten) {
-                notify("The save was interrupted.", "warning", "Review the current layout and save any remaining changes.")
+                notify(t("dashboard:saveInterrupted"), "warning", t("dashboard:reviewRemainingLayout"))
             } else {
-                notify("The saved layout changed.", "warning", "Review your draft and save again.")
+                notify(t("dashboard:layoutChanged"), "warning", t("dashboard:reviewDraft"))
             }
         } catch {
             if (!signal.aborted) {
-                setPending({ ...recovery, message: "Could not check the saved layout. Your draft is still available." })
+                setPending({ ...recovery, message: t("dashboard:layoutCheckFailed") })
             }
         }
     }
@@ -235,8 +237,8 @@ export function useDashboardEditor(session, snapshot, width) {
         if (!draft || pending || conflicts.length || locked.current || invalidTitle) return
         const { submitted, revisit, unplaced } = reviewedDraft()
         if (!submitted) {
-            notify(revisit ? `Review the ${revisit} layout before saving its edits.`
-                : `Place or remove the remaining containers in the ${unplaced} layout before saving.`, "warning")
+            notify(revisit ? t("dashboard:reviewLayout", { breakpoint: t(`dashboard:breakpoint_${revisit}`) })
+                : t("dashboard:placeBeforeSave", { breakpoint: t(`dashboard:breakpoint_${unplaced}`) }), "warning")
             return
         }
         const submittedBatch = layoutBatch(submitted)
@@ -249,7 +251,7 @@ export function useDashboardEditor(session, snapshot, width) {
             if (!await saveTitles(renames, signal)) return
             if (!submittedBatch.items.length) {
                 closeEditor()
-                notify("Container titles saved", "success")
+                notify(t("dashboard:titlesSaved"), "success")
                 return
             }
             try {
@@ -266,8 +268,8 @@ export function useDashboardEditor(session, snapshot, width) {
                     await reviewLayout({ kind: "layout", batch: submittedBatch, submitted, interruption: interrupted(failure.detail),
                         mayHaveWritten: failure.uncertain, withTitles: renames.length > 0 }, signal)
                 } else {
-                    notify(failure.message ?? "Could not save this layout.", "error",
-                        renames.length ? "The title changes were saved." : undefined)
+                    notify(failure.message ?? t("dashboard:layoutSaveFailed"), "error",
+                        renames.length ? t("dashboard:changesToTitlesSaved") : undefined)
                 }
             }
         })
@@ -294,12 +296,12 @@ export function useDashboardEditor(session, snapshot, width) {
             const earlierSaved = confirmed > 0 || partial
             if (result?.unresolved) {
                 setPending({ kind: "title", item, base, desired,
-                    message: (earlierSaved ? "Earlier Dashboard changes were saved. " : "") +
-                        "Could not verify the title change. Check the saved title before saving again." })
+                    message: (earlierSaved ? t("dashboard:earlierChangesSaved") : "") +
+                        t("dashboard:titleUnverified") })
             } else {
-                notify(result?.message ?? "The Dashboard save stopped before all changes were saved.", "warning",
-                    earlierSaved ? "Earlier Dashboard changes were saved. Review the remaining changes."
-                        : "Review the remaining changes before saving again.")
+                notify(result?.message ?? t("dashboard:saveStopped"), "warning",
+                    earlierSaved ? t("dashboard:reviewRemainingAfterSave")
+                        : t("dashboard:reviewRemainingBeforeSave"))
             }
             return false
         }
@@ -321,7 +323,7 @@ export function useDashboardEditor(session, snapshot, width) {
             setPending(null)
             if (!result.removed) {
                 setPartial(true)
-                notify("Container title saved", "success")
+                notify(t("dashboard:titleSaved"), "success")
             }
         } else if (result?.saved) {
             rebaseTitle(result.saved)
@@ -339,18 +341,18 @@ export function useDashboardEditor(session, snapshot, width) {
             rebaseMembership(latest, removedId)
             if (verified) {
                 setPending(null)
-                if (operation.kind === "add") notify("Container added", "success")
-                else notify("Container removed", "success", "Its displayed items were kept.")
+                if (operation.kind === "add") notify(t("dashboard:containerAdded"), "success")
+                else notify(t("dashboard:containerRemoved"), "success", t("dashboard:displayedItemsKept"))
             } else {
                 setPending({ ...operation, reviewed: true, message: operation.kind === "add"
-                    ? "The Add could not be verified. Review the current containers before starting a new Add."
-                    : "The container is still present. Check again or review the Dashboard before retrying." })
+                    ? t("dashboard:addUnverified")
+                    : t("dashboard:removeUnverified") })
             }
         } catch {
             if (signal.aborted) return
             setPending({ ...operation, message: operation.acknowledged
-                ? "Your change was saved. Check the saved Dashboard to continue editing."
-                : "Could not verify the change. Check the saved Dashboard before continuing." })
+                ? t("dashboard:changeSavedCheck")
+                : t("dashboard:changeUnverified") })
         }
     }
 
@@ -366,7 +368,7 @@ export function useDashboardEditor(session, snapshot, width) {
                     const { layout, blocked } = initialDashboardLayout(input.view, draft.base.items,
                         visibleDrafts, measuredWidths.current)
                     if (blocked) {
-                        notify(`No space for this container in the ${blocked} layout.`, "error")
+                        notify(t("dashboard:noSpace", { breakpoint: t(`dashboard:breakpoint_${blocked}`) }), "error")
                         return
                     }
                     const payload = { ...input, layout, expected_versions: draft.base.layout_versions }
@@ -389,13 +391,13 @@ export function useDashboardEditor(session, snapshot, width) {
                             requireReviewForInactiveChanges(latest)
                         }
                     }
-                    if (!signal.aborted) notify(failure.message ?? "Could not change the Dashboard containers.", "error")
+                    if (!signal.aborted) notify(failure.message ?? t("dashboard:containersChangeFailed"), "error")
                     return
                 }
                 if (kind === "add") {
                     // This error identifies the insert from this request. A generic pending ID
                     // can refer to an earlier write and cannot confirm the new Add.
-                    operation.id = failure.message?.match(/\(ID: ([a-f0-9]{24})\)\.$/)?.[1]
+                    operation.id = failure.insertId
                 }
             }
             signal.throwIfAborted()
@@ -426,11 +428,11 @@ export function useDashboardEditor(session, snapshot, width) {
                 await verifyTags()
             } catch {
                 signal.throwIfAborted()
-                return { unresolved: checkOnly, message: "Could not verify the filter tags. Try again." }
+                return { unresolved: checkOnly, message: t("dashboard:tagVerificationFailed") }
             }
         }
         const read = async () => savedContainer(await fetchContainer(item.id, signal), item.id)
-        const unverified = { unresolved: true, message: "Could not verify the settings. Check before trying again." }
+        const unverified = { unresolved: true, message: t("dashboard:settingsCheckFailed") }
         let saved
         let dispatched = false
         try {
@@ -439,8 +441,8 @@ export function useDashboardEditor(session, snapshot, width) {
             if (!settingsMatch(latest, patch)) {
                 if (checkOnly || settingsConflict(base, latest, patch)) {
                     await updateMetadata(saved, signal)
-                    return { saved, message: checkOnly ? "Some settings are still unsaved. Review before saving again."
-                        : "The saved settings changed. Review your draft before saving again." }
+                    return { saved, message: checkOnly ? t("dashboard:settingsStillUnsaved")
+                        : t("dashboard:settingsChanged") }
                 }
                 dispatched = true
                 saved = savedContainer(await mutation.mutateAsync(writeSignal =>
@@ -456,7 +458,7 @@ export function useDashboardEditor(session, snapshot, width) {
                 const latest = await read().catch(() => null)
                 signal.throwIfAborted()
                 if (latest) await updateMetadata(latest, signal)
-                return { saved: latest, message: "Filter tags changed while saving. Review the draft before trying again." }
+                return { saved: latest, message: t("dashboard:filterTagsChanged") }
             }
             if (failure.status === 404) {
                 const latest = await readSnapshot(signal).catch(() => null)
@@ -466,13 +468,13 @@ export function useDashboardEditor(session, snapshot, width) {
                     // A missing item can also produce a 404 on a Single settings PATCH.
                     if (!latest) return unverified
                     const container = latest.items.find(value => value.id === item.id)
-                    if (container) return { saved: container, message: "The selected item is unavailable. Choose another item or clear the selection." }
+                    if (container) return { saved: container, message: t("dashboard:selectedItemUnavailable") }
                 }
-                notify("This container was removed.", "warning")
+                notify(t("dashboard:thisContainerRemoved"), "warning")
                 return { close: true, removed: true }
             }
             if ((!dispatched && !checkOnly) || (!failure.uncertain && failure.status !== 409)) {
-                const message = failure.message ?? (dispatched ? "Could not save these settings." : "Could not load the saved settings.")
+                const message = failure.message ?? (dispatched ? t("dashboard:settingsSaveFailed") : t("dashboard:settingsLoadFailed"))
                 if (quiet) return { message }
                 notify(message, "error")
                 return
@@ -482,11 +484,11 @@ export function useDashboardEditor(session, snapshot, width) {
             if (!saved) return unverified
             if (!settingsMatch(containerSettings(saved), patch)) {
                 await updateMetadata(saved, signal)
-                return { saved, message: "Some settings are still unsaved. Review before saving again." }
+                return { saved, message: t("dashboard:settingsStillUnsaved") }
             }
         }
         await updateMetadata(saved, signal)
-        if (!quiet) notify("Container settings saved", "success")
+        if (!quiet) notify(t("dashboard:settingsSaved"), "success")
         return { close: true }
     }
 
@@ -518,7 +520,7 @@ export function useDashboardEditor(session, snapshot, width) {
             return reviewMembership(pending, signal)
         }),
         acknowledgeReview: () => { if (pending?.reviewed && !locked.current) setPending(null) },
-        rejectPlacement: () => notify("That position or size is unavailable.", "warning"),
+        rejectPlacement: () => notify(t("dashboard:invalidPosition"), "warning"),
         save, add: data => membership("add", data), remove: id => membership("remove", id), settings,
     }
 }

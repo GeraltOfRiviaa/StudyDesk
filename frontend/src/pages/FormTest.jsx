@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { useLayoutEffect, useRef, useState } from "react"
 import { Link, useBeforeUnload, useBlocker, useLocation, useOutletContext, useParams } from "react-router-dom"
 import { TestCountdown } from "@/components/forms/TestCountdown"
@@ -15,6 +16,7 @@ const workingStages = ["starting", "submitting", "abandoning"]
 const guardedStages = [...workingStages, "active", "uncertain"]
 
 function TestPrompt({ title, description, cancel, action, confirm }) {
+    const { t } = useTranslation()
     return (
         <Dialog open onOpenChange={open => { if (!open) cancel?.() }}>
             <DialogContent showCloseButton={false}>
@@ -23,7 +25,7 @@ function TestPrompt({ title, description, cancel, action, confirm }) {
                     <DialogDescription>{description}</DialogDescription>
                 </DialogHeader>
                 {cancel && <DialogFooter>
-                    <Button type="button" variant="outline" onClick={cancel}>{confirm ? "Cancel" : "Stay here"}</Button>
+                    <Button type="button" variant="outline" onClick={cancel}>{confirm ? t("shared:cancel") : t("forms:stayHere")}</Button>
                     {confirm && <Button type="button" onClick={confirm}>{action}</Button>}
                 </DialogFooter>}
             </DialogContent>
@@ -32,6 +34,7 @@ function TestPrompt({ title, description, cancel, action, confirm }) {
 }
 
 function TestPage({ id, session, location }) {
+    const { t } = useTranslation()
     const { title, timeToFinish } = location.state ?? {}
     const { state, signal, getStage, begin, select, submit, discard, restart } = useTestAttempt(id, session)
     const timer = useRef(null)
@@ -52,11 +55,11 @@ function TestPage({ id, session, location }) {
         if (workingStages.includes(current)) return false
         if (current !== "active" && current !== "uncertain") return true
         const message = current === "active"
-            ? "Discard this test attempt and log out?"
-            : "This result may already be saved. Stop checking and log out?"
+            ? t("forms:discardAttemptLogout")
+            : t("forms:unconfirmedLogout")
         if (!window.confirm(message)) return false
         return discard(() => timer.current?.stop())
-    }), [discard, getStage, registerLogoutGuard])
+    }), [discard, getStage, registerLogoutGuard, t])
 
     function submitNow(source) {
         setSubmitPrompt(null)
@@ -90,26 +93,26 @@ function TestPage({ id, session, location }) {
                     <BackButton />
                     {stage === "active" ? <div className="ml-auto flex items-center gap-2">
                         {deadlineAt !== null && <TestCountdown ref={timer} deadlineAt={deadlineAt} onExpire={() => submitNow("timer")} />}
-                        <Button type="button" onClick={requestSubmit}>Submit</Button>
+                        <Button type="button" onClick={requestSubmit}>{t("forms:submit")}</Button>
                     </div> : stage === "complete" && (
                         <Button variant="outline" nativeButton={false}
                             render={<Link to={`/forms/${encodeURIComponent(id)}/results`}
                                 state={withBackLocation(location, { title: state.title })} />}>
-                            View results
+                            {t("forms:viewResults")}
                         </Button>
                     )}
                 </header>
                 {stage !== "active" && stage !== "complete" &&
-                    <h1 className="break-words text-xl font-semibold">{attempt?.title ?? state.title ?? title ?? "Take test"}</h1>}
+                    <h1 className="break-words text-xl font-semibold">{attempt?.title ?? state.title ?? title ?? t("forms:takeTest")}</h1>}
                 {(stage === "ready" || stage === "ended") && <div className="space-y-3 rounded-md border bg-card p-4">
                     {state.message && <p role="alert" className="text-sm">{state.message}</p>}
                     {stage === "ready" && typeof timeToFinish === "number" &&
-                        <p className="text-sm">Time limit {formatTestTime(timeToFinish)}. The clock starts when you begin.</p>}
-                    <Button type="button" onClick={() => begin()}>{stage === "ended" ? "Start a new attempt" : "Begin test"}</Button>
+                        <p className="text-sm">{t("forms:timeLimitHint", { time: formatTestTime(timeToFinish) })}</p>}
+                    <Button type="button" onClick={() => begin()}>{stage === "ended" ? t("forms:newAttempt") : t("forms:beginTest")}</Button>
                 </div>}
-                {stage === "starting" && <p role="status">Starting test…</p>}
-                {stage === "submitting" && <p role="status">Submitting answers…</p>}
-                {stage === "abandoning" && <p role="status">Discarding attempt…</p>}
+                {stage === "starting" && <p role="status">{t("forms:startingTest")}</p>}
+                {stage === "submitting" && <p role="status">{t("forms:submittingAnswers")}</p>}
+                {stage === "abandoning" && <p role="status">{t("forms:discardingAttempt")}</p>}
                 {stage === "active" && (
                     <div className="my-auto py-3">
                         <TestQuestionnaire key={attempt.attempt_id} questions={attempt.questions} selections={selections}
@@ -117,24 +120,24 @@ function TestPage({ id, session, location }) {
                     </div>
                 )}
                 {stage === "uncertain" && <div className="space-y-3 rounded-md border bg-card p-4">
-                    <p role="alert">Could not confirm submission. Retry to check or save the same answers.</p>
-                    <Button type="button" onClick={() => submitNow("retry")}>Retry submission</Button>
+                    <p role="alert">{t("forms:submitUnconfirmed")}</p>
+                    <Button type="button" onClick={() => submitNow("retry")}>{t("forms:retrySubmission")}</Button>
                 </div>}
-                {stage === "complete" && <FormResultReview result={state.result} heading="Test complete" retry={<Button type="button" onClick={restart}>Try again</Button>} />}
+                {stage === "complete" && <FormResultReview result={state.result} heading={t("forms:testComplete")} retry={<Button type="button" onClick={restart}>{t("forms:retry")}</Button>} />}
             </div>
-            {blocker.state === "blocked" && stage === "abandoning" && <TestPrompt title="Discarding attempt"
-                description="Returning once the request finishes." />}
-            {blocker.state === "blocked" && working && stage !== "abandoning" && <TestPrompt title="Test request in progress"
-                description="Wait for the request to finish before leaving." cancel={blocker.reset} />}
+            {blocker.state === "blocked" && stage === "abandoning" && <TestPrompt title={t("forms:discardingAttemptTitle")}
+                description={t("forms:returnAfterRequest")} />}
+            {blocker.state === "blocked" && working && stage !== "abandoning" && <TestPrompt title={t("forms:requestInProgress")}
+                description={t("forms:waitForRequest")} cancel={blocker.reset} />}
             {blocker.state === "blocked" && !working && <TestPrompt
-                title={stage === "active" ? "Discard this test attempt?" : "Leave this test?"}
-                description={stage === "active" ? "Your answers will be discarded."
-                    : stage === "uncertain" ? "Your result may already be saved. Leaving ends the option to retry this submission here."
-                    : "The request has finished."}
-                cancel={blocker.reset} action={stage === "active" ? "Discard and leave" : "Leave test"} confirm={leave} />}
+                title={stage === "active" ? t("forms:confirmDiscardAttempt") : t("forms:confirmLeaveTest")}
+                description={stage === "active" ? t("forms:answersDiscarded")
+                    : stage === "uncertain" ? t("forms:leaveAfterUncertain")
+                    : t("forms:requestFinished")}
+                cancel={blocker.reset} action={stage === "active" ? t("forms:discardAndLeave") : t("forms:leaveTest")} confirm={leave} />}
             {blocker.state !== "blocked" && stage === "active" && submitPrompt !== null && <TestPrompt
-                title="Submit test?" description={`${submitPrompt} ${submitPrompt === 1 ? "question is" : "questions are"} unanswered.`}
-                cancel={() => setSubmitPrompt(null)} action="Submit test" confirm={() => submitNow("manual")} />}
+                title={t("forms:confirmSubmitTest")} description={t("forms:unansweredCount", { count: submitPrompt })}
+                cancel={() => setSubmitPrompt(null)} action={t("forms:submitTest")} confirm={() => submitNow("manual")} />}
         </section>
     )
 }

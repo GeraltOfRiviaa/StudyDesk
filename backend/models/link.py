@@ -3,6 +3,7 @@ from typing import Annotated
 from bson import ObjectId
 from pydantic import AfterValidator, BaseModel, ConfigDict, AwareDatetime, model_validator
 from models.types import PyObjectId, TypesEnum
+from pydantic_core import PydanticCustomError
 
 
 # Keep API IDs as strings while making casing irrelevant before link validation.
@@ -19,7 +20,7 @@ class LinkBase(BaseModel):
     @model_validator(mode="after")
     def no_self_link(self):
         if self.item_a_id == self.item_b_id and self.item_a_type == self.item_b_type:
-            raise ValueError("cannot link an item to itself")
+            raise PydanticCustomError("link_self", "cannot link an item to itself")
         return self
     
 class LinkPublic(LinkBase):

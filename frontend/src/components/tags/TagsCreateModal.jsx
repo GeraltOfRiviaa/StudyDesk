@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import {
     DialogClose, DialogFooter, DialogHeader, DialogTitle
 } from "@/components/ui/dialog";
@@ -13,6 +14,7 @@ import { useModalWork } from "@/hooks/useModalWork"
 
 // CREATE TAG MODAL
 export function TagCreateModal({ onClose }) {
+    const { t } = useTranslation()
     const { signal, write } = useModalWork();
     const form = useForm({
         resolver: zodResolver(CreateTagSchema),
@@ -27,14 +29,14 @@ export function TagCreateModal({ onClose }) {
             }));
             if (signal.aborted) return;
 
-            toast.add({ title: "Tag created", type: "success" });
+            toast.add({ title: t("library:tagCreated"), type: "success" });
             form.reset();
             onClose?.();
         } catch {
             if (signal.aborted) return;
             toast.add({
-                title: "Could not confirm tag creation",
-                description: "Check your tags before retrying.",
+                title: t("library:tagCreateUnconfirmed"),
+                description: t("library:checkTags"),
                 type: "error",
             });
         }
@@ -42,10 +44,10 @@ export function TagCreateModal({ onClose }) {
 
     return (
         <form onSubmit={form.handleSubmit(onSubmit)} className="flex min-h-0 flex-1 flex-col">
-            <ItemModalLayout header={<DialogHeader className="shrink-0 pb-3"><DialogTitle>Create Tag</DialogTitle></DialogHeader>}
+            <ItemModalLayout header={<DialogHeader className="shrink-0 pb-3"><DialogTitle>{t("library:createTag")}</DialogTitle></DialogHeader>}
                 footer={<DialogFooter className="shrink-0 border-t pt-3 sm:justify-start">
-                    <Button type="submit" size="sm" disabled={form.formState.isSubmitting}>Create</Button>
-                    <DialogClose render={<Button type="button" size="sm" variant="outline">Cancel</Button>} />
+                    <Button type="submit" size="sm" disabled={form.formState.isSubmitting}>{t("shared:create")}</Button>
+                    <DialogClose render={<Button type="button" size="sm" variant="outline">{t("shared:cancel")}</Button>} />
                 </DialogFooter>}>
                 <TagFields form={form} prefix="create-tag" />
             </ItemModalLayout>

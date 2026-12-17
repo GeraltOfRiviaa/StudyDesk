@@ -5,6 +5,7 @@ from bson import ObjectId
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from models.types import CanonicalObjectId, CanonicalTags, TagMatch, Title, TypesEnum, UTCDateTime, UpdateModel
+from pydantic_core import PydanticCustomError
 
 
 class ContainerView(str, Enum):
@@ -40,7 +41,7 @@ class ContainerLayout(BaseModel):
     @model_validator(mode="after")
     def validate_edges(self) -> Self:
         if self.x + self.w > MAX_LAYOUT_EDGE or self.y + self.h > MAX_LAYOUT_EDGE:
-            raise ValueError(f"layout edges must not exceed {MAX_LAYOUT_EDGE}")
+            raise PydanticCustomError("layout_edge_limit", "layout edges must not exceed {limit}", {"limit": MAX_LAYOUT_EDGE})
         return self
 
 
@@ -76,23 +77,23 @@ class ContainerSettings(BaseModel):
         else:
             allowed_views = (ContainerView.table, ContainerView.catalog, ContainerView.single)
         if self.view not in allowed_views:
-            raise ValueError(f"{self.type.value} does not support the {self.view.value} view")
+            raise PydanticCustomError("container_view_unsupported", f"{self.type.value} does not support the {self.view.value} view")
 
         if self.view == ContainerView.single:
             if self.filter_tags or self.filter_match is not None:
-                raise ValueError("tag filtering is not available in single view")
+                raise PydanticCustomError("container_single_tag_filter", "tag filtering is not available in single view")
         elif self.item_id is not None:
-            raise ValueError("item_id is only available in single view")
+            raise PydanticCustomError("container_item_requires_single", "item_id is only available in single view")
 
         # Library uses null for no restriction and 'none' for untagged items only.
         if self.filter_tags and self.filter_match in (None, "none"):
-            raise ValueError("filter_tags require filter_match to be any, all, or exact")
+            raise PydanticCustomError("container_filter_match_required", "filter_tags require filter_match to be any, all, or exact")
         if not self.filter_tags and self.filter_match in ("any", "all", "exact"):
-            raise ValueError("filter_match requires at least one filter tag")
+            raise PydanticCustomError("container_filter_tags_required", "filter_match requires at least one filter tag")
 
         if self.view in (ContainerView.single, ContainerView.calendar):
             if self.filter_query or self.sort != DEFAULT_SORT or self.order != DEFAULT_ORDER:
-                raise ValueError(f"search and sort are not available in {self.view.value} view")
+                raise PydanticCustomError("container_view_search_unsupported", f"search and sort are not available in {self.view.value} view")
 
         return self
 
@@ -188,10 +189,10 @@ class ContainerLayoutBatch(BaseModel):
     @model_validator(mode="after")
     def validate_targets(self) -> Self:
         if len({item.id for item in self.items}) != len(self.items):
-            raise ValueError("container IDs must be distinct")
+            raise PydanticCustomError("container_duplicate_ids", "container IDs must be distinct")
         breakpoints = {breakpoint for item in self.items for breakpoint in item.layout.model_fields_set}
         if self.expected_versions.keys() != breakpoints:
-            raise ValueError("expected_versions must contain exactly the submitted breakpoints")
+            raise PydanticCustomError("container_layout_versions", "expected_versions must contain exactly the submitted breakpoints")
         return self
 
 

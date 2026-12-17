@@ -2,7 +2,6 @@ from collections.abc import Collection
 from datetime import datetime, timezone
 
 from bson import ObjectId
-from fastapi import HTTPException
 from pydantic import BaseModel
 from pymongo.asynchronous.collection import AsyncCollection
 
@@ -13,6 +12,7 @@ from core.links import delete_item_links
 from core.tags import validate_tag_ids
 from database import db
 from models.types import PyObjectId, TagIdInput, Title, TypesEnum
+from core.api_errors import ApiError
 
 
 def owned_items_query(user_id: PyObjectId, ids: Collection[ObjectId]) -> dict:
@@ -33,7 +33,7 @@ async def get_item(
         **visible_item_filter(item_type),
     }, projection)
     if doc is None:
-        raise HTTPException(status_code=404, detail=not_found_detail)
+        raise ApiError(status_code=404, detail=not_found_detail, code=f"{item_type.value}_not_found")
     return doc
 
 
@@ -55,12 +55,12 @@ async def prepare_item_update(user_id: PyObjectId, data: BaseModel) -> dict:
         exclude={"_id", "id", "user_id", "created_at", "updated_at"},
     )
     if not changes:
-        raise HTTPException(status_code=400, detail="Nothing to update")
+        raise ApiError(status_code=400, detail="Nothing to update", code="nothing_to_update")
 
     # Omitted tags leave the stored array intact. An empty array clears it.
     if "tags" in changes:
         if changes["tags"] is None:
-            raise HTTPException(status_code=400, detail="Invalid tag ids")
+            raise ApiError(status_code=400, detail="Invalid tag ids", code="tag_ids_invalid")
         changes["tags"] = await validate_tag_ids(user_id, changes["tags"])
 
     changes["updated_at"] = datetime.now(timezone.utc)
@@ -75,14 +75,14 @@ async def ensure_form_response_owners(
         {"form_id": {"$in": list(form_ids)}, "user_id": {"$ne": user_id}}, {"_id": 1},
     )
     if response is not None:
-        raise HTTPException(status_code=409, detail="A form response has an inconsistent owner.")
+        raise ApiError(status_code=409, detail="A form response has an inconsistent owner.", code="item_consistency_error")
 
 
 async def prepare_item_deletion(
     user_id: PyObjectId, item_type: TypesEnum, item_ids: Collection[ObjectId]
 ) -> set[ObjectId]:
     if item_type == TypesEnum.file:
-        raise HTTPException(status_code=409, detail="File deletion requires managed cleanup.")
+        raise ApiError(status_code=409, detail="File deletion requires managed cleanup.", code="file_managed_cleanup_required")
 
     docs = await db[ITEM_COLLECTIONS[item_type]].find(
         owned_items_query(user_id, item_ids), {"_id": 1}
@@ -135,5 +135,5 @@ async def delete_item(
 ) -> int:
     deleted = await delete_items(user_id, item_type, [item_id])
     if not deleted:
-        raise HTTPException(status_code=404, detail=not_found_detail)
+        raise ApiError(status_code=404, detail=not_found_detail, code=f"{item_type.value}_not_found")
     return deleted

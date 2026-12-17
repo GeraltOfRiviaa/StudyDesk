@@ -4,9 +4,9 @@ from heapq import nsmallest
 from typing import TypeVar
 
 from bson import ObjectId
-from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
+from pydantic_core import PydanticCustomError
 from pymongo import ReturnDocument
 
 from core.collections import ITEM_COLLECTIONS
@@ -18,6 +18,7 @@ from core.tags import validate_tag_ids
 from database import db
 from models.event import EventCreate, EventDB, EventOccurrencePublic, EventPublic, EventUpdate
 from models.types import MAX_EVENT_EXCEPTIONS, PyObjectId, TagMatch, TypesEnum
+from core.api_errors import ApiError, validation_details
 
 
 EVENTS_COLLECTION = ITEM_COLLECTIONS[TypesEnum.event]
@@ -34,7 +35,7 @@ def _read_model(document: dict, model: type[EventModel]) -> EventModel:
         return model.model_validate(document)
     except ValidationError:
         # A document that fails validation is a server-side problem. Keep stored data out of errors.
-        raise HTTPException(status_code=503, detail="Could not read event data") from None
+        raise ApiError(status_code=503, detail="Could not read event data", code="event_read_failed") from None
 
 
 async def read_event(user_id: PyObjectId, event_id: PyObjectId) -> EventDB:
@@ -44,7 +45,7 @@ async def read_event(user_id: PyObjectId, event_id: PyObjectId) -> EventDB:
 
 def _check_occurrence_date(event: EventPublic, occurrence_date: date) -> None:
     if not is_occurrence_date(event, occurrence_date):
-        raise HTTPException(status_code=422, detail=f"{occurrence_date.isoformat()} is not an occurrence of this event")
+        raise ApiError(status_code=422, detail=f"{occurrence_date.isoformat()} is not an occurrence of this event", code="event_date_not_occurrence")
 
 
 def _validate_new_exclusions(event: EventPublic, previous: Sequence[date] = ()) -> None:
@@ -68,10 +69,12 @@ async def update_event(user_id: PyObjectId, event_id: PyObjectId, data: EventUpd
     try:
         event = data.apply_to(stored)
     except ValidationError as error:
-        issue = error.errors(include_context=False, include_input=False, include_url=False)[0]
-        raise HTTPException(status_code=422, detail=issue["msg"]) from None
+        issue = validation_details(error.errors(include_input=False, include_url=False))[0]
+        raise ApiError(422, issue["msg"], code=issue["type"], params=issue.get("ctx")) from None
+    except PydanticCustomError as error:
+        raise ApiError(422, str(error), code=error.type) from None
     except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
+        raise ApiError(status_code=422, detail=str(error), code="event_occurrence_invalid") from None
 
     _validate_new_exclusions(event, stored.exceptions)
     if "tags" in data.model_fields_set:
@@ -90,7 +93,7 @@ async def change_exclusion(
     event = await read_event(user_id, event_id)
     already_excluded = occurrence_date in event.exceptions
     if exclude and event.repetition is None:
-        raise HTTPException(status_code=422, detail="Only repeating events can have exclusions")
+        raise ApiError(status_code=422, detail="Only repeating events can have exclusions", code="event_exclusions_require_recurrence")
 
     # A saved exclusion can be removed even when the current rule no longer produces that date.
     if not already_excluded:
@@ -98,7 +101,7 @@ async def change_exclusion(
     if exclude == already_excluded:
         return event
     if exclude and len(event.exceptions) >= MAX_EVENT_EXCEPTIONS:
-        raise HTTPException(status_code=422, detail=f"An event can have at most {MAX_EVENT_EXCEPTIONS} exclusions")
+        raise ApiError(status_code=422, detail=f"An event can have at most {MAX_EVENT_EXCEPTIONS} exclusions", code="event_exclusion_limit", params={"limit": MAX_EVENT_EXCEPTIONS})
 
     operator = "$addToSet" if exclude else "$pull"
     return await _write_event(user_id, event_id, {
@@ -114,7 +117,7 @@ async def _write_event(user_id: PyObjectId, event_id: PyObjectId, update: dict) 
         return_document=ReturnDocument.AFTER,
     )
     if document is None:
-        raise HTTPException(status_code=404, detail=EVENT_NOT_FOUND)
+        raise ApiError(status_code=404, detail=EVENT_NOT_FOUND, code="event_not_found")
     return _read_model(document, EventDB)
 
 
@@ -125,7 +128,7 @@ async def occurrence_page(
     try:
         range_start, range_end = validate_occurrence_range(range_start, range_end)
     except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
+        raise ApiError(status_code=422, detail=str(error), code="event_occurrence_invalid") from None
 
     owner = ObjectId(user_id)
     tag_ids, match = normalize_tag_filter(tags, match)
@@ -151,7 +154,7 @@ async def occurrence_page(
     ).limit(MAX_RANGE_EVENTS + 1) as documents:
         candidates = await documents.to_list(length=MAX_RANGE_EVENTS + 1)
     if len(candidates) > MAX_RANGE_EVENTS:
-        raise HTTPException(status_code=422, detail=f"Range matches more than {MAX_RANGE_EVENTS} candidate events")
+        raise ApiError(status_code=422, detail=f"Range matches more than {MAX_RANGE_EVENTS} candidate events", code="event_range_limit", params={"limit": MAX_RANGE_EVENTS})
 
     page = await run_in_threadpool(_calculate_page, candidates, range_start, range_end, limit, after)
     next_cursor = None
@@ -166,7 +169,7 @@ async def next_occurrence(user_id: PyObjectId, event_id: PyObjectId) -> EventOcc
     try:
         occurrence = await run_in_threadpool(get_next_occurrence, event, datetime.now(timezone.utc))
     except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
+        raise ApiError(status_code=422, detail=str(error), code="event_occurrence_invalid") from None
     return _occurrence_response(occurrence, event) if occurrence is not None else None
 
 
@@ -216,10 +219,10 @@ def _calculate_page(
             try:
                 occurrences = get_occurrences(event, range_start, range_end)
             except ValueError as error:
-                raise HTTPException(status_code=422, detail=str(error)) from None
+                raise ApiError(status_code=422, detail=str(error), code="event_occurrence_invalid") from None
             expanded += len(occurrences)
             if expanded > MAX_RANGE_OCCURRENCES:
-                raise HTTPException(status_code=422, detail=f"Range expands to more than {MAX_RANGE_OCCURRENCES:,} occurrences")
+                raise ApiError(status_code=422, detail=f"Range expands to more than {MAX_RANGE_OCCURRENCES:,} occurrences", code="event_occurrence_limit", params={"limit": MAX_RANGE_OCCURRENCES})
             for occurrence in occurrences:
                 if after is None or (occurrence.start_time, occurrence.event_id) > after:
                     yield occurrence, event

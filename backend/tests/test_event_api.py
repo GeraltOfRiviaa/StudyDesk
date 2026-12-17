@@ -214,7 +214,7 @@ class EventApiTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(verb=verb, route=route):
                 self.assertEqual((await self.request(verb, route, owner=None, **options)).status_code, 401)
                 foreign = await self.request(verb, route, owner=OTHER, **options)
-                self.assertEqual((foreign.status_code, foreign.json()), (404, {"detail": "Event not found"}))
+                self.assertEqual((foreign.status_code, foreign.json()), (404, {"code": "event_not_found", "detail": "Event not found"}))
         self.assertEqual((await self.request("GET", "/events/", owner=None)).status_code, 401)
         self.assertEqual((await self.request("POST", "/events/", owner=None, json=event_payload())).status_code, 401)
         self.assertEqual((await self.occurrence_range("2026-01-05T00:00Z", "2026-01-06T00:00Z", owner=None)).status_code, 401)
@@ -410,7 +410,7 @@ class EventApiTests(unittest.IsolatedAsyncioTestCase):
             await self.occurrence_range(*bounds, cursor=first_cursor, owner=OTHER),
             await self.occurrence_range(bounds[0], "2026-01-05T10:00:00.123002Z", cursor=first_cursor),
         ):
-            self.assertEqual((request.status_code, request.json()), (422, {"detail": "Invalid cursor"}))
+            self.assertEqual((request.status_code, request.json()), (422, {"code": "cursor_invalid", "detail": "Invalid cursor"}))
         exact = await self.occurrence_range(bounds[0], "2026-01-05T10:00:00.123Z")
         self.assertEqual([row["event_id"] for row in exact.json()], sorted([earlier, earlier_tie]))
 

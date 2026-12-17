@@ -17,6 +17,7 @@ from models.types import (
     ResultsRevision,
     Score,
 )
+from pydantic_core import PydanticCustomError
 
 
 FinishTime = Annotated[int, Field(strict=True, ge=0, le=MAX_BSON_INT32)]
@@ -32,7 +33,7 @@ class Answer(BaseModel):
 
 def _check_unique_questions(answers: list[Answer]) -> list[Answer]:
     if len({answer.question_id for answer in answers}) != len(answers):
-        raise ValueError("each question can be answered only once")
+        raise PydanticCustomError("duplicate_answers", "each question can be answered only once")
     return answers
 
 

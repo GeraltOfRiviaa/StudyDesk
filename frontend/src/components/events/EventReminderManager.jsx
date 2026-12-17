@@ -1,3 +1,4 @@
+import i18n from "../../i18n/index.js"
 import { useEffect, useEffectEvent } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { api } from "@/api/client"
@@ -17,7 +18,7 @@ function presentReminder(details, { signal, onPresented, onClose }, openEvent) {
         const id = toast.add({
             title, description, type: "info", timeout: 8_000,
             actionProps: eventId ? {
-                children: "Open Event",
+                children: i18n.t("events:openEvent"),
                 onClick: () => { if (!signal.aborted) openEvent(eventId) },
             } : undefined,
             data: {

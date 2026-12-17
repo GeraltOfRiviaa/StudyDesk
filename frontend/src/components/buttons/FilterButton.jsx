@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { Filter } from "lucide-react"
 import { useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
@@ -34,6 +35,7 @@ export function FilterButton({
     disabled = false,
     tagOnly = false,
 }) {
+    const { t } = useTranslation()
     const [tagPickerOpen, setTagPickerOpen] = useState(false)
     const filterButton = useRef(null)
 
@@ -47,7 +49,7 @@ export function FilterButton({
                         variant="outline"
                         size={size}
                         className="px-2"
-                        aria-label="Filters"
+                        aria-label={t("library:filters")}
                         ref={filterButton}
                     >
                         <Filter />
@@ -59,7 +61,7 @@ export function FilterButton({
                 <DropdownMenuGroup>
 
                     <DropdownMenuItem disabled={!itemsMode || match === "none"} onClick={() => setTagPickerOpen(true)}>
-                        Tags ({selectedTags.length})
+                        {t("library:tagFilterCount", { count: selectedTags.length })}
                     </DropdownMenuItem>
 
                     {/* Tag matching */}
@@ -68,7 +70,7 @@ export function FilterButton({
                             disabled={!itemsMode}
                             className="data-disabled:opacity-50"
                         >
-                            Filter mode
+                            {t("library:filterMode")}
                         </DropdownMenuSubTrigger>
 
                         <DropdownMenuSubContent>
@@ -76,13 +78,13 @@ export function FilterButton({
                                 value={match ?? ""}
                                 onValueChange={value => onMatchChange(compact ? value || null : value)}
                             >
-                                {(compact ? [{ label: "No tag restriction", value: "" }, ...matchModes] : matchModes).map(mode => (
+                                {(compact ? [{ label: "library:noTagRestriction", value: "" }, ...matchModes] : matchModes).map(mode => (
                                     <DropdownMenuRadioItem
                                         key={mode.value}
                                         value={mode.value}
                                         disabled={compact && !!mode.value && mode.value !== "none" && !selectedTags.length}
                                     >
-                                        {mode.label}
+                                        {t(mode.label)}
                                     </DropdownMenuRadioItem>
                                 ))}
                             </DropdownMenuRadioGroup>
@@ -95,7 +97,7 @@ export function FilterButton({
                     {/* Sorting field */}
                     <DropdownMenuSub>
                         <DropdownMenuSubTrigger>
-                            Sort by
+                            {t("library:sortBy")}
                         </DropdownMenuSubTrigger>
 
                         <DropdownMenuSubContent>
@@ -103,12 +105,12 @@ export function FilterButton({
                                 value={sort}
                                 onValueChange={onSortChange}
                             >
-                                {(itemsMode ? [...sortOptions, { value: "tags", label: "Tags" }] : sortOptions).map(option => (
+                                {(itemsMode ? [...sortOptions, { value: "tags", label: "shared:tags" }] : sortOptions).map(option => (
                                     <DropdownMenuRadioItem
                                         key={option.value}
                                         value={option.value}
                                     >
-                                        {option.value === "title" && !itemsMode ? "Name" : option.label}
+                                        {option.value === "title" && !itemsMode ? t("library:name") : t(option.label)}
                                     </DropdownMenuRadioItem>
                                 ))}
                             </DropdownMenuRadioGroup>
@@ -118,7 +120,7 @@ export function FilterButton({
                     {/* Sorting direction */}
                     <DropdownMenuSub>
                         <DropdownMenuSubTrigger>
-                            Sort order
+                            {t("library:sortOrder")}
                         </DropdownMenuSubTrigger>
 
                         <DropdownMenuSubContent>
@@ -127,11 +129,11 @@ export function FilterButton({
                                 onValueChange={onOrderChange}
                             >
                                 <DropdownMenuRadioItem value="asc">
-                                    Ascending
+                                    {t("library:ascending")}
                                 </DropdownMenuRadioItem>
 
                                 <DropdownMenuRadioItem value="desc">
-                                    Descending
+                                    {t("library:descending")}
                                 </DropdownMenuRadioItem>
                             </DropdownMenuRadioGroup>
                         </DropdownMenuSubContent>
@@ -144,7 +146,7 @@ export function FilterButton({
                         className="text-destructive"
                         onClick={onReset}
                     >
-                        Reset filters
+                        {t("library:resetFilters")}
                     </DropdownMenuItem>
 
                 </DropdownMenuGroup>
@@ -153,9 +155,9 @@ export function FilterButton({
         {tagPickerOpen && (
             <Dialog open onOpenChange={setTagPickerOpen}>
                 <DialogContent className="max-h-[90dvh] overflow-y-auto" finalFocus={filterButton}>
-                    <DialogTitle>Filter by tags</DialogTitle>
-                    <DialogDescription>{compact ? "Tag selections preview in this container until saved."
-                        : "Tag selections apply to the Library immediately."}</DialogDescription>
+                    <DialogTitle>{t("library:filterByTags")}</DialogTitle>
+                    <DialogDescription>{compact ? t("library:previewTagFilter")
+                        : t("library:libraryTagFilter")}</DialogDescription>
                     <TagSelector value={selectedTags} onChange={onTagsChange} allowCreate={false}
                         disabled={disabled} maxTags={compact ? 100 : undefined} />
                 </DialogContent>

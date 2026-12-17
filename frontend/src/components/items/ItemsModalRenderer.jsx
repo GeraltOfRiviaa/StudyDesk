@@ -5,6 +5,7 @@ import { useUser } from "@/context/AuthContext";
 import { useItemModal } from "@/context/ItemsModalContext";
 import { useItemEditorDetail } from "@/hooks/useItemPreview";
 import { itemPreviewKey } from "@/lib/accountQueries";
+import { useTranslation } from "react-i18next"
 import { ITEM_TYPES, isItemModalAvailable } from "@/lib/itemTypes";
 import { NoteCreateModal } from "@/components/notes/NoteCreateModal";
 import { FileCreateModal } from "@/components/files/FileCreateModal";
@@ -70,6 +71,7 @@ function NoteOrFileDetails({ type, id, signal, children }) {
 }
 
 function ItemModalContent({ activeItem, onClose }) {
+    const { t } = useTranslation()
     const { type, id, action, signal } = activeItem;
     const noteType = ITEM_TYPES.note;
 
@@ -133,13 +135,12 @@ function ItemModalContent({ activeItem, onClose }) {
         );
     }
 
-    const label = ITEM_TYPES[type]?.label ?? "Item";
-    const operation = action === "create" ? "creation" : "editing";
+    const message = t(action === "create" ? "shared:createUnavailable" : "shared:editUnavailable");
 
     return (
         <>
-            <DialogTitle className="sr-only">{label} unavailable</DialogTitle>
-            <p>{label} {operation} is unavailable.</p>
+            <DialogTitle className="sr-only">{message}</DialogTitle>
+            <p>{message}</p>
         </>
     );
 }

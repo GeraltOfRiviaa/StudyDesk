@@ -1,17 +1,18 @@
 import { api } from "@/api/client"
+import { apiErrorMessage } from "@/api/errors"
+import i18n from "@/i18n"
 
-export function authRateLimitMessage(response) {
+export function authRateLimitMessage(response, t = i18n.t.bind(i18n)) {
     if (response?.status !== 429) return null
 
     const seconds = Number(response.headers.get("Retry-After"))
-    if (!Number.isSafeInteger(seconds) || seconds <= 0) return "Too many attempts. Try again later."
-    return `Too many attempts. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`
+    if (!Number.isSafeInteger(seconds) || seconds <= 0) return t("errors:api.rate_limited")
+    return t("errors:retryAfter", { count: seconds })
 }
 
 export async function identityConflictMessage(response) {
     if (!(response instanceof Response) || response.status !== 409) return null
-    const body = await response.json().catch(() => null)
-    return typeof body?.detail === "string" ? body.detail : "Username or email already taken"
+    return apiErrorMessage(response, { fallback: i18n.t("errors:api.identity_conflict") })
 }
 
 export async function deleteAccount(password, { signal } = {}) {
@@ -19,14 +20,12 @@ export async function deleteAccount(password, { signal } = {}) {
         await api("/auth/me", { method: "DELETE", json: { password }, signal })
     } catch (error) {
         if (signal?.aborted) throw error
-        const fallback = "Could not confirm account deletion. Try again."
-        if (!(error instanceof Response)) throw new Error(fallback)
-        if (error.status === 401) throw new Error("Your session has expired. Sign in again.")
+        const fallback = i18n.t("errors:accountDeleteFailed")
+        if (error?.status === 401) throw new Error(i18n.t("errors:sessionExpired"), { cause: error })
         const retryMessage = authRateLimitMessage(error)
         if (retryMessage) throw new Error(retryMessage, { cause: error })
 
-        const body = await error.json().catch(() => null)
-        const message = typeof body?.detail === "string" ? body.detail : fallback
+        const message = await apiErrorMessage(error, { fallback })
         throw new Error(message, { cause: error })
     }
 }

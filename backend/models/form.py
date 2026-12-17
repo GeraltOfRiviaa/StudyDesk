@@ -18,11 +18,12 @@ from models.types import (
     Title,
     UpdateModel,
 )
+from pydantic_core import PydanticCustomError
 
 
 def _require_non_blank(text: str) -> str:
     if not text.strip():
-        raise ValueError("text must contain a non-whitespace character")
+        raise PydanticCustomError("text_blank", "text must contain a non-whitespace character")
     return text
 
 
@@ -53,15 +54,15 @@ class Question(BaseModel):
         # Option IDs only identify answers within this question.
         option_ids = {option.id for option in self.options}
         if len(option_ids) != len(self.options):
-            raise ValueError("option IDs must be unique within the question")
+            raise PydanticCustomError("duplicate_option_ids", "option IDs must be unique within the question")
         for correct_id in self.correct_options:
             if correct_id not in option_ids:
-                raise ValueError(f"correct option ID {correct_id} is missing from options")
+                raise PydanticCustomError("correct_option_missing", "A correct option ID is missing from options")
 
         if self.input_type == QuestionInputTypeEnum.true_false and len(self.options) != 2:
-            raise ValueError("true_false must have exactly two options")
+            raise PydanticCustomError("true_false_option_count", "true_false must have exactly two options")
         if self.input_type != QuestionInputTypeEnum.multiple_choice and len(self.correct_options) != 1:
-            raise ValueError(f"{self.input_type.value} must have exactly one correct option")
+            raise PydanticCustomError("correct_option_count", f"{self.input_type.value} must have exactly one correct option")
         return self
 
 
@@ -72,7 +73,7 @@ class QuestionDB(Question):
 
 def _check_unique_question_ids(questions: Sequence[Question]) -> Sequence[Question]:
     if len({question.id for question in questions}) != len(questions):
-        raise ValueError("question IDs must be unique within the form")
+        raise PydanticCustomError("duplicate_question_ids", "question IDs must be unique within the form")
     return questions
 
 

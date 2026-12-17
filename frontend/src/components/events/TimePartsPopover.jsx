@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { useId, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
@@ -5,10 +6,11 @@ import { FieldPopover } from "@/components/ui/field-popover"
 import { Input } from "@/components/ui/input"
 
 const units = {
-    days: { label: "Days" }, hours: { label: "Hours", max: 23 }, minutes: { label: "Minutes", max: 59 },
+    days: { label: "events:days" }, hours: { label: "events:hours", max: 23 }, minutes: { label: "events:minutes", max: 59 },
 }
 
 export function TimePartsPopover({ title, trigger, parts, onApply, onClear }) {
+    const { t } = useTranslation()
     const id = useId()
     const [open, setOpen] = useState(false)
     const [draft, setDraft] = useState(parts)
@@ -32,7 +34,7 @@ export function TimePartsPopover({ title, trigger, parts, onApply, onClear }) {
             <div className={keys.length === 2 ? "grid grid-cols-2 gap-2" : "grid grid-cols-3 gap-2"}>
                 {keys.map(key => (
                     <Field key={key}>
-                        <FieldLabel htmlFor={`${id}-${key}`}>{units[key].label}</FieldLabel>
+                        <FieldLabel htmlFor={`${id}-${key}`}>{t(units[key].label)}</FieldLabel>
                         <Input id={`${id}-${key}`} type="number" min="0" max={units[key].max} step="1" inputMode="numeric"
                             value={draft[key]} aria-invalid={!!error} aria-describedby={error ? `${id}-error` : undefined}
                             onChange={event => {
@@ -49,8 +51,8 @@ export function TimePartsPopover({ title, trigger, parts, onApply, onClear }) {
             </div>
             {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
             <div className="flex flex-wrap justify-end gap-2">
-                {onClear && <Button type="button" variant="ghost" size="sm" onClick={() => { onClear(); setOpen(false) }}>Remove duration</Button>}
-                <Button type="button" variant="outline" size="sm" onClick={apply}>Done</Button>
+                {onClear && <Button type="button" variant="ghost" size="sm" onClick={() => { onClear(); setOpen(false) }}>{t("events:removeDuration")}</Button>}
+                <Button type="button" variant="outline" size="sm" onClick={apply}>{t("events:done")}</Button>
             </div>
         </FieldPopover>
     )

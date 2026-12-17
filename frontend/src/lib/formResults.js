@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { formatDate, formatPercentage } from "../i18n/regional.js"
 import { MAX_ENTRY_ID, MAX_OPTIONS, MAX_QUESTIONS } from "@/lib/questionBuilder"
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/i)
@@ -72,10 +73,10 @@ export function resultStatistics(results) {
 }
 
 const feedback = [
-    { title: "Excellent work!", text: "You have a strong grasp of this material." },
-    { title: "Good progress!", text: "Review the questions where you missed points." },
-    { title: "Keep going!", text: "You still have some things to work on. Go back, review your notes, and come back." },
-    { title: "Keep practicing!", text: "Take another look at the material and try again when you’re ready." },
+    { title: "forms:excellent", text: "forms:excellentHint" },
+    { title: "forms:good", text: "forms:goodHint" },
+    { title: "forms:keepGoing", text: "forms:keepGoingHint" },
+    { title: "forms:keepPracticing", text: "forms:keepPracticingHint" },
 ]
 
 export function scoreFeedback(score) {
@@ -96,7 +97,5 @@ export function countResultQuestions(questions) {
     return counts
 }
 
-const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
-export const formatResultScore = score => `${numberFormat.format(score)}%`
-export const formatResultDate = date => dateFormat.format(new Date(date))
+export const formatResultScore = score => formatPercentage(score)
+export const formatResultDate = date => formatDate(date, { dateStyle: "medium", timeStyle: "short" })

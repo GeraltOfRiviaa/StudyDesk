@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { PlusIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -8,23 +9,24 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 export function AddItemButton({ size, onSelectType, items }) {
+    const { t } = useTranslation()
     return (
         <DropdownMenu>
             <DropdownMenuTrigger render={
-                <Button size={size} variant="outline" aria-label="Add item">
+                <Button size={size} variant="outline" aria-label={t("library:addItem")}>
                     <PlusIcon />
                 </Button>
             }>
             </DropdownMenuTrigger>
 
             <DropdownMenuContent>
-                {items.map(({ type, label, disabled }) => (
+                {items.map(({ type, disabled }) => (
                     <DropdownMenuItem
                         key={type}
                         disabled={disabled}
                         onClick={() => onSelectType(type)}
                     >
-                        {label}
+                        {t(`shared:${type}`)}
                     </DropdownMenuItem>
                 ))}
             </DropdownMenuContent>

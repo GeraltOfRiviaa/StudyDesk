@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react"
 import { useMutation, useQuery } from "@tanstack/react-query"
+import { formatApiError, formatValidationIssue, readApiError } from "@/api/errors"
 import { getItemLinks } from "@/api/linkApi"
 import { useUser } from "@/context/AuthContext"
 import { useItemModal } from "@/context/ItemsModalContext"
@@ -61,19 +62,19 @@ export async function readEventState(load, id, signal) {
 }
 
 export async function eventErrorMessage(error, fallback, setError) {
-    const body = error instanceof Response ? await error.clone().json().catch(() => null) : null
+    const body = await readApiError(error)
     const detail = body?.detail
-    if (typeof detail === "string") return detail.replace(/^Value error, /, "")
-    if (!Array.isArray(detail)) return fallback
+    if (!Array.isArray(detail) || !detail.length) return formatApiError(error, body, { fallback })
 
+    // Backend field names differ from the editor's draft fields, especially for recurrence.
     const fields = {
         title: "title", description: "description", start_time: "time", duration_minutes: "duration",
         timezone: "timezone", reminders: "reminders", tags: "tags", interval: "interval", until: "until",
         target_day: "weekdays",
     }
     for (const issue of detail) {
-        const field = issue.loc?.map(key => fields[key]).find(Boolean)
-        if (field && issue.msg) setError?.(field, { type: "server", message: issue.msg.replace(/^Value error, /, "") })
+        const field = Array.isArray(issue?.loc) && issue.loc.find(key => Object.hasOwn(fields, key))
+        if (field) setError?.(fields[field], { type: "server", message: formatValidationIssue(issue) })
     }
-    return detail[0]?.msg?.replace(/^Value error, /, "") || fallback
+    return formatApiError(error, body, { fallback })
 }

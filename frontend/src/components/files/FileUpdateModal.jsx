@@ -1,3 +1,5 @@
+import { formatDate } from "@/i18n/regional"
+import { useTranslation } from "react-i18next"
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import { useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -24,28 +26,28 @@ import { fileFormat, formatFileSize } from "@/lib/fileSelection"
 import { toast } from "@/lib/toast"
 import { CreateFileSchema } from "@/schemas"
 
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" })
 const linkKey = link => `${link.item_type}:${link.item_id}`
 
 function FilePreview({ file, content, disabled }) {
+    const { t } = useTranslation()
     const { preview, downloading, download, retry, imageFailed } = content
     const canOpen = preview.status === "ready"
     const canDownload = canOpen || preview.status === "temporary"
     const isPdf = file.mime_type === "application/pdf"
-    const message = fileContentMessages[preview.status]
+    const message = fileContentMessages[preview.status] ? t(fileContentMessages[preview.status]) : null
 
     return (
-        <section aria-label="File preview" className="space-y-3">
+        <section aria-label={t("files:preview")} className="space-y-3">
             <div className="grid min-h-32 place-items-center rounded-lg border bg-muted/40 p-3">
                 {canOpen && !isPdf ? (
                     <img src={preview.url} alt={file.filename} onError={imageFailed} className="max-h-56 w-full object-contain" />
                 ) : (
                     <div className="flex flex-col items-center gap-2 text-center text-sm text-muted-foreground">
-                        {preview.status === "loading" ? <Spinner aria-label="Checking file content" /> : <FileText className="size-8" aria-hidden="true" />}
+                        {preview.status === "loading" ? <Spinner aria-label={t("files:checkingContent")} /> : <FileText className="size-8" aria-hidden="true" />}
                         {message && <p role="status">{message}</p>}
-                        {isPdf && canOpen && <p>PDF document</p>}
+                        {isPdf && canOpen && <p>{t("files:pdfDocument")}</p>}
                         {preview.status === "temporary" && (
-                            <Button type="button" variant="outline" size="sm" onClick={retry} disabled={disabled || downloading}>Retry preview</Button>
+                            <Button type="button" variant="outline" size="sm" onClick={retry} disabled={disabled || downloading}>{t("files:retryPreview")}</Button>
                         )}
                     </div>
                 )}
@@ -62,14 +64,14 @@ function FilePreview({ file, content, disabled }) {
                         rel="noopener noreferrer"
                     >
                         <ExternalLink aria-hidden="true" />
-                        Open preview
+                        {t("files:openPreview")}
                     </a>
                 ) : (
-                    <Button type="button" variant="outline" size="sm" disabled>Open preview</Button>
+                    <Button type="button" variant="outline" size="sm" disabled>{t("files:openPreview")}</Button>
                 )}
                 <Button type="button" variant="outline" size="sm" onClick={download} disabled={!canDownload || downloading || disabled}>
                     {downloading ? <Spinner aria-hidden="true" /> : <Download aria-hidden="true" />}
-                    Download
+                    {t("files:download")}
                 </Button>
             </div>
         </section>
@@ -77,6 +79,7 @@ function FilePreview({ file, content, disabled }) {
 }
 
 export function FileUpdateModal({ file, onUpdated, onClose }) {
+    const { t } = useTranslation()
     const id = useId()
     const { registerNavigationGuard } = useItemModal()
     const { signal, isWorking, saving, deleting, save, remove } = useFileManagement(file.id)
@@ -151,7 +154,7 @@ export function FileUpdateModal({ file, onUpdated, onClose }) {
             if (!result || signal.aborted) return
             if (result.saved) {
                 if (result.file) onUpdated(result.file)
-                toast.add({ title: "File updated", type: "success" })
+                toast.add({ title: t("files:updated"), type: "success" })
                 allowClose.current = true
                 onClose()
                 return
@@ -163,18 +166,18 @@ export function FileUpdateModal({ file, onUpdated, onClose }) {
                 links: dirtyFields.links,
             })
             toast.add({
-                title: result.metadataSaved ? "File details saved, but some links may not have been saved"
-                    : result.stage === "links" ? "Could not confirm all link changes" : "Could not confirm file update",
-                description: "Review the remaining changes before saving again.",
+                title: result.metadataSaved ? t("files:partialLinkSave")
+                    : result.stage === "links" ? t("files:linksUnconfirmed") : t("files:updateUnconfirmed"),
+                description: t("files:reviewChanges"),
                 type: "error",
             })
         } catch {
-            if (!signal.aborted) toast.add({ title: "Could not confirm file update", type: "error" })
+            if (!signal.aborted) toast.add({ title: t("files:updateUnconfirmed"), type: "error" })
         }
     }
 
     async function onDelete() {
-        if (viewMode || signal.aborted || isWorking() || !window.confirm(`Delete “${file.filename}”?`)) return
+        if (viewMode || signal.aborted || isWorking() || !window.confirm(t("files:confirmDelete", { filename: file.filename }))) return
         const draft = getValues()
         const keep = { ...dirtyFields }
         try {
@@ -191,13 +194,13 @@ export function FileUpdateModal({ file, onUpdated, onClose }) {
         }
     }
 
-    const linkStatus = linksStatus === "loading" ? <p role="status">Loading links…</p> : linksStatus === "error" && (
+    const linkStatus = linksStatus === "loading" ? <p role="status">{t("files:loadingLinks")}</p> : linksStatus === "error" && (
         <div className="flex flex-wrap items-center gap-2">
-            <span role="alert">Could not load links.</span>
+            <span role="alert">{t("files:loadLinksFailed")}</span>
             <Button type="button" variant="outline" size="sm" disabled={working} onClick={() => {
                 setLinksStatus("loading")
                 setLinkAttempt(previous => previous + 1)
-            }}>Retry links</Button>
+            }}>{t("files:retryLinks")}</Button>
         </div>
     )
 
@@ -216,7 +219,7 @@ export function FileUpdateModal({ file, onUpdated, onClose }) {
                 </ItemModalHeader>}
                 footer={<ItemModalFooter
                     viewMode={viewMode}
-                    submitLabel={saving ? "Saving…" : "Save changes"}
+                    submitLabel={saving ? t("files:saving") : t("library:saveChanges")}
                     submitDisabled={working || !isDirty}
                     onDelete={onDelete}
                     deleteDisabled={working}
@@ -225,17 +228,17 @@ export function FileUpdateModal({ file, onUpdated, onClose }) {
                 <FieldGroup>
                     {!viewMode && (
                         <Field data-invalid={!!errors.title}>
-                            <FieldLabel htmlFor={`${id}-title`} className="text-lg">Title</FieldLabel>
+                            <FieldLabel htmlFor={`${id}-title`} className="text-lg">{t("library:title")}</FieldLabel>
                             <Input {...register("title")} id={`${id}-title`} aria-invalid={!!errors.title} disabled={working} />
                             {errors.title && <FieldError errors={[errors.title]} />}
                         </Field>
                     )}
                     <FilePreview file={file} content={content} disabled={working} />
                     <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-                        <div className="min-w-0"><dt className="text-muted-foreground">Original filename</dt><dd className="wrap-anywhere">{file.filename}</dd></div>
-                        <div><dt className="text-muted-foreground">Uploaded</dt><dd><time dateTime={file.created_at}>{dateFormat.format(new Date(file.created_at))}</time></dd></div>
-                        <div><dt className="text-muted-foreground">Size</dt><dd>{formatFileSize(file.size)}</dd></div>
-                        <div><dt className="text-muted-foreground">Format</dt><dd>{fileFormat(file.mime_type)}</dd></div>
+                        <div className="min-w-0"><dt className="text-muted-foreground">{t("files:filename")}</dt><dd className="wrap-anywhere">{file.filename}</dd></div>
+                        <div><dt className="text-muted-foreground">{t("files:uploadedAt")}</dt><dd><time dateTime={file.created_at}>{formatDate(file.created_at)}</time></dd></div>
+                        <div><dt className="text-muted-foreground">{t("files:size")}</dt><dd>{formatFileSize(file.size)}</dd></div>
+                        <div><dt className="text-muted-foreground">{t("files:format")}</dt><dd>{fileFormat(file.mime_type)}</dd></div>
                     </dl>
                 </FieldGroup>
                 {viewMode ? linkStatus : (

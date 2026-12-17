@@ -21,7 +21,7 @@ Start with the [project README](../README.md) for the feature overview and quick
 - [Library](features/library.md) — Search, tag filters, pagination, links, and bulk actions.
 - [Notes](features/notes.md) — Markdown content, ownership, editing, and link writes.
 - [Files](features/files.md) — Uploads, preview, downloads, quotas, and recovery.
-- [Forms](features/forms.md) — Question editing, tests, scoring, and result history.
+- [Quizzes](features/forms.md) — Question editing, attempts, scoring, and result history.
 - [Events](features/events.md) — Event editor, recurrence, exclusions, calendar, and reminders.
 
 ## History and visuals

@@ -6,9 +6,9 @@ from math import ceil
 from secrets import token_bytes
 from time import monotonic
 
-from fastapi import HTTPException
 
 from core.auth_config import AuthLimits, RefillLimit
+from core.api_errors import ApiError
 
 
 ACCOUNT_LIMITS = {
@@ -139,8 +139,9 @@ class AuthLimiter:
 
     @staticmethod
     def _reject(seconds: float) -> None:
-        raise HTTPException(
+        raise ApiError(
             status_code=429,
             detail="Too many attempts. Try again later.",
             headers={"Retry-After": str(max(1, ceil(seconds)))},
+            code="rate_limited",
         )

@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { useLayoutEffect, useRef, useState } from "react"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -16,6 +17,7 @@ import { eventDefaults, eventFormSchema } from "@/lib/eventFields"
 import { toast } from "@/lib/toast"
 
 export function EventCreateModal({ onClose, initialDate = "", initialTagIds = [] }) {
+    const { t } = useTranslation()
     const { openItem, registerNavigationGuard } = useItemModal()
     const { working, isWorking, signal, run } = useEventWork()
     const [anchor, setAnchor] = useState(null)
@@ -30,7 +32,7 @@ export function EventCreateModal({ onClose, initialDate = "", initialTagIds = []
     const { isDirty } = form.formState
 
     useLayoutEffect(() => registerNavigationGuard(() => allowClose.current ||
-        (!isWorking() && (!isDirty || window.confirm("Discard this event draft?")))), [registerNavigationGuard, isWorking, isDirty])
+        (!isWorking() && (!isDirty || window.confirm(t("events:discardDraft"))))), [registerNavigationGuard, isWorking, isDirty, t])
 
     function submit(fields) {
         if (unconfirmed.current) return
@@ -54,25 +56,25 @@ export function EventCreateModal({ onClose, initialDate = "", initialTagIds = []
                 if (signal.aborted) return
                 allowClose.current = true
                 if (!result.linksSaved) {
-                    toast.add({ title: "Event created. Some links are pending.", type: "error" })
+                    toast.add({ title: t("events:createdLinksPending"), type: "error" })
                     openItem("event", result.id, "update", { linkDraft: links })
                 } else {
-                    toast.add({ title: "Event created", type: "success" })
+                    toast.add({ title: t("events:created"), type: "success" })
                     onClose()
                 }
             } catch (error) {
                 if (signal.aborted) return
                 if (definiteEventFailure(error)) {
-                    const message = await eventErrorMessage(error, "Review the event details and try again.", form.setError)
+                    const message = await eventErrorMessage(error, t("events:reviewDetails"), form.setError)
                     if (signal.aborted) return
                     setError(message)
-                    toast.add({ title: "Could not create event", type: "error" })
+                    toast.add({ title: t("events:createFailed"), type: "error" })
                 } else {
                     // A request without a confirmed ID may have created an Event. Do not send a second POST.
                     unconfirmed.current = true
                     setUncertain(true)
-                    setError("Could not confirm creation. Check the Library before creating another event.")
-                    toast.add({ title: "Could not confirm event creation", type: "error" })
+                    setError(t("events:checkLibrary"))
+                    toast.add({ title: t("events:createUnconfirmed"), type: "error" })
                 }
             }
         })
@@ -80,13 +82,13 @@ export function EventCreateModal({ onClose, initialDate = "", initialTagIds = []
 
     return (
         <form noValidate onSubmit={event => form.handleSubmit(submit)(event)} className="flex min-h-0 flex-1 flex-col" aria-busy={working}>
-            <ItemModalLayout header={<ItemModalHeader title="Create Event" titleClassName="text-xl font-semibold sm:text-2xl" />}
-                footer={<ItemModalFooter submitLabel={working ? "Creating…" : "Create"} submitDisabled={working || uncertain}
-                    actions={<Button type="button" size="sm" variant="outline" onClick={onClose} disabled={working}>Cancel</Button>}
+            <ItemModalLayout header={<ItemModalHeader title={t("events:createEvent")} titleClassName="text-xl font-semibold sm:text-2xl" />}
+                footer={<ItemModalFooter submitLabel={working ? t("events:creating") : t("shared:create")} submitDisabled={working || uncertain}
+                    actions={<Button type="button" size="sm" variant="outline" onClick={onClose} disabled={working}>{t("shared:cancel")}</Button>}
                     className="flex-row flex-wrap justify-center sm:justify-center" />}>
                 <FieldGroup className="mx-auto max-w-xl px-1 pb-1">
                     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-                    {uncertain && <Button type="button" size="sm" variant="outline" className="self-start" onClick={onClose}>Back to Library</Button>}
+                    {uncertain && <Button type="button" size="sm" variant="outline" className="self-start" onClick={onClose}>{t("events:backLibrary")}</Button>}
                     <EventFields form={form} anchor={anchor} onAnchorChange={setAnchor} disabled={working || uncertain} />
                     <ItemRelationsFields control={form.control} disabled={working || uncertain} />
                 </FieldGroup>

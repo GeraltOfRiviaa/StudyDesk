@@ -19,9 +19,10 @@ _FORMAT_MISMATCH = 4
 
 
 class UploadValidationError(ValueError):
-    def __init__(self, status_code: int, message: str):
+    def __init__(self, status_code: int, message: str, *, code: str):
         super().__init__(message)
         self.status_code = status_code
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -37,16 +38,16 @@ def inspect_upload(
 ) -> ValidatedUpload:
     """Validate a seekable upload and hash its original bytes. Run in a worker thread."""
     if size <= 0:
-        raise UploadValidationError(422, "The file is empty.")
+        raise UploadValidationError(422, "The file is empty.", code="file_empty")
 
     filename = _sanitize_filename(filename)
     kind = _EXTENSIONS.get(Path(filename).suffix.lower())
     if kind is None:
-        raise UploadValidationError(415, "Supported formats are PDF, PNG and JPEG.")
+        raise UploadValidationError(415, "Supported formats are PDF, PNG and JPEG.", code="file_format_unsupported")
 
     source.seek(0)
     if not source.read(8).startswith(_SIGNATURES[kind]):
-        raise UploadValidationError(415, "The file content does not match its extension.")
+        raise UploadValidationError(415, "The file content does not match its extension.", code="file_extension_mismatch")
     source.seek(0)
     _validate_in_worker(source, kind, timeout, memory_bytes)
 
@@ -63,13 +64,13 @@ def _sanitize_filename(filename: str) -> str:
         char for char in filename if unicodedata.category(char) != "Cc" and char not in _BIDI_CONTROLS
     ).strip()
     if not filename or filename in {".", ".."} or len(filename) > 255:
-        raise UploadValidationError(422, "The file name is invalid.")
+        raise UploadValidationError(422, "The file name is invalid.", code="file_name_invalid")
     return filename
 
 
 def _validate_in_worker(source: BinaryIO, kind: str, timeout: int, memory_bytes: int) -> None:
     if sys.platform != "linux":
-        raise UploadValidationError(503, "File validation requires the Linux runtime.")
+        raise UploadValidationError(503, "File validation requires the Linux runtime.", code="file_validation_unavailable")
     try:
         # A seekable stdin avoids copying the upload into a pipe or passing a writable file path.
         result = subprocess.run(
@@ -79,13 +80,13 @@ def _validate_in_worker(source: BinaryIO, kind: str, timeout: int, memory_bytes:
         )
     except subprocess.TimeoutExpired:
         # subprocess.run kills and reaps the child before raising.
-        raise UploadValidationError(422, "The file exceeded the validation time limit.") from None
+        raise UploadValidationError(422, "The file exceeded the validation time limit.", code="file_validation_timeout") from None
     if result.returncode == _FORMAT_MISMATCH:
-        raise UploadValidationError(415, "The file content does not match its extension.")
+        raise UploadValidationError(415, "The file content does not match its extension.", code="file_extension_mismatch")
     if result.returncode == _INVALID_CONTENT:
-        raise UploadValidationError(422, "The file is corrupted or exceeds the validation limits.")
+        raise UploadValidationError(422, "The file is corrupted or exceeds the validation limits.", code="file_invalid_content")
     if result.returncode:
-        raise UploadValidationError(503, "File validation is temporarily unavailable.")
+        raise UploadValidationError(503, "File validation is temporarily unavailable.", code="file_validation_unavailable")
 
 
 class _FormatMismatch(ValueError):

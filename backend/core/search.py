@@ -1,14 +1,14 @@
-import re
 from typing import Literal
 
 from bson import ObjectId
-from fastapi import HTTPException
 
+from core.search_text import substring_filter
 from core.collections import ALLOWED_COLLECTIONS, visible_item_filter
 from core.indexes import SIMPLE_COLLATION, TAG_NAME_COLLATION
 from core.pagination import CursorBoundary, cursor_fingerprint, decode_cursor, encode_cursor
 from database import db
 from models.types import PaginatedItems, PyObjectId, TableItem, TagMatch, Title
+from core.api_errors import ApiError
 
 
 ItemSort = Literal["updated_at", "created_at", "title", "tags"]
@@ -47,9 +47,9 @@ def normalize_tag_filter(
     # Normalize before deduplication so different spellings share one query and cursor context.
     tag_ids = sorted({ObjectId(value) for value in tags or []})
     if match == "none" and tag_ids:
-        raise HTTPException(status_code=400, detail="tags not allowed with match=none")
+        raise ApiError(status_code=400, detail="tags not allowed with match=none", code="tag_filter_excludes_tags")
     if match in ("any", "all", "exact") and not tag_ids:
-        raise HTTPException(status_code=400, detail="tags required for this match")
+        raise ApiError(status_code=400, detail="tags required for this match", code="tag_filter_requires_tags")
     return tag_ids, "any" if tag_ids and match is None else match
 
 
@@ -72,7 +72,7 @@ def build_query(
     if ids:
         query["_id"] = {"$in": ids}
     if q:
-        query["title"] = {"$regex": re.escape(q), "$options": "i"}
+        query["title"] = substring_filter(q)
     return query
 
 
@@ -206,7 +206,7 @@ async def filtered_item_page(
     """Return the projected rows and cursor from the same aggregation."""
     for name in collections or []:
         if name != "all" and name not in ALLOWED_COLLECTIONS:
-            raise HTTPException(status_code=400, detail=f"Invalid collection: {name}")
+            raise ApiError(status_code=400, detail=f"Invalid collection: {name}", code="invalid_collection")
     if collections is None or "all" in collections:
         collections = list(ALLOWED_COLLECTIONS)
     collections = list(dict.fromkeys(collections))

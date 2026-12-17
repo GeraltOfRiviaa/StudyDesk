@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react"
 import { useTimer } from "react-timer-hook"
 import { formatTestTime } from "@/lib/formTest"
@@ -5,6 +6,7 @@ import { formatTestTime } from "@/lib/formTest"
 const wallExpiry = remaining => new Date(Date.now() + Math.max(0, remaining))
 
 export function TestCountdown({ deadlineAt, onExpire, ref }) {
+    const { t } = useTranslation()
     const stopped = useRef(false)
     const [initialExpiry] = useState(() => wallExpiry(deadlineAt - performance.now()))
     const { totalMilliseconds, pause, restart } = useTimer({
@@ -42,7 +44,7 @@ export function TestCountdown({ deadlineAt, onExpire, ref }) {
         }
     }, [])
 
-    return <p role="timer" aria-label="Time remaining" className="whitespace-nowrap rounded-md border bg-card px-3 py-1 text-sm font-medium tabular-nums">
+    return <p role="timer" aria-label={t("forms:timeRemaining")} className="whitespace-nowrap rounded-md border bg-card px-3 py-1 text-sm font-medium tabular-nums">
         {formatTestTime(Math.max(0, Math.ceil(totalMilliseconds / 1000)))}
     </p>
 }

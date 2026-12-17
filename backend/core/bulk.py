@@ -14,6 +14,7 @@ from core.tags import validate_tag_ids
 from database import db
 from models.bulk import BulkDeleteResult, BulkItem, BulkUnlinkResult, BulkUpdateResult
 from models.types import MAX_TAGS_PER_ITEM, PyObjectId, TypesEnum
+from core.api_errors import ApiError
 
 
 logger = logging.getLogger(__name__)
@@ -33,7 +34,7 @@ async def validate_items(user_id: str, grouped: dict[TypesEnum, set[ObjectId]]) 
             **owned_items_query(user_id, ids), **visible_item_filter(item_type),
         })
         if count != len(ids):
-            raise HTTPException(status_code=404, detail="One or more items not found")
+            raise ApiError(status_code=404, detail="One or more items not found", code="items_not_found")
 
 
 def _completed_targets(item_type: TypesEnum, ids: set[ObjectId]) -> list[dict[str, str]]:
@@ -50,7 +51,7 @@ def _bulk_failure(
         message = "Could not start bulk deletion. No items were deleted."
     else:
         message = f"Could not validate bulk {operation}. No changes were made."
-    return HTTPException(status_code=503, detail={"message": message, "completed_items": completed, **counts})
+    return ApiError(status_code=503, detail={"message": message, "completed_items": completed, **counts}, code="bulk_operation_interrupted" if writing else "bulk_operation_rejected")
 
 
 async def bulk_delete(
@@ -100,14 +101,14 @@ async def _check_tag_capacity(
         collection = db[ITEM_COLLECTIONS[item_type]]
         query = {**owned_items_query(user_id, ids), **visible_item_filter(item_type)}
         if await collection.count_documents({**query, "$expr": {"$not": [{"$isArray": "$tags"}]}}):
-            raise HTTPException(status_code=409, detail="An item has an invalid tag array")
+            raise ApiError(status_code=409, detail="An item has an invalid tag array", code="tag_array_invalid")
 
         # $addToSet leaves existing duplicates in place, so count the actual array entries.
         resulting_size = {
             "$add": [{"$size": "$tags"}, {"$size": {"$setDifference": [tag_ids, "$tags"]}}],
         }
         if await collection.count_documents({**query, "$expr": {"$gt": [resulting_size, MAX_TAGS_PER_ITEM]}}):
-            raise HTTPException(status_code=400, detail="An item would exceed the tag limit")
+            raise ApiError(status_code=400, detail="An item would exceed the tag limit", code="item_tag_limit")
 
 
 async def bulk_add_tags(user_id: PyObjectId, items: list[BulkItem], tags: list[PyObjectId]) -> BulkUpdateResult:

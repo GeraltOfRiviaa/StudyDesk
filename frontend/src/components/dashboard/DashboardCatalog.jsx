@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { createPortal } from "react-dom"
 import { LibraryResults } from "@/components/library/LibraryResults"
 import { ListingTagBadges } from "@/components/library/ListingTagBadges"
@@ -5,10 +6,10 @@ import { useItemModal } from "@/context/ItemsModalContext"
 import { useDashboardListing } from "@/hooks/useDashboardListing"
 import { useDashboardListingHost } from "@/hooks/useDashboardListingHost"
 import { useTagLookup } from "@/hooks/useTagLookup"
-import { ITEM_TYPES } from "@/lib/itemTypes"
 import { ListingAddButton, ListingFooter, ListingToolbar } from "./ListingControls"
 
 export function DashboardCatalog({ item, slot, headerSlot, listingDrafts, working }) {
+    const { t } = useTranslation()
     const listing = useDashboardListing(item, slot, listingDrafts, working)
     const { query, sequence, results, draft, message } = listing
     const { host, onScroll } = useDashboardListingHost(slot, sequence.id, true)
@@ -30,7 +31,7 @@ export function DashboardCatalog({ item, slot, headerSlot, listingDrafts, workin
                             return (
                                 <div key={key} role="listitem" data-catalog-card={key} className="@container/catalog-card min-w-0">
                                     <button type="button" className="flex h-full min-h-16 w-full min-w-0 cursor-pointer flex-col justify-center gap-1 rounded-xl border bg-card px-2 py-1.5 text-card-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
-                                        aria-label={`Open ${ITEM_TYPES[row.type].label.toLowerCase()} ${row.title}`}
+                                        aria-label={t("dashboard:openNamed", { type: t(`shared:object_${row.type}`), title: row.title })}
                                         onClick={() => openItem(row.type, row.id)}>
                                         <span title={row.title} className="w-full truncate text-center text-sm font-semibold">{row.title}</span>
                                         {description && <span data-catalog-description className="line-clamp-2 w-full text-center text-xs text-muted-foreground">

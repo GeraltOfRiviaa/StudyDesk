@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { lazy, Suspense, useCallback, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
 import { GridLayout } from "react-grid-layout"
 import { calcGridItemPosition, calcWHRaw, calcXYRaw, noCompactor } from "react-grid-layout/core"
@@ -255,9 +256,10 @@ export function DashboardGrid({ width, breakpoint, containerRef, hasItems, listi
     )
 }
 
-const rectangleFields = { x: "Column (from 0)", y: "Row (from 0)", w: "Width", h: "Height" }
+const rectangleFields = { x: "dashboard:column", y: "dashboard:row", w: "dashboard:width", h: "dashboard:height" }
 
 export function UnplacedDashboardTile({ item, editing, disabled, onPlace, onRemove, titleValue, onRename }) {
+    const { t } = useTranslation()
     const [error, setError] = useState("")
     return (
         <article className="grid gap-2 rounded-lg border bg-card p-3 text-sm">
@@ -269,24 +271,24 @@ export function UnplacedDashboardTile({ item, editing, disabled, onPlace, onRemo
                     event.preventDefault()
                     const fields = new FormData(event.currentTarget)
                     const rectangle = Object.fromEntries(Object.keys(rectangleFields).map(field => [field, Number(fields.get(field))]))
-                    if (!onPlace(rectangle)) setError("Enter a size and position that fit the available space.")
+                    if (!onPlace(rectangle)) setError(t("dashboard:invalidPlacement"))
                 }}>
                     <div className="flex flex-wrap gap-2">
                         {Object.entries(rectangleFields).map(([field, label]) => (
                             <label key={field} className="grid gap-1">
-                                {label}
+                                {t(label)}
                                 <Input type="number" name={field} min={field === "x" || field === "y" ? 0 : 1}
                                     step={1} required disabled={disabled} className="w-24" />
                             </label>
                         ))}
                     </div>
                     <div className="flex flex-wrap gap-2">
-                        <Button type="submit" size="sm" disabled={disabled}>Place container</Button>
+                        <Button type="submit" size="sm" disabled={disabled}>{t("dashboard:placeContainer")}</Button>
                         <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => {
-                            if (!onPlace()) setError("No placement fits. Enter a different position or make space in the grid.")
-                        }}>Find space</Button>
+                            if (!onPlace()) setError(t("dashboard:noPlacement"))
+                        }}>{t("dashboard:findSpace")}</Button>
                         <Button type="button" size="sm" variant="destructive" disabled={disabled} onClick={onRemove}>
-                            Remove {item.title}
+                            {t("dashboard:remove")} {item.title}
                         </Button>
                     </div>
                     {error && <p role="alert">{error}</p>}

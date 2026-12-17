@@ -5,11 +5,13 @@ from typing import Annotated, Literal
 from dotenv import load_dotenv
 from fastapi import FastAPI, Depends, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pymongo import timeout as mongo_timeout
 from pymongo.errors import PyMongoError
 
+from core.api_errors import ApiError, api_error_response, request_validation_response
 from core.auth_config import (
     CSRF_REQUEST_HEADER,
     load_auth_limits,
@@ -76,7 +78,7 @@ async def protect_browser_writes(request: Request, call_next):
         # Direct clients can opt in explicitly. A foreign browser cannot send this header without preflight.
         allowed = request.headers.getlist(CSRF_REQUEST_HEADER) == ["1"]
     if not allowed:
-        return JSONResponse({"detail": "Request origin is not allowed."}, status_code=403)
+        return JSONResponse({"code": "origin_forbidden", "detail": "Request origin is not allowed."}, status_code=403)
     return await call_next(request)
 
 
@@ -113,7 +115,7 @@ async def get_items(
 
 
 async def invalid_cursor_response(_request: Request, _error: InvalidCursor) -> JSONResponse:
-    return JSONResponse({"detail": "Invalid cursor"}, status_code=422)
+    return JSONResponse({"code": "cursor_invalid", "detail": "Invalid cursor"}, status_code=422)
 
 
 async def health_live() -> Response:
@@ -139,6 +141,8 @@ def create_app() -> FastAPI:
     app = FastAPI(lifespan=lifespan, swagger_ui_parameters={"persistAuthorization": True})
     app.state.frontend_origins = origins
     app.add_exception_handler(InvalidCursor, invalid_cursor_response)
+    app.add_exception_handler(ApiError, api_error_response)
+    app.add_exception_handler(RequestValidationError, request_validation_response)
     app.include_router(users.router)
     app.include_router(notes.router)
     app.include_router(tags.router)

@@ -2,9 +2,7 @@ from datetime import datetime, timezone
 import logging
 from bson import ObjectId
 from fastapi import HTTPException, Depends, APIRouter, Cookie, Query, Request, Response
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, RedirectResponse
-from fastapi.routing import APIRoute
+from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from pymongo.errors import DuplicateKeyError, PyMongoError
 from database import db
@@ -17,27 +15,10 @@ from urllib.parse import urlencode
 import secrets
 import os
 import re
+from core.api_errors import ApiError
 
 
-class AuthRoute(APIRoute):
-    def get_route_handler(self):
-        handle = super().get_route_handler()
-
-        async def handle_auth_request(request: Request):
-            try:
-                return await handle(request)
-            except RequestValidationError as error:
-                # Pydantic's input and context can include passwords. Return only field diagnostics.
-                detail = [
-                    {key: issue[key] for key in ("type", "loc", "msg")}
-                    for issue in error.errors()
-                ]
-                return JSONResponse({"detail": detail}, status_code=422)
-
-        return handle_auth_request
-
-
-router = APIRouter(prefix="/auth", tags=["Users"], route_class=AuthRoute)
+router = APIRouter(prefix="/auth", tags=["Users"])
 # Keep the postponed OAuth handlers available for inspection without registering their routes.
 google_router = APIRouter(prefix="/auth", tags=["Users"])
 users_collection = db["users"]
@@ -110,6 +91,11 @@ async def _identity_write_conflict(error, changes, exclude_id=None):
     return "Account conflicts with an existing record"
 
 
+def _identity_error(message: str) -> ApiError:
+    codes = {IDENTITY_CONFLICTS["username"]: "username_conflict", IDENTITY_CONFLICTS["email"]: "email_conflict"}
+    return ApiError(409, message, code=codes.get(message, "identity_conflict"))
+
+
 @router.post("/register", response_model=UserPublic, status_code=201)
 async def register(request: Request, data: UserCreate):
     '''Register the user with email, username and password'''
@@ -117,7 +103,7 @@ async def register(request: Request, data: UserCreate):
     limiter = request.app.state.auth_limiter
     with limiter.registration_attempt():
         if conflict := await _find_identity_conflict(identity):
-            raise HTTPException(status_code=409, detail=conflict)
+            raise _identity_error(conflict)
         now = datetime.now(timezone.utc)
         limiter.start_account_creation()
         password_hash = await hash_password(data.password)
@@ -131,7 +117,7 @@ async def register(request: Request, data: UserCreate):
     try:
         result = await users_collection.insert_one(doc)
     except DuplicateKeyError as error:
-        raise HTTPException(status_code=409, detail=await _identity_write_conflict(error, identity)) from None
+        raise _identity_error(await _identity_write_conflict(error, identity)) from None
     response = UserPublic(
         id=str(result.inserted_id),
         username=data.username, 
@@ -153,7 +139,7 @@ async def login_user(request: Request, response: Response, form: OAuth2PasswordR
     with request.app.state.auth_limiter.login_attempt(form.username):
         user = await auth_user(form.username, form.password)
     if not user:
-        raise HTTPException(status_code=401, detail="Could not log in the user")
+        raise ApiError(status_code=401, detail="Could not log in the user", code="login_failed")
     _set_auth_cookie(request, response, user)
     return {"ok": True}  # no token in the body
 
@@ -167,7 +153,7 @@ async def login_user(request: Request, response: Response, form: OAuth2PasswordR
 async def update_user(data: UserUpdate, user: UserPublic = Depends(get_current_user)):
     changes = data.model_dump(exclude_unset=True)
     if not changes:
-        raise HTTPException(status_code=400, detail="Nothing to update")
+        raise ApiError(status_code=400, detail="Nothing to update", code="nothing_to_update")
     changes["updated_at"] = datetime.now(timezone.utc)
 
     user_id = ObjectId(user.id)
@@ -176,12 +162,10 @@ async def update_user(data: UserUpdate, user: UserPublic = Depends(get_current_u
             {"_id": user_id}, {"$set": changes}
         )
     except DuplicateKeyError as error:
-        raise HTTPException(
-            status_code=409, detail=await _identity_write_conflict(error, changes, exclude_id=user_id),
-        ) from None
+        raise _identity_error(await _identity_write_conflict(error, changes, exclude_id=user_id)) from None
 
     if result.matched_count == 0:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise ApiError(status_code=404, detail="User not found", code="user_not_found")
     return {"ok": True}
 
 
@@ -197,13 +181,13 @@ async def change_password(request: Request, data: UserChangePassword, user: User
     user_id = ObjectId(user.id)
     doc = await users_collection.find_one({"_id": user_id}, {"password_hash": 1})
     if not doc or not doc.get("password_hash"):
-        raise HTTPException(status_code=404)
+        raise ApiError(status_code=404, code="user_not_found")
     with request.app.state.auth_limiter.password_work():
         if not await verify_password(data.old_password, doc["password_hash"]):
-            raise HTTPException(status_code=400, detail="Current password is incorrect.")
+            raise ApiError(status_code=400, detail="Current password is incorrect.", code="current_password_incorrect")
         # Bcrypt uses a random salt, so comparing two hashes cannot detect a reused password.
         if data.old_password == data.new_password:
-            raise HTTPException(status_code=400, detail="New password must be different.")
+            raise ApiError(status_code=400, detail="New password must be different.", code="new_password_same")
         new_hash = await hash_password(data.new_password)
 
     result = await users_collection.update_one(
@@ -214,7 +198,7 @@ async def change_password(request: Request, data: UserChangePassword, user: User
         }},
     )
     if result.matched_count == 0:
-        raise HTTPException(404, "User not found")
+        raise ApiError(404, "User not found", code="user_not_found")
     return {"ok": True}
 
 
@@ -229,25 +213,27 @@ async def delete_account(
     user_id = ObjectId(user.id)
     account = await users_collection.find_one({"_id": user_id}, {"password_hash": 1})
     if not account:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise ApiError(status_code=404, detail="User not found", code="user_not_found")
     password_hash = account.get("password_hash")
     if not password_hash:
-        raise HTTPException(
+        raise ApiError(
             status_code=409,
             detail="This account has no password. Password confirmation is required to delete it.",
+            code="account_password_missing",
         )
 
     with request.app.state.auth_limiter.password_work():
         if not await verify_password(data.password.get_secret_value(), password_hash):
-            raise HTTPException(status_code=400, detail="Incorrect password.")
+            raise ApiError(status_code=400, detail="Incorrect password.", code="password_incorrect")
 
     try:
         await delete_account_data(user_id, request.app.state.file_deletions, request.app.state.file_uploads)
     except (PyMongoError, FileDeletionError):
         logger.exception("Account deletion interrupted for user %s", user_id)
-        raise HTTPException(
+        raise ApiError(
             status_code=503,
             detail="Account deletion was interrupted. Some data may already be deleted. Try again to finish.",
+            code="account_delete_interrupted",
         )
 
     response.delete_cookie(**_auth_cookie_attributes(request))

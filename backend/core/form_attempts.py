@@ -2,7 +2,6 @@ from datetime import datetime, timedelta, timezone
 from random import shuffle
 
 from bson import ObjectId
-from fastapi import HTTPException
 from pymongo.errors import InvalidOperation
 
 from core.collections import FORM_ATTEMPTS_COLLECTION
@@ -12,6 +11,7 @@ from core.items import get_item
 from database import db
 from models.form_attempt import AttemptOption, AttemptQuestion, FormAttemptStarted
 from models.types import PyObjectId, TypesEnum
+from core.api_errors import ApiError
 
 
 TIMED_SUBMISSION_GRACE = timedelta(seconds=10)
@@ -53,7 +53,7 @@ async def start_form_attempt(user_id: PyObjectId, form_id: PyObjectId) -> FormAt
     await resume_form_cleanup(form)
     stored_questions = form.get("questions")
     if not stored_questions:
-        raise HTTPException(status_code=409, detail="A form must have questions before it can be started.")
+        raise ApiError(status_code=409, detail="A form must have questions before it can be started.", code="form_questions_required")
 
     questions = shuffled_questions(stored_questions)
     attempt_id = ObjectId()

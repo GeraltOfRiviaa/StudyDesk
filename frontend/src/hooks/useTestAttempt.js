@@ -1,9 +1,12 @@
+import { useTranslation } from "react-i18next"
 import { useLayoutEffect, useRef, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { abandonFormAttempt, startFormAttempt, submitFormAttempt } from "@/api/formsApi"
 import { refreshFormResults } from "@/hooks/useFormResults"
 import { readFormResult } from "@/lib/formResults"
 import { readStartedAttempt, testAnswers } from "@/lib/formTest"
+import { apiErrorMessage } from "@/api/errors"
+import i18n from "@/i18n"
 import { toast } from "@/lib/toast"
 
 const READY = { stage: "ready" }
@@ -34,12 +37,8 @@ async function abandonWithin(formId, attemptId, signal) {
     }
 }
 
-async function responseMessage(error, fallback) {
-    const body = await error.json().catch(() => null)
-    return typeof body?.detail === "string" ? body.detail : fallback
-}
-
 export function useTestAttempt(formId, session) {
+    const { t } = useTranslation()
     const queryClient = useQueryClient()
     const [scope] = useState(() => new AbortController())
     const [signal] = useState(() => AbortSignal.any([scope.signal, session.signal]))
@@ -81,8 +80,8 @@ export function useTestAttempt(formId, session) {
             if (!signal.aborted) transition({ stage: "active", ...started, selections: {} })
         } catch (error) {
             if (signal.aborted) return
-            const messages = { 404: "This form is unavailable.", 409: "Add questions to this form before starting a test." }
-            const message = messages[error?.status] ?? "Could not confirm the test start. Use Begin test to try again."
+            const messages = { 404: t("forms:formUnavailable"), 409: t("forms:addQuestionsBeforeTest") }
+            const message = messages[error?.status] ?? t("forms:testStartUnconfirmed")
             transition({ stage: "ready", message })
         }
     }
@@ -118,8 +117,8 @@ export function useTestAttempt(formId, session) {
             if (signal.aborted) return
             const status = error instanceof Response ? error.status : null
             if ([400, 403, 404, 409, 410, 422].includes(status)) {
-                const fallback = status === 410 ? "This test attempt has expired." : "This attempt could not be submitted."
-                const message = await responseMessage(error, fallback)
+                const fallback = i18n.t(status === 410 ? "errors:api.attempt_expired" : "errors:attemptSubmitFailed")
+                const message = await apiErrorMessage(error, { fallback })
                 if (!signal.aborted) transition({ stage: "ended", message })
             } else {
                 // Replay is safe even after expiry if the first request stored the result.
@@ -142,7 +141,7 @@ export function useTestAttempt(formId, session) {
                 // The backend's TTL still expires the temporary record.
             }
             if (signal.aborted) return false
-            if (!deleted) toast.add({ title: "Could not confirm attempt deletion. It will expire automatically.", type: "error" })
+            if (!deleted) toast.add({ title: t("forms:discardUnconfirmed"), type: "error" })
         }
         transition(READY)
         return true

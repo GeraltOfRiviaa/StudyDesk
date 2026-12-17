@@ -2,20 +2,19 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from models.api_errors import CodedError, ValidationIssue
 from models.types import QuestionsVersion, ResultsRevision
 
 
-class FormError(BaseModel):
+class FormError(CodedError):
     detail: str
 
 
-class FormInputIssue(BaseModel):
-    loc: list[str | int]
-    msg: str
-    type: str
+class FormInputIssue(ValidationIssue):
+    pass
 
 
-class FormValidationError(BaseModel):
+class FormValidationError(CodedError):
     # FastAPI reports request validation as a list. A Forms validator can also report a message.
     detail: str | list[FormInputIssue]
 
@@ -32,11 +31,11 @@ class FormRevisionConflict(BaseModel):
     results_revision: ResultsRevision | None = None
 
 
-class FormQuestionEditError(BaseModel):
+class FormQuestionEditError(CodedError):
     detail: str | FormConfirmationRequired | FormRevisionConflict
 
 
-class FormResetError(BaseModel):
+class FormResetError(CodedError):
     detail: str | FormRevisionConflict
 
 

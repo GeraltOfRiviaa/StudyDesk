@@ -3,18 +3,19 @@ from bson import ObjectId
 from datetime import date, datetime, timezone
 from typing import Annotated, Literal
 from enum import Enum
+from pydantic_core import PydanticCustomError
 
 
 #Pydantic doesn't know how to validate Mongos ObjectId 
 #so we have to validate it ourselves
 def _validate_object_id(v):
     if not ObjectId.is_valid(v):
-        raise ValueError("Invalid ObjectId")
+        raise PydanticCustomError("invalid_object_id", "Invalid ObjectId")
     return str(v)
 
 def _no_duplicates(v: list) -> list:
     if len(set(v)) != len(v):
-        raise ValueError("duplicate items are not allowed")
+        raise PydanticCustomError("duplicate_items", "duplicate items are not allowed")
     return v
 
 
@@ -22,12 +23,12 @@ def _as_utc(value: datetime) -> datetime:
     try:
         return value.astimezone(timezone.utc)
     except OverflowError as error:
-        raise ValueError("datetime is out of range in UTC") from error
+        raise PydanticCustomError("datetime_utc_range", "datetime is out of range in UTC") from error
 
 
 def _canonical_object_id(value: str) -> str:
     if not ObjectId.is_valid(value):
-        raise ValueError("Invalid ObjectId")
+        raise PydanticCustomError("invalid_object_id", "Invalid ObjectId")
     return value.lower()
 
 
@@ -35,7 +36,7 @@ def _canonical_tag_ids(tags: list[str]) -> list[str]:
     # Different hex casing can refer to the same BSON ObjectId.
     normalized = [_canonical_object_id(tag) for tag in tags]
     if len(set(normalized)) != len(normalized):
-        raise ValueError("duplicate tag IDs are not allowed")
+        raise PydanticCustomError("duplicate_tag_ids", "duplicate tag IDs are not allowed")
     return normalized
 
 
@@ -51,7 +52,7 @@ def _validate_event_date(value: object) -> date:
         else:
             if parsed.isoformat() == value:
                 return parsed
-    raise ValueError("expected a calendar date in YYYY-MM-DD format")
+    raise PydanticCustomError("calendar_date", "expected a calendar date in YYYY-MM-DD format")
 
 class TypesEnum(str, Enum):
     note = "note"
@@ -100,7 +101,7 @@ def password_fits_bcrypt(value: str) -> bool:
 
 def _validate_new_password(value: str) -> str:
     if not password_fits_bcrypt(value):
-        raise ValueError("Password must be valid UTF-8 and at most 72 bytes")
+        raise PydanticCustomError("password_bytes", "Password must be valid UTF-8 and at most {limit} bytes", {"limit": BCRYPT_MAX_BYTES})
     return value
 
 
@@ -164,7 +165,7 @@ class UpdateModel(BaseModel):
     @model_validator(mode="after")
     def not_empty(self):
         if not self.model_fields_set:
-            raise ValueError("at least one field must be provided")
+            raise PydanticCustomError("changes_required", "at least one field must be provided")
         return self
     
 class Token(BaseModel):

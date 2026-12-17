@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import {
     Field,
     FieldLabel,
@@ -10,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea"
 
 // Reusable fields for creating and updating notes
 export function NoteFields({ control, prefix }) {
+    const { t } = useTranslation()
 
     return (
         <>
@@ -19,13 +21,13 @@ export function NoteFields({ control, prefix }) {
                 render={({ field, fieldState }) => (
                     <Field data-invalid={fieldState.invalid}>
                         <FieldLabel htmlFor={`${prefix}-title`} className="text-lg">
-                            Title
+                            {t("library:title")}
                         </FieldLabel>
 
                         <Input
                             {...field}
                             id={`${prefix}-title`}
-                            placeholder="Note title"
+                            placeholder={t("library:noteTitle")}
                             maxLength={150}
                             aria-invalid={fieldState.invalid}
                         />
@@ -43,13 +45,13 @@ export function NoteFields({ control, prefix }) {
                 render={({ field, fieldState }) => (
                     <Field data-invalid={fieldState.invalid}>
                         <FieldLabel htmlFor={`${prefix}-content`} className="text-lg">
-                            Content
+                            {t("library:content")}
                         </FieldLabel>
 
                         <Textarea
                             {...field}
                             id={`${prefix}-content`}
-                            placeholder="Write your note..."
+                            placeholder={t("library:notePlaceholder")}
                             className="min-h-40 resize-y"
                             aria-invalid={fieldState.invalid}
                         />

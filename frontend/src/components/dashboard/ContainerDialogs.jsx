@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { CalendarDays, LayoutGrid, MousePointer2, Table2, X } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
@@ -27,7 +28,7 @@ function ContainerDialog({ title, description, working, trigger, onClose, childr
     )
 }
 
-const creationSteps = ["Choose a widget type", "Choose a view type", "Finish up"]
+const creationSteps = ["dashboard:chooseWidget", "dashboard:chooseView", "dashboard:finishSetup"]
 const typeChoices = ["event", "note", "file", "form"]
 const viewIcons = { table: Table2, catalog: LayoutGrid, single: MousePointer2, calendar: CalendarDays }
 
@@ -48,6 +49,7 @@ function ChoiceCards({ options, label, value, onChange }) {
 }
 
 export function CreateContainerDialog({ working, trigger, onClose, onAdd }) {
+    const { t } = useTranslation()
     const [step, setStep] = useState(0)
     const [title, setTitle] = useState("")
     const [type, setType] = useState(null)
@@ -77,7 +79,7 @@ export function CreateContainerDialog({ working, trigger, onClose, onAdd }) {
         setView(next)
         if (next === "single") {
             // Single shortcuts use a default title because the create API requires one.
-            void add({ title: `${ITEM_TYPES[type].label} shortcut`, type, view: next })
+            void add({ title: t("dashboard:defaultShortcut", { type: t(`shared:${type}`) }), type, view: next })
         } else {
             setStep(2)
         }
@@ -96,39 +98,39 @@ export function CreateContainerDialog({ working, trigger, onClose, onAdd }) {
                 className="block overflow-hidden rounded-xl border p-0">
                 <form onSubmit={submit} className="grid max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto]">
                     <DialogHeader className="relative px-4 pt-12 pb-4 text-center sm:px-6 sm:pb-6">
-                        <Button type="button" variant="outline" size="icon-sm" aria-label="Close"
+                        <Button type="button" variant="outline" size="icon-sm" aria-label={t("shared:close")}
                             className="absolute top-3 right-3" onClick={onClose} disabled={working}><X aria-hidden="true" /></Button>
                         <DialogTitle ref={heading} tabIndex={-1} className="text-xl font-semibold outline-none">
-                            {creationSteps[step]}
+                            {t(creationSteps[step])}
                         </DialogTitle>
                         <DialogDescription className="sr-only">
-                            {step === 0 && "Choose an item type to see its views."}
-                            {step === 1 && "Choose a view to continue. Choosing Single adds the shortcut immediately."}
-                            {step === 2 && "Finish adds the container immediately."}
+                            {step === 0 && t("dashboard:chooseItemHelp")}
+                            {step === 1 && t("dashboard:chooseViewHelp")}
+                            {step === 2 && t("dashboard:finishHelp")}
                         </DialogDescription>
                     </DialogHeader>
                     <div ref={body} className="min-w-0 overflow-y-auto overscroll-contain px-4 pb-5 sm:px-6 sm:pb-6">
                         <fieldset disabled={working} className="grid min-w-0 gap-4">
                             {step === 0 && (
-                                <ChoiceCards label="Item type" value={type}
-                                    options={typeChoices.map(value => ({ value, ...ITEM_TYPES[value] }))}
+                                <ChoiceCards label={t("dashboard:itemType")} value={type}
+                                    options={typeChoices.map(value => ({ value, label: t(`shared:${value}`), Icon: ITEM_TYPES[value].Icon }))}
                                     onChange={chooseType} />
                             )}
                             {step === 1 && (
-                                <ChoiceCards label="View type" value={view} onChange={chooseView}
-                                    options={containerViews(type).map(value => ({ value, label: VIEW_LABELS[value], Icon: viewIcons[value] }))} />
+                                <ChoiceCards label={t("dashboard:viewType")} value={view} onChange={chooseView}
+                                    options={containerViews(type).map(value => ({ value, label: t(VIEW_LABELS[value]), Icon: viewIcons[value] }))} />
                             )}
                             {step === 2 && (
                                 <>
                                     <label className="grid gap-2 font-medium">
-                                        Title
-                                        <span className="font-normal text-muted-foreground">Name this container so you can find it on your Dashboard.</span>
-                                        <Input aria-label="Container title" required maxLength={MAX_CONTAINER_TEXT} placeholder="Title…"
+                                        {t("library:title")}
+                                        <span className="font-normal text-muted-foreground">{t("dashboard:nameHelp")}</span>
+                                        <Input aria-label={t("dashboard:containerTitle")} required maxLength={MAX_CONTAINER_TEXT} placeholder={t("dashboard:titlePlaceholder")}
                                             value={title} onChange={event => setTitle(event.target.value)} />
                                     </label>
                                     <fieldset className="grid min-w-0 gap-2">
-                                        <legend className="mb-2 font-medium">Tags</legend>
-                                        <p className="text-muted-foreground">Choose tags to filter the items shown. Leave empty to show all items.</p>
+                                        <legend className="mb-2 font-medium">{t("shared:tags")}</legend>
+                                        <p className="text-muted-foreground">{t("dashboard:tagHelp")}</p>
                                         <TagSelector allowCreate={false} disabled={working} maxTags={MAX_FILTER_TAGS}
                                             value={tags} onChange={setTags} />
                                     </fieldset>
@@ -139,12 +141,12 @@ export function CreateContainerDialog({ working, trigger, onClose, onAdd }) {
                     <DialogFooter className="flex-row justify-center border-t bg-muted p-3 sm:justify-center">
                         {step === 2 && (
                             <Button type="submit" disabled={working || !title.trim()}>
-                                {working ? "Adding…" : "Finish"}
+                                {working ? t("dashboard:adding") : t("dashboard:finish")}
                             </Button>
                         )}
-                        {step === 1 && working && <span role="status" className="self-center text-muted-foreground">Adding…</span>}
+                        {step === 1 && working && <span role="status" className="self-center text-muted-foreground">{t("dashboard:adding")}</span>}
                         <Button type="button" variant="ghost" onClick={step ? () => setStep(step - 1) : onClose} disabled={working}>
-                            {step ? "Back" : "Exit"}
+                            {step ? t("shared:back") : t("dashboard:exit")}
                         </Button>
                     </DialogFooter>
                 </form>
@@ -154,18 +156,19 @@ export function CreateContainerDialog({ working, trigger, onClose, onAdd }) {
 }
 
 export function RemoveContainerDialog({ item, working, trigger, onClose, onRemove }) {
+    const { t } = useTranslation()
     async function remove() {
         const result = await onRemove(item.id)
         if (result?.close) onClose()
     }
 
     return (
-        <ContainerDialog title="Remove container?" description={`Remove “${item.title}” from the Dashboard? Its displayed items will be kept.`}
+        <ContainerDialog title={t("dashboard:confirmRemove")} description={t("dashboard:confirmRemoveNamed", { title: item.title })}
             working={working} trigger={trigger} onClose={onClose}>
             <DialogFooter>
-                <Button type="button" variant="outline" onClick={onClose} disabled={working}>Cancel</Button>
+                <Button type="button" variant="outline" onClick={onClose} disabled={working}>{t("shared:cancel")}</Button>
                 <Button type="button" variant="destructive" onClick={remove} disabled={working}>
-                    {working ? "Removing…" : "Remove container"}
+                    {working ? t("dashboard:removing") : t("dashboard:removeContainer")}
                 </Button>
             </DialogFooter>
         </ContainerDialog>
@@ -173,13 +176,15 @@ export function RemoveContainerDialog({ item, working, trigger, onClose, onRemov
 }
 
 function SingleItemPicker({ type, value, onChange, disabled }) {
+    const { t } = useTranslation()
     const [search, setSearch] = useState("")
     const [picked, setPicked] = useState(null)
     const [usingKeyboard, setUsingKeyboard] = useState(false)
     const searchInput = useRef(null)
     const term = search.trim()
     const query = useDebounce(term, 300)
-    const { collection, Icon, label, pluralLabel } = ITEM_TYPES[type]
+    const { collection, Icon } = ITEM_TYPES[type]
+    const label = t(`shared:${type}`)
     // Drop the previous page sequence as soon as the search text changes.
     const sequence = useLibrarySequence(`${type}:${term}`)
     const ready = term === query
@@ -189,7 +194,7 @@ function SingleItemPicker({ type, value, onChange, disabled }) {
         "container-selected")
     const chosen = known ?? selected.items.find(item => item.id === value && item.type === type)
     const chosenTitle = chosen?.title ?? (selected.hasData || selected.isError
-        ? "Saved item is unavailable" : "Loading selected item…")
+        ? t("dashboard:savedItemUnavailable") : t("dashboard:loadingSelection"))
     const suggestions = ready ? matches.items.filter(item => item.type === type && item.id !== value) : []
     const loading = !disabled && (!ready || matches.fetchStatus === "fetching")
     const searchError = ready && (matches.isError || matches.hasInvalidCursor)
@@ -204,12 +209,12 @@ function SingleItemPicker({ type, value, onChange, disabled }) {
 
     return (
         <fieldset className="grid min-w-0 gap-2" disabled={disabled}>
-            <legend className="mb-1.5 font-medium">Item</legend>
+            <legend className="mb-1.5 font-medium">{t("dashboard:item")}</legend>
             <Command shouldFilter={false} onPointerMove={() => setUsingKeyboard(false)} onBlur={() => setUsingKeyboard(false)}
                 onKeyDown={event => {
                     if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) setUsingKeyboard(true)
                 }}>
-                <CommandInput ref={searchInput} aria-label="Search items" placeholder={`Search ${pluralLabel.toLowerCase()}…`}
+                <CommandInput ref={searchInput} aria-label={t("dashboard:searchItems")} placeholder={t("dashboard:searchType", { items: t(`shared:${collection}`).toLocaleLowerCase() })}
                     value={search} onValueChange={value => {
                         setSearch(value)
                         setUsingKeyboard(false)
@@ -231,23 +236,23 @@ function SingleItemPicker({ type, value, onChange, disabled }) {
                             ))}
                         </CommandGroup>
                     )}
-                    {loading && <p role="status" className="px-3 py-2 text-muted-foreground">Searching items…</p>}
+                    {loading && <p role="status" className="px-3 py-2 text-muted-foreground">{t("dashboard:searchingItems")}</p>}
                     {!loading && !searchError && ready && matches.isSuccess && !suggestions.length && !matches.nextCursor && (
-                        <p className="px-3 py-2 text-muted-foreground">No matching items.</p>
+                        <p className="px-3 py-2 text-muted-foreground">{t("dashboard:noMatchingItems")}</p>
                     )}
                 </CommandList>
             </Command>
             {searchError && (
                 <div className="flex flex-wrap items-center gap-2">
-                    <p role="alert">Could not load items.</p>
+                    <p role="alert">{t("dashboard:loadItemsFailed")}</p>
                     <Button type="button" variant="outline" size="sm"
                         onClick={matches.hasInvalidCursor ? sequence.restart : matches.isFetchNextPageError
-                            ? matches.fetchNextPage : matches.refetch}>Retry item search</Button>
+                            ? matches.fetchNextPage : matches.refetch}>{t("dashboard:retrySearch")}</Button>
                 </div>
             )}
             {ready && !searchError && matches.nextCursor && (
                 <Button type="button" variant="outline" size="sm" className="justify-self-start"
-                    disabled={matches.fetchStatus !== "idle"} onClick={matches.fetchNextPage}>Load more items</Button>
+                    disabled={matches.fetchStatus !== "idle"} onClick={matches.fetchNextPage}>{t("dashboard:loadMoreItems")}</Button>
             )}
             {value && (
                 <div className="flex min-w-0 items-center gap-1">
@@ -256,7 +261,7 @@ function SingleItemPicker({ type, value, onChange, disabled }) {
                         <span className="truncate">{chosenTitle}</span>
                         <span className="shrink-0 text-muted-foreground">{label}</span>
                     </Badge>
-                    <Button type="button" variant="ghost" size="icon-sm" aria-label="Clear item" onClick={() => {
+                    <Button type="button" variant="ghost" size="icon-sm" aria-label={t("dashboard:clearItem")} onClick={() => {
                         onChange(null)
                         setPicked(null)
                         searchInput.current?.focus({ preventScroll: true })
@@ -268,6 +273,7 @@ function SingleItemPicker({ type, value, onChange, disabled }) {
 }
 
 export function ContainerSettingsDialog({ item, trigger, working, onClose, onSave, onDirty }) {
+    const { t } = useTranslation()
     const [base, setBase] = useState(() => containerSettings(item))
     const [itemId, setItemId] = useState(base.item_id)
     const [message, setMessage] = useState("")
@@ -289,22 +295,22 @@ export function ContainerSettingsDialog({ item, trigger, working, onClose, onSav
     }
 
     function cancel() {
-        if (!unresolved || window.confirm("The settings update could still take effect. Close settings?")) {
+        if (!unresolved || window.confirm(t("dashboard:closeUncertainSettings"))) {
             onClose()
         }
     }
 
     return (
-        <ContainerDialog title="Container settings" description={`${ITEM_TYPES[item.type].label} · ${VIEW_LABELS[item.view]}`}
+        <ContainerDialog title={t("dashboard:settings")} description={`${t(`shared:${item.type}`)} · ${t(VIEW_LABELS[item.view])}`}
             working={working} trigger={trigger} onClose={cancel}>
             <form className="grid gap-4" onSubmit={event => { event.preventDefault(); void save() }}>
                 <SingleItemPicker type={item.type} value={itemId} disabled={working || unresolved} onChange={setItemId} />
                 {message && <p role="alert" className="text-destructive">{message}</p>}
                 <DialogFooter>
-                    <Button type="button" variant="outline" onClick={cancel} disabled={working}>Cancel</Button>
+                    <Button type="button" variant="outline" onClick={cancel} disabled={working}>{t("shared:cancel")}</Button>
                     {unresolved
-                        ? <Button type="button" onClick={() => save(true)} disabled={working}>Check settings</Button>
-                        : <Button type="submit" disabled={working || !dirty}>{working ? "Saving…" : "Save"}</Button>}
+                        ? <Button type="button" onClick={() => save(true)} disabled={working}>{t("dashboard:checkSettings")}</Button>
+                        : <Button type="submit" disabled={working || !dirty}>{working ? t("dashboard:saving")  : t("shared:save")}</Button>}
                 </DialogFooter>
             </form>
         </ContainerDialog>

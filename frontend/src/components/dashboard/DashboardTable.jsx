@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { createPortal } from "react-dom"
 import { BulkActionsButton } from "@/components/buttons/BulkActionsButton"
 import { LibraryResults } from "@/components/library/LibraryResults"
@@ -14,6 +15,7 @@ import { useDashboardListingHost } from "@/hooks/useDashboardListingHost"
 import { ListingAddButton, ListingFooter, ListingToolbar } from "./ListingControls"
 
 export function DashboardTable({ item, slot, headerSlot, listingDrafts, working }) {
+    const { t } = useTranslation()
     const { session } = useUser()
     const queryClient = useQueryClient()
     const listing = useDashboardListing(item, slot, listingDrafts, working)
@@ -37,13 +39,13 @@ export function DashboardTable({ item, slot, headerSlot, listingDrafts, working 
             <div role="table" aria-label={item.title} className="flex min-h-0 flex-1 flex-col overflow-hidden border-y">
                 <div role="row" className="dashboard-table-columns grid shrink-0 items-center gap-1 border-b bg-card px-2 [scrollbar-gutter:stable] overflow-y-hidden">
                     <div className="flex min-w-0 items-center gap-1" role="presentation">
-                        <Checkbox aria-label="Select all loaded items" checked={selection.allSelected}
+                        <Checkbox aria-label={t("library:selectItems")} checked={selection.allSelected}
                             indeterminate={selection.someSelected} disabled={!selection.rows.length || working}
                             onCheckedChange={selection.toggleAll} />
-                        <SortHeading field="title" label="Title" sort={draft.sort} order={draft.order}
+                        <SortHeading field="title" label={t("library:title")} sort={draft.sort} order={draft.order}
                             disabled={disabled} onSort={listing.sortBy} />
                     </div>
-                    <SortHeading field="tags" label="Tags" sort={draft.sort} order={draft.order}
+                    <SortHeading field="tags" label={t("shared:tags")} sort={draft.sort} order={draft.order}
                         disabled={disabled} onSort={listing.sortBy} />
                 </div>
                 <LibraryResults key={sequence.id} compact itemsMode query={query} rows={selection.rows}

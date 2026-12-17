@@ -23,7 +23,7 @@ The **Library** is the central browser for everything you own. The **Dashboard**
 - **Library** — Find items by title, type, or tag, sort your collection, and apply actions to several items at once.
 - **Markdown notes** — Write and edit notes in the app and read the formatted result.
 - **Files** — Upload, preview, and download PDFs, PNGs, and JPEGs. Give files readable titles and connect them to related study material.
-- **Forms and self-tests** — Build questions, take timed or untimed tests, review answers, and follow your scores over time.
+- **Quizzes** — Build questions, take timed or untimed quizzes, review answers, and follow your scores over time.
 - **Calendar, events, and reminders** — Plan one-time or repeating events, skip individual dates in a series, and receive reminders while StudyDesk is open in a visible, signed-in tab.
 - **Tags and connections** — Organize related material with colored tags and open linked items from either end of a connection.
 - **User accounts** — Register and sign in with a password to access your own workspace.
@@ -41,7 +41,7 @@ The **Library** is the central browser for everything you own. The **Dashboard**
 <img width="2524" height="1307" alt="notes" src="https://github.com/user-attachments/assets/e9507978-cc13-465b-b466-961ffc5f589b" />
 
 
-<img width="2523" height="1308" alt="forms" src="https://github.com/user-attachments/assets/c20afba4-c6ba-41a0-9f16-580bcc01f514" />
+<img width="2523" height="1308" alt="quizzes" src="https://github.com/user-attachments/assets/c20afba4-c6ba-41a0-9f16-580bcc01f514" />
 
 <img width="2522" height="1307" alt="calendar" src="https://github.com/user-attachments/assets/82258755-c397-495b-8153-ca0ded37ba95" />
 

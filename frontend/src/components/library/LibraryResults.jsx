@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TagRow } from "@/components/tags/TagRows"
@@ -34,12 +35,13 @@ function LoadingRows({ itemsMode, count, label, compact }) {
     )
 }
 
-function ResultsError({ message, onRetry, retrying, action = "Retry" }) {
+function ResultsError({ message, onRetry, retrying, action }) {
+    const { t } = useTranslation()
     return (
         <div className="flex flex-col items-center gap-2 px-3 py-4 text-center">
             <p role="status" className="text-sm">{message}</p>
             <Button type="button" size="sm" variant="outline" disabled={retrying} onClick={onRetry}>
-                {action}
+                {action ?? t("shared:retry")}
             </Button>
         </div>
     )
@@ -50,8 +52,9 @@ export function LibraryResults({
     initialLoading, initialError, initialRetrying, onInitialRetry, onReload, restricted, onReset,
     compact = false, catalogCards, onScroll,
 }) {
+    const { t } = useTranslation()
     const catalog = catalogCards !== undefined
-    const noun = itemsMode ? "items" : "tags"
+    const kind = itemsMode ? "Items" : "Tags"
     const busy = query.fetchStatus !== "idle"
     const { scrollRef, sentinelRef, wasRequested } = useLibraryInfiniteScroll({
         enabled: !initialLoading && !initialError && !busy && query.isSuccess,
@@ -69,23 +72,23 @@ export function LibraryResults({
             className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
             {initialLoading ? (
                 catalog ? <CatalogLoading /> : <LoadingRows itemsMode={itemsMode} compact={compact}
-                    count={compact ? 2 : 6} label={`Loading ${noun}`} />
+                    count={compact ? 2 : 6} label={t(`library:loading${kind}`)} />
             ) : initialError ? (
-                <ResultsError message={catalog ? "Could not load catalog items." :
-                    compact ? "Could not load table items." : `Could not load Library ${noun}.`}
+                <ResultsError message={catalog ? t("library:loadCatalogFailed") :
+                    compact ? t("library:loadTableFailed") : t(`library:loadFailed${kind}`)}
                     onRetry={onInitialRetry} retrying={initialRetrying} />
             ) : empty ? (
                 <div className="flex min-h-full flex-col items-center justify-center gap-2 p-4 text-center">
                     <p className="font-medium">{restricted
-                        ? `No ${noun} match your search or filters.`
-                        : catalog ? "This catalog is empty." : compact ? "This table is empty." :
-                            itemsMode ? "Your Library is empty." : "You don’t have any tags yet."}</p>
+                        ? t(`library:noMatches${kind}`)
+                        : catalog ? t("library:emptyCatalog") : compact ? t("library:emptyTable") :
+                            itemsMode ? t("library:emptyLibrary") : t("library:emptyTags")}</p>
                     {restricted ? (
-                        <Button type="button" size="sm" variant="outline" onClick={onReset}>Reset filters</Button>
+                        <Button type="button" size="sm" variant="outline" onClick={onReset}>{t("library:resetFilters")}</Button>
                     ) : (
                         <p className="text-sm text-muted-foreground">
-                            {compact || catalog ? "Use Add item to create an item." :
-                                `Use the Add button to create your first ${itemsMode ? "note" : "tag"}.`}
+                            {compact || catalog ? t("library:addItemHint") :
+                                t(itemsMode ? "library:firstNote" : "library:firstTag")}
                         </p>
                     )}
                 </div>
@@ -101,20 +104,20 @@ export function LibraryResults({
 
                     {query.isFetchingNextPage ? (
                         catalog ? <CatalogLoading more /> :
-                            <LoadingRows itemsMode={itemsMode} compact={compact} count={2} label={`Loading more ${noun}`} />
+                            <LoadingRows itemsMode={itemsMode} compact={compact} count={2} label={t(`library:loadingMore${kind}`)} />
                     ) : query.hasInvalidCursor ? (
-                        <ResultsError message={`Could not continue loading ${noun}.`} onRetry={onReload} retrying={busy} action="Reload results" />
+                        <ResultsError message={t(`library:continueFailed${kind}`)} onRetry={onReload} retrying={busy} action={t("library:reloadResults")} />
                     ) : query.isRefetchError ? (
-                        <ResultsError message={catalog ? "Could not refresh catalog items." : `Could not refresh Library ${noun}.`}
+                        <ResultsError message={catalog ? t("library:refreshCatalogFailed") : t(`library:refreshFailed${kind}`)}
                             onRetry={refresh} retrying={busy} />
                     ) : retryPage ? (
                         <ResultsError
-                            message={query.isFetchNextPageError ? `Could not load more ${noun}.` : `More ${noun} are available.`}
+                            message={query.isFetchNextPageError ? t(`library:loadMoreFailed${kind}`) : t(`library:moreAvailable${kind}`)}
                             onRetry={query.fetchNextPage}
                             retrying={busy}
                         />
                     ) : query.isSuccess && rows.length > 0 && !query.nextCursor ? (
-                        <p className="px-3 py-3 text-center text-xs text-muted-foreground">All {noun} loaded</p>
+                        <p className="px-3 py-3 text-center text-xs text-muted-foreground">{t(`library:allLoaded${kind}`)}</p>
                     ) : null}
 
                     {query.nextCursor && !retryPage && <div ref={sentinelRef} aria-hidden="true" className="h-px" />}
@@ -125,9 +128,10 @@ export function LibraryResults({
 }
 
 function CatalogLoading({ more = false }) {
+    const { t } = useTranslation()
     return (
         <div role="status" className="dashboard-catalog-cards relative grid gap-2 p-2">
-            <span className="sr-only">{more ? "Loading more items" : "Loading catalog items"}</span>
+            <span className="sr-only">{more ? t("library:loadingMoreItems") : t("library:loadingCatalog")}</span>
             {[0, 1, 2].map(key => <Skeleton aria-hidden="true" key={key} className="h-16 rounded-lg" />)}
         </div>
     )

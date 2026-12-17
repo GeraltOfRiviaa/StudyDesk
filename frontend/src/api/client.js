@@ -1,4 +1,5 @@
 import { LOCAL_API_URL, normalizeApiBase, trimTrailingSlashes } from "./baseUrl"
+import { readApiError } from "./errors.js"
 import { beginSessionChange } from "../lib/sessionRevision.js"
 
 const apiBase = normalizeApiBase(import.meta.env.VITE_API_URL) || LOCAL_API_URL
@@ -44,7 +45,10 @@ export async function api(path, { method = "GET", json, body, responseType = "js
             // Verification is best effort. The original response belongs to the caller.
         }
     }
-    if (!res.ok) throw res
+    if (!res.ok) {
+        void readApiError(res)
+        throw res
+    }
     if (responseType === "response") return res
     return res.status === 204 ? null : res.json()
 }

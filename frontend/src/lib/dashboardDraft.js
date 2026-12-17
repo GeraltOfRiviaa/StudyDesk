@@ -1,3 +1,4 @@
+import i18n from "../i18n/index.js"
 import { collides } from "react-grid-layout/core"
 import { DASHBOARD_COLUMNS, sameRectangle } from "./dashboardLayout.js"
 
@@ -75,9 +76,9 @@ export function rebaseDashboardDraft(draft, latest, interruption, removedId) {
                 sameRectangle(current, confirmed.get(id)) ||
                 (uncertain?.breakpoint === point && uncertain.id === id && sameRectangle(current, uncertain.rectangle))
             if (sameRectangle(current, rectangle)) continue
-            if (!current) conflicts[id] = { rectangle, title, reason: "This container was removed.", missing: true }
+            if (!current) conflicts[id] = { rectangle, title, reason: i18n.t("dashboard:thisContainerRemoved"), missing: true }
             else if (!ours || previousConflict?.changed) {
-                conflicts[id] = { rectangle, title, reason: "Its saved position changed.", changed: true }
+                conflicts[id] = { rectangle, title, reason: i18n.t("dashboard:savedPositionChanged"), changed: true }
             } else changes[id] = rectangle
         }
 
@@ -88,7 +89,7 @@ export function rebaseDashboardDraft(draft, latest, interruption, removedId) {
             const rectangles = latest.items.map(item => ({ i: item.id, ...(changes[item.id] ?? item.layout[point]) }))
             blocked = rectangles.filter(rect => changes[rect.i] && rectangles.some(other => collides(rect, other)))
             for (const { i } of blocked) {
-                conflicts[i] = { rectangle: changes[i], title: items.get(i).title, reason: "The draft position is occupied." }
+                conflicts[i] = { rectangle: changes[i], title: items.get(i).title, reason: i18n.t("dashboard:draftPositionOccupied") }
                 delete changes[i]
             }
         } while (blocked.length)

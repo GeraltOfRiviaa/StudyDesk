@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { Field, FieldGroup, FieldLabel, FieldError } from "@/components/ui/field";
 import { Controller } from "react-hook-form"
 import { useState } from "react"
@@ -12,6 +13,7 @@ const swatches = [
 
 // Reusable fields for creating and updating tags
 export function TagFields({ form, prefix }) {
+    const { t } = useTranslation()
     const [colorOpen, setColorOpen] = useState(false)
     return (
         <FieldGroup>
@@ -20,11 +22,11 @@ export function TagFields({ form, prefix }) {
                 control={form.control}
                 render={({ field, fieldState }) => (
                     <Field data-invalid={fieldState.invalid}>
-                        <FieldLabel htmlFor={`${prefix}-name`} className="text-lg">Name</FieldLabel>
+                        <FieldLabel htmlFor={`${prefix}-name`} className="text-lg">{t("library:name")}</FieldLabel>
                         <Input
                             {...field}
                             id={`${prefix}-name`}
-                            placeholder="Tag name"
+                            placeholder={t("library:tagName")}
                             maxLength={50}
                             aria-invalid={fieldState.invalid}
                         />
@@ -38,17 +40,17 @@ export function TagFields({ form, prefix }) {
                 control={form.control}
                 render={({ field, fieldState }) => (
                     <Field data-invalid={fieldState.invalid}>
-                        <FieldLabel htmlFor={`${prefix}-color`} className="text-lg">Color</FieldLabel>
+                        <FieldLabel htmlFor={`${prefix}-color`} className="text-lg">{t("library:color")}</FieldLabel>
                         <div className="flex items-center gap-2">
-                            <FieldPopover title="Tag color" open={colorOpen} onOpenChange={setColorOpen}
-                                trigger={<Button type="button" variant="outline" size="icon-sm" aria-label="Pick color">
+                            <FieldPopover title={t("library:tagColor")} open={colorOpen} onOpenChange={setColorOpen}
+                                trigger={<Button type="button" variant="outline" size="icon-sm" aria-label={t("library:pickColor")}>
                                     <span className="size-5 rounded border bg-muted" aria-hidden="true"
                                         style={{ backgroundColor: /^#[0-9a-f]{6}$/i.test(field.value) ? field.value : undefined }} />
                                 </Button>}>
                                 <div className="grid grid-cols-4 gap-2">
                                     {swatches.map(([name, color]) => (
                                         <Button key={color} type="button" variant="outline" size="icon-sm"
-                                            aria-label={`${name} ${color}`} aria-pressed={field.value.toLowerCase() === color}
+                                            aria-label={`${t(`library:${name.toLowerCase()}`)} ${color}`} aria-pressed={field.value.toLowerCase() === color}
                                             className="aria-pressed:ring-2 aria-pressed:ring-ring"
                                             onClick={() => { field.onChange(color); setColorOpen(false) }}>
                                             <span className="size-5 rounded border" style={{ backgroundColor: color }} aria-hidden="true" />

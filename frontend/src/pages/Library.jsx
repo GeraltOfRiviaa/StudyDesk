@@ -1,3 +1,5 @@
+import { formatNumber } from "@/i18n/regional"
+import { useTranslation } from "react-i18next"
 import { Search } from "@/components/searches/Search"
 import { BulkActionsButton } from "@/components/buttons/BulkActionsButton"
 import { ItemTypesButton } from "@/components/buttons/ItemTypesButton"
@@ -21,13 +23,12 @@ import { useTagLookup } from "@/hooks/useTagLookup"
 import { ITEM_TYPES } from "@/lib/itemTypes"
 import { refreshAccountQueries } from "@/lib/accountQueries"
 
-const itemCreateOptions = Object.values(ITEM_TYPES).map(({ type, label, canCreate }) => ({
+const itemCreateOptions = Object.values(ITEM_TYPES).map(({ type, canCreate }) => ({
     type,
-    label,
     disabled: !canCreate,
 }))
 
-const tagCreateOptions = [{ type: "tag", label: "Tag" }]
+const tagCreateOptions = [{ type: "tag" }]
 
 function hasRestrictiveFilters(filters, itemsMode) {
     if (!itemsMode) return !!filters.q.trim()
@@ -39,6 +40,7 @@ function hasRestrictiveFilters(filters, itemsMode) {
 }
 
 function Library() {
+    const { t } = useTranslation()
     const [itemsMode, setItemsMode] = useState(true)
 
     const { user, session } = useUser()
@@ -99,7 +101,7 @@ function Library() {
 
     const selectAll = (
         <Checkbox
-            aria-label={itemsMode ? "Select all loaded items" : "Select all loaded tags"}
+            aria-label={itemsMode ? t("library:selectItems") : t("library:selectTags")}
             checked={selection.allSelected}
             indeterminate={selection.someSelected}
             disabled={selection.rows.length === 0}
@@ -115,13 +117,13 @@ function Library() {
             {/* Library controls */}
             <div className="shrink-0 flex flex-col gap-2">
                 <h1 className="font-bold text-4xl pb-2 text-center">
-                    Library
+                    {t("shared:library")}
                 </h1>
 
                 <Search
                     value={filters.q}
                     onChange={value => setFilter("q", value)}
-                    placeholder={itemsMode ? "Search by title..." : "Search by name..."}
+                    placeholder={itemsMode ? t("library:searchTitle") : t("library:searchName")}
                     maxLength={150}
                 />
 
@@ -161,29 +163,29 @@ function Library() {
             {/* Library table */}
             <div className="flex-1 min-h-0 flex flex-col border rounded-md overflow-hidden">
 
-                <div role={itemsMode ? "table" : undefined} aria-label={itemsMode ? "Library items" : undefined}
+                <div role={itemsMode ? "table" : undefined} aria-label={itemsMode ? t("library:libraryItems") : undefined}
                     className="flex min-h-0 flex-1 flex-col">
                     {itemsMode ? (
                         <div role="row" className="grid grid-cols-[minmax(0,1fr)_7rem] md:grid-cols-[minmax(0,1fr)_11rem_7rem] lg:grid-cols-[minmax(0,1fr)_14rem_8rem_8rem] items-center gap-2 px-2 h-10 shrink-0 bg-card border-b overflow-y-hidden [scrollbar-gutter:stable]">
                             <div className="flex min-w-0 items-center gap-2" role="presentation">
                                 {selectAll}
-                                <SortHeading field="title" label="Title" sort={filters.sort} order={filters.order} onSort={setSort} />
+                                <SortHeading field="title" label={t("library:title")} sort={filters.sort} order={filters.order} onSort={setSort} />
                             </div>
-                            <SortHeading field="tags" label="Tags" sort={filters.sort} order={filters.order} onSort={setSort} />
-                            <SortHeading field="created_at" label="Created at" className="hidden md:block"
+                            <SortHeading field="tags" label={t("shared:tags")} sort={filters.sort} order={filters.order} onSort={setSort} />
+                            <SortHeading field="created_at" label={t("library:createdAt")} className="hidden md:block"
                                 sort={filters.sort} order={filters.order} onSort={setSort} />
-                            <SortHeading field="updated_at" label="Updated at" className="hidden lg:block"
+                            <SortHeading field="updated_at" label={t("library:updatedAt")} className="hidden lg:block"
                                 sort={filters.sort} order={filters.order} onSort={setSort} />
                         </div>
                     ) : (
                         <div className="grid grid-cols-[minmax(0,1fr)] sm:grid-cols-[minmax(0,1fr)_7rem] md:grid-cols-[minmax(0,1fr)_8rem_8rem] items-center gap-2 px-2 h-10 shrink-0 bg-card border-b overflow-y-hidden scrollbar-gutter-stable">
                             <div className="flex min-w-0 items-center gap-2">
                                 {selectAll}
-                                <p className="text-lg">Name</p>
+                                <p className="text-lg">{t("library:name")}</p>
                             </div>
 
-                            <p className="hidden sm:block">Created at</p>
-                            <p className="hidden md:block">Updated at</p>
+                            <p className="hidden sm:block">{t("library:createdAt")}</p>
+                            <p className="hidden md:block">{t("library:updatedAt")}</p>
                         </div>
                     )}
 
@@ -209,19 +211,19 @@ function Library() {
                 {/* Footer */}
                 <div className="grid min-h-14 shrink-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1 border-t bg-card px-2 py-2 min-[400px]:grid-cols-[auto_minmax(0,1fr)_auto]">
                     <div className="flex shrink-0 items-center gap-2">
-                        <p>Items</p>
+                        <p>{t("library:items")}</p>
 
                         <Switch
-                            aria-label="Show tags"
+                            aria-label={t("library:showTags")}
                             checked={!itemsMode}
                             onCheckedChange={checked => setItemsMode(!checked)}
                         />
 
-                        <p>Tags</p>
+                        <p>{t("shared:tags")}</p>
                     </div>
 
                     <p role="status" className="min-w-0 text-center text-xs tabular-nums text-muted-foreground sm:text-sm">
-                        {selection.selected.length} selected · {selection.rows.length} loaded
+                        {t("library:selectionStatus", { selected: formatNumber(selection.selected.length), loaded: formatNumber(selection.rows.length) })}
                     </p>
 
                     <div className="col-span-full justify-self-center min-[400px]:col-auto min-[400px]:justify-self-end">
