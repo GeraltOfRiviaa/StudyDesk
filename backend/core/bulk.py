@@ -159,6 +159,7 @@ async def _change_tags(
 async def bulk_remove_links(user_id: PyObjectId, items: list[BulkItem]) -> BulkUnlinkResult:
     grouped = group_items(items)
     writing = False
+    removed = 0
     try:
         await validate_items(user_id, grouped)
         conditions = [
@@ -167,8 +168,11 @@ async def bulk_remove_links(user_id: PyObjectId, items: list[BulkItem]) -> BulkU
             for condition in item_links_query(user_id, item_type, ids)["$or"]
         ]
         writing = True
-        result = await db["links"].delete_many({"user_id": ObjectId(user_id), "$or": conditions})
-        return BulkUnlinkResult(deleted=result.deleted_count)
+        query = {"user_id": ObjectId(user_id), "$or": conditions, "manual": {"$ne": False}}
+        deleted = await db["links"].delete_many({**query, "automatic": {"$ne": True}})
+        removed = deleted.deleted_count
+        updated = await db["links"].update_many({**query, "automatic": True}, {"$set": {"manual": False}})
+        return BulkUnlinkResult(deleted=removed + updated.modified_count)
     except PyMongoError:
-        # This operation uses one command. A failed response cannot confirm any individual target.
-        raise _bulk_failure("link removal", user_id, [], writing, deleted=0) from None
+        # A confirmed first command contributes to the count, but all targets can be retried.
+        raise _bulk_failure("link removal", user_id, [], writing, deleted=removed) from None

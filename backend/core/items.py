@@ -9,6 +9,7 @@ from core.async_work import finish_on_cancel
 from core.collections import FORM_ATTEMPTS_COLLECTION, ITEM_COLLECTIONS, visible_item_filter
 from core.container_writes import clear_item_references, settle_pending_write
 from core.links import delete_item_links
+from core.note_image_links import PENDING_IMAGE_LINKS
 from core.tags import validate_tag_ids
 from database import db
 from models.types import PyObjectId, TagIdInput, Title, TypesEnum
@@ -115,6 +116,11 @@ async def delete_items(
 async def _delete_preflighted_items(user_id: PyObjectId, item_type: TypesEnum, ids: set[ObjectId]) -> int:
     owner = ObjectId(user_id)
     await settle_pending_write(db, owner)
+    if item_type == TypesEnum.note:
+        # If cleanup removes links but fails to remove the Note, its next read can restore image links.
+        await db[ITEM_COLLECTIONS[item_type]].update_many(owned_items_query(user_id, ids), {
+            "$set": {PENDING_IMAGE_LINKS: ObjectId()},
+        })
     # Clear dependencies first so a cleanup failure leaves the item available for a retry.
     await delete_item_links(user_id, item_type, ids)
     if item_type == TypesEnum.form:

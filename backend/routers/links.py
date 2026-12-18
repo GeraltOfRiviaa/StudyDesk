@@ -4,16 +4,19 @@ from typing import Annotated
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, Query
+from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from models.link import LinkBase, LinkDeleted, LinkedItem, LinkObjectId, LinkPublic, LinkSearchItem
 from models.users import UserPublic
 from models.types import TypesEnum
 from database import db
-from core.security import get_account_writer, get_current_user
+from core.security import account_lock, get_account_writer, get_current_user
+from core.async_work import finish_on_cancel
 from core.items import get_item
 from core.indexes import LINK_PAIR_KEYS
-from core.links import item_links_query, link_exists, normalize_link, to_link
+from core.links import item_links_query, link_exists, link_origins, link_pair_query, normalize_link, to_link
+from core.note_image_links import recover_note_image_links
 
 from core.search_text import substring_filter
 from core.collections import ITEM_COLLECTIONS, visible_item_filter
@@ -58,7 +61,7 @@ async def search_link_items(
         excluded.add(source)
 
         docs = await links_collection.find(
-            item_links_query(user.id, source_type, [source_id])
+            {**item_links_query(user.id, source_type, [source_id]), "manual": {"$ne": False}}
         ).to_list(length=None)
 
         for link in docs:
@@ -128,13 +131,14 @@ async def get_item_links(
     item_id: LinkObjectId,
     user: UserPublic = Depends(get_current_user),
 ):
-    # validate item we are finding links for
-    await get_item(user.id, item_type, item_id)
-
-    # find every link with this item
-    docs = await links_collection.find(
-        item_links_query(user.id, item_type, [item_id])
-    ).to_list(length=None)
+    # Read a complete link snapshot. File reads may depend on any owned Note.
+    async with account_lock(ObjectId(user.id)):
+        await get_item(user.id, item_type, item_id)
+        if item_type in (TypesEnum.note, TypesEnum.file):
+            await finish_on_cancel(recover_note_image_links(
+                db, ObjectId(user.id), ObjectId(item_id) if item_type == TypesEnum.note else None,
+            ))
+        docs = await links_collection.find(item_links_query(user.id, item_type, [item_id])).to_list()
 
     # ids of linked items
     grouped = {}
@@ -163,6 +167,7 @@ async def get_item_links(
             "link_id": str(link["_id"]),
             "item_id": str(linked_id),
             "item_type": linked_type.value,
+            **link_origins(link),
         })
 
     
@@ -227,6 +232,12 @@ async def create_link(
     # Prevent duplicate connections
     pair = normalize_link(link)
     if await link_exists(user.id, pair):
+        existing = await links_collection.find_one_and_update(
+            {**link_pair_query(user.id, pair), "manual": False, "automatic": True},
+            {"$set": {"manual": True}}, return_document=ReturnDocument.AFTER,
+        )
+        if existing is not None:
+            return to_link(existing)
         raise ApiError(
             status_code=409,
             detail="Items are already linked",
@@ -239,6 +250,7 @@ async def create_link(
         "user_id": ObjectId(user.id),
         **pair,
         "created_at": now,
+        "manual": True,
     }
 
     try:
@@ -268,12 +280,19 @@ async def delete_link(
     link_id: LinkObjectId,
     user: UserPublic = Depends(get_account_writer),
 ):
-    result = await links_collection.delete_one({
+    query = {
         "_id": ObjectId(link_id),
         "user_id": ObjectId(user.id),
-    })
+        "manual": {"$ne": False},
+    }
+    updated = await links_collection.update_one({**query, "automatic": True}, {"$set": {"manual": False}})
+    if updated.modified_count:
+        return {"deleted": 1}
+    result = await links_collection.delete_one({**query, "automatic": {"$ne": True}})
 
     if result.deleted_count == 0:
+        if await links_collection.find_one({"_id": ObjectId(link_id), "user_id": ObjectId(user.id), "automatic": True}):
+            return {"deleted": 0}
         raise ApiError(
             status_code=404,
             detail="Link not found",

@@ -7,10 +7,12 @@ import {
 
 import { Controller } from "react-hook-form"
 import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
+import { lazy, Suspense } from "react"
+
+const MarkdownEditor = lazy(() => import("./MarkdownEditor"))
 
 // Reusable fields for creating and updating notes
-export function NoteFields({ control, prefix }) {
+export function NoteFields({ control, prefix, onImagePending }) {
     const { t } = useTranslation()
 
     return (
@@ -44,17 +46,14 @@ export function NoteFields({ control, prefix }) {
                 control={control}
                 render={({ field, fieldState }) => (
                     <Field data-invalid={fieldState.invalid}>
-                        <FieldLabel htmlFor={`${prefix}-content`} className="text-lg">
+                        <span id={`${prefix}-content-label`} className="text-lg font-medium">
                             {t("library:content")}
-                        </FieldLabel>
+                        </span>
 
-                        <Textarea
-                            {...field}
-                            id={`${prefix}-content`}
-                            placeholder={t("library:notePlaceholder")}
-                            className="min-h-40 resize-y"
-                            aria-invalid={fieldState.invalid}
-                        />
+                        <Suspense fallback={<p role="status">{t("library:loadingMarkdownEditor")}</p>}>
+                            <MarkdownEditor id={`${prefix}-content`} value={field.value} onChange={field.onChange}
+                                onBlur={field.onBlur} invalid={fieldState.invalid} onImagePending={onImagePending} />
+                        </Suspense>
 
                         {fieldState.invalid && (
                             <FieldError errors={[fieldState.error]} />

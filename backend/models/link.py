@@ -27,6 +27,8 @@ class LinkPublic(LinkBase):
     id: PyObjectId
     user_id: PyObjectId
     created_at: AwareDatetime
+    manual: bool = True
+    automatic: bool = False
 
 
 class LinkSearchItem(BaseModel):
@@ -40,6 +42,8 @@ class LinkedItem(BaseModel):
     item_id: PyObjectId
     item_type: TypesEnum
     title: str
+    manual: bool = True
+    automatic: bool = False
 
 
 class LinkDeleted(BaseModel):

@@ -20,6 +20,7 @@ with patch.dict(os.environ, {"MONGO_URL": "mongodb://127.0.0.1:1/?serverSelectio
     from main import create_app
 
 from core import bulk, items, links, security, tags
+from core.note_image_links import PENDING_IMAGE_LINKS, embedded_file_ids
 from models.bulk import BulkItem
 from models.note import NoteCreate, NoteUpdate
 from models.tag import TagUpdate
@@ -90,7 +91,7 @@ class PatchAndLockTests(ApiTests):
         self.assertEqual(response.status_code, 200, response.text)
         query, update = write.await_args.args
         self.assertEqual(query, {"_id": NOTE, "user_id": OWNER})
-        self.assertEqual(set(update["$set"]), {"tags", "content", "updated_at"})
+        self.assertEqual(set(update["$set"]), {"tags", "content", "updated_at", PENDING_IMAGE_LINKS})
         self.assertEqual(update["$set"]["tags"], [])
         self.assertEqual(TagUpdate(color="#abcdef").model_dump(exclude_unset=True), {"color": "#abcdef"})
         self.assertEqual(UserUpdate(email="Owner@example.com").model_dump(exclude_unset=True), {"email": "owner@example.com"})
@@ -215,7 +216,9 @@ class PartialBulkTests(unittest.IsolatedAsyncioTestCase):
         delete = AsyncMock(side_effect=[AutoReconnect("result unknown"), SimpleNamespace(deleted_count=0)])
         with (
             patch.object(bulk, "validate_items", AsyncMock()),
-            patch.object(bulk, "db", {"links": SimpleNamespace(delete_many=delete)}),
+            patch.object(bulk, "db", {"links": SimpleNamespace(
+                delete_many=delete, update_many=AsyncMock(return_value=SimpleNamespace(modified_count=0)),
+            )}),
             patch.object(bulk.logger, "exception"),
         ):
             with self.assertRaises(HTTPException) as failure:
@@ -233,6 +236,31 @@ class PartialBulkTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("No changes were made", failure.exception.detail["message"])
 
 
+class ImageMarkdownTests(unittest.TestCase):
+    def test_only_parsed_markdown_images_contribute_ids(self):
+        other = ObjectId()
+        source = f"studydesk-file:{NOTE}"
+        markdown = f"""![direct]({source}) ![reference][file]
+
+[file]: {source}
+
+| Image |
+| --- |
+| ![table](studydesk-file:{other}) |
+
+```md
+![code](studydesk-file:{TAG})
+```
+
+`![inline code](studydesk-file:{TAG})`
+<img src="studydesk-file:{TAG}">
+[not an image](studydesk-file:{TAG})
+![invalid](studydesk-file:wrong)
+![external](https://example.com/image.png)
+"""
+        self.assertEqual(embedded_file_ids(markdown), {NOTE, other})
+
+
 @unittest.skipUnless(os.getenv("STUDYDESK_INTEGRITY_MONGO_PORT"), "Requires an isolated MongoDB instance")
 class MongoIntegrityTests(ApiTests):
     async def asyncSetUp(self):
@@ -244,7 +272,7 @@ class MongoIntegrityTests(ApiTests):
         self.db = mongo[f"studydesk_integrity_{ObjectId()}"]
         self.addAsyncCleanup(mongo.drop_database, self.db.name)
         await super().asyncSetUp(database=self.db)
-        for module in (bulk, items, links, tags):
+        for module in (bulk, items, links, tags, note_routes, link_routes):
             self.enterContext(patch.object(module, "db", self.db))
         for module, name, collection in (
             (note_routes, "notes_collection", "notes"),
@@ -260,6 +288,74 @@ class MongoIntegrityTests(ApiTests):
             "_id": item_id, "user_id": owner, "title": "Fixture", "content": "", "tags": tag_ids,
             "created_at": NOW, "updated_at": NOW,
         })
+
+    async def add_image(self, item_id, *, owner=OWNER, status="ready", mime_type="image/png"):
+        await self.db.files.insert_one({
+            "_id": item_id, "user_id": owner, "title": "Image", "status": status, "mime_type": mime_type,
+        })
+
+    async def test_note_image_origins_preserve_a_legacy_link_and_deduplicate_occurrences(self):
+        await self.add_note(NOTE, [])
+        await self.add_image(SECOND)
+        legacy = await self.db.links.insert_one({
+            "user_id": OWNER, "item_a_type": "note", "item_a_id": NOTE,
+            "item_b_type": "file", "item_b_id": SECOND, "created_at": NOW,
+        })
+        uri = f"![image](studydesk-file:{SECOND})"
+        self.assertEqual((await self.client.patch(f"/notes/{NOTE}", json={"content": f"{uri}\n\n{uri}"})).status_code, 200)
+        path = f"/links/note/{NOTE}"
+        row, = (await self.client.get(path)).json()
+        self.assertEqual((row["link_id"], row["manual"], row["automatic"]), (str(legacy.inserted_id), True, True))
+        self.assertEqual((await self.client.delete(f"/links/{row['link_id']}")).json(), {"deleted": 1})
+        self.assertEqual((await self.client.delete(f"/links/{row['link_id']}")).json(), {"deleted": 0})
+        self.assertEqual((await self.client.patch(f"/notes/{NOTE}", json={"content": uri})).status_code, 200)
+        row, = (await self.client.get(f"/links/file/{SECOND}")).json()
+        self.assertEqual((row["manual"], row["automatic"]), (False, True))
+        added = await self.client.post("/links/", json={"item_a_type": "note", "item_a_id": str(NOTE),
+                                                       "item_b_type": "file", "item_b_id": str(SECOND)})
+        self.assertEqual(added.status_code, 201, added.text)
+        self.assertEqual(added.json()["id"], str(legacy.inserted_id))
+        self.assertEqual((await self.client.patch(f"/notes/{NOTE}", json={"content": "Removed"})).status_code, 200)
+        row, = (await self.client.get(path)).json()
+        self.assertEqual((row["manual"], row["automatic"]), (True, False))
+
+    async def test_partial_image_write_recovers_valid_files_without_rewriting_markdown(self):
+        first, second, foreign, pdf, hidden, missing = [ObjectId() for _ in range(6)]
+        await self.add_image(first)
+        await self.add_image(second)
+        await self.add_image(foreign, owner=FOREIGN)
+        await self.add_image(pdf, mime_type="application/pdf")
+        await self.add_image(hidden, status="deleting")
+        content = "\n\n".join(f"![image](studydesk-file:{item_id})" for item_id in (first, second, foreign, pdf, hidden, missing))
+        original_bulk_write = type(self.db.links).bulk_write
+
+        async def partial(collection, operations):
+            await original_bulk_write(collection, operations[:1])
+            raise AutoReconnect("interrupted")
+
+        with patch.object(type(self.db.links), "bulk_write", partial):
+            response = await self.client.post("/notes/", json={"title": "Recovery", "content": content})
+        self.assertEqual(response.status_code, 503, response.text)
+        note = await self.db.notes.find_one({"user_id": OWNER})
+        self.assertIn(PENDING_IMAGE_LINKS, note)
+        self.assertEqual(await self.db.links.count_documents({}), 1)
+        rows = (await self.client.get(f"/links/note/{note['_id']}")).json()
+        self.assertEqual({row["item_id"] for row in rows}, {str(first), str(second)})
+        self.assertTrue(all(row["automatic"] and not row["manual"] for row in rows))
+        note = await self.db.notes.find_one({"_id": note["_id"]})
+        self.assertNotIn(PENDING_IMAGE_LINKS, note)
+        self.assertEqual(note["content"], content)
+        updates = await asyncio.gather(*(
+            self.client.patch(f"/notes/{note['_id']}", json={"content": f"![image](studydesk-file:{item_id})"})
+            for item_id in (first, second)
+        ))
+        self.assertTrue(all(result.status_code == 200 for result in updates))
+        saved = await self.db.notes.find_one({"_id": note["_id"]})
+        row = await self.db.links.find_one({"item_b_id": note["_id"]})
+        self.assertEqual(embedded_file_ids(saved["content"]), {row["item_a_id"]})
+        self.assertEqual(await self.db.links.count_documents({}), 1)
+        self.assertEqual((await self.client.delete(f"/notes/{note['_id']}")).status_code, 200)
+        self.assertEqual(await self.db.links.count_documents({}), 0)
 
     async def add_tags(self, *ids):
         await self.db.tags.insert_many([
@@ -433,6 +529,7 @@ class MongoIntegrityTests(ApiTests):
             self.assertEqual(adjacent.status_code, 200)
             self.assertEqual(adjacent.json(), [{
                 "link_id": str(doc["_id"]), "item_id": str(SECOND), "item_type": "note", "title": "Fixture",
+                "manual": True, "automatic": False,
             }])
         deleted_link = await self.client.delete(f"/links/{doc['_id']}")
         self.assertEqual((deleted_link.status_code, deleted_link.json()), (200, {"deleted": 1}))

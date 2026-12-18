@@ -55,7 +55,13 @@ def to_link(doc: dict) -> LinkPublic:
         item_b_id=str(doc["item_b_id"]),
         item_b_type=doc["item_b_type"],
         created_at=doc["created_at"],
+        **link_origins(doc),
     )
+
+
+def link_origins(doc: dict) -> dict[str, bool]:
+    # Older links predate origin flags and always came from the manual selector.
+    return {"manual": doc.get("manual", True), "automatic": doc.get("automatic", False)}
 
 
 ########################################################
@@ -84,8 +90,12 @@ def normalize_link(link: LinkBase) -> dict:
 # F2 - helper: check whether two items are already linked
 
 async def link_exists(user_id: str, pair: dict) -> bool:
+    return await links_collection.find_one(link_pair_query(user_id, pair)) is not None
+
+
+def link_pair_query(user_id: str, pair: dict) -> dict:
     # Older valid links may still be stored in the opposite order.
-    result = await links_collection.find_one({
+    return {
         "user_id": ObjectId(user_id),
         "$or": [
             pair,
@@ -96,9 +106,7 @@ async def link_exists(user_id: str, pair: dict) -> bool:
                 "item_b_id": pair["item_a_id"],
             },
         ],
-    })
-
-    return result is not None
+    }
 
 
 

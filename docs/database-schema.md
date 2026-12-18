@@ -36,6 +36,7 @@ Accounts use password authentication. Google sign-in handlers are deferred.
 | `user_id` | ObjectId | References users |
 | `title` | string | Note title |
 | `content` | string | Markdown content |
+| `image_links_pending` | ObjectId or absent | Internal revision marker for unfinished embedded-image link synchronization |
 | `tags` | ObjectId[] | References tags |
 | `created_at` | date | Creation date |
 | `updated_at` | date | Last update |
@@ -169,6 +170,10 @@ A changed question edit or result reset advances `results_revision` before delet
 | `item_b_id` | ObjectId | Polymorphic item reference |
 | `item_b_type` | string | Type of item B |
 | `created_at` | date | Creation date |
+| `manual` | boolean or absent | Manual origin. Missing means `true` for compatibility with existing links. |
+| `automatic` | boolean or absent | Embedded-image origin. Missing means `false`. |
+
+A typed pair keeps one link document. An automatic origin is valid for a Note and an owned ready PNG or JPEG File referenced by its Markdown. A document can carry both origins. The Note's `image_links_pending` marker is written with content and cleared after the separate link changes are acknowledged. Reference reads can replay an unfinished synchronization. See the [editor data flow](features/markdown-editor.md#automatic-references).
 
 ### containers
 
