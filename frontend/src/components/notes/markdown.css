@@ -1,0 +1,122 @@
+/* MDXEditor applies its own palette to both roots. Keep StudyDesk's palette
+   in effect even when the editor's lazy stylesheet loads after this one. */
+.study-markdown-editor:is(.mdxeditor, .mdxeditor-popup-container) {
+    --basePageBg: var(--background);
+    --baseBase: var(--popover);
+    --baseBgSubtle: var(--muted);
+    --baseBg: var(--muted);
+    --baseBgHover: var(--accent);
+    --baseBgActive: var(--accent);
+    --baseLine: var(--border);
+    --baseBorder: var(--border);
+    --baseBorderHover: var(--ring);
+    --baseSolid: var(--muted-foreground);
+    --baseSolidHover: var(--foreground);
+    --baseText: var(--muted-foreground);
+    --baseTextContrast: var(--foreground);
+    --accentBase: var(--background);
+    --accentBgSubtle: var(--muted);
+    --accentBg: var(--accent);
+    --accentBgHover: var(--accent);
+    --accentBgActive: var(--accent);
+    --accentLine: var(--border);
+    --accentBorder: var(--border);
+    --accentBorderHover: var(--ring);
+    --accentSolid: var(--primary);
+    --accentSolidHover: var(--primary);
+    --accentText: var(--foreground);
+    --accentTextContrast: var(--foreground);
+    --error-color: var(--destructive);
+    color: var(--foreground);
+    font-family: inherit;
+    min-width: 0;
+}
+
+.mdxeditor.study-markdown-editor {
+    background-color: var(--basePageBg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+
+.study-markdown-editor .mdxeditor-toolbar {
+    position: static;
+    flex-wrap: wrap;
+    min-width: 0;
+    border-bottom: 1px solid var(--border);
+    border-radius: var(--radius) var(--radius) 0 0;
+}
+
+.study-markdown-editor .mdxeditor-root-contenteditable,
+.study-markdown-editor .mdxeditor-diff-source-wrapper .cm-editor {
+    min-height: 10rem;
+    min-width: 0;
+}
+
+.dark .study-markdown-editor .cm-gutters {
+    background: var(--muted);
+    color: var(--muted-foreground);
+    border-color: var(--border);
+}
+
+.dark .study-markdown-editor .cm-content {
+    caret-color: var(--foreground);
+}
+
+.dark .study-markdown-editor .cm-line span {
+    color: var(--foreground);
+}
+
+.study-markdown-editor .mdxeditor-diff-source-wrapper .cm-content {
+    color: var(--foreground);
+}
+
+.dark .study-markdown-editor :is(.cm-activeLine, .cm-activeLineGutter) {
+    background: var(--accent);
+}
+
+.dark .study-markdown-editor .cm-cursor {
+    border-left-color: var(--foreground);
+}
+
+.study-markdown-editor [class*="linkDialogPopoverContent"] {
+    max-width: min(24rem, calc(100vw - 3rem));
+}
+
+.study-markdown-editor .mdxeditor-diff-source-wrapper .cm-editor {
+    background: var(--background);
+    color: var(--foreground);
+}
+
+.study-markdown-editor .mdxeditor-diff-source-wrapper > [class*="markdownParseError"] {
+    display: none;
+}
+
+.note-markdown {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.note-markdown pre,
+.note-markdown .markdown-table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.study-markdown-editor .note-markdown table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.note-image,
+.note-markdown [data-editor-block-type="image"] img {
+    width: auto;
+    height: auto;
+    max-width: 100%;
+}
+
+.note-markdown [data-editor-block-type="image"],
+.note-markdown [data-editor-block-type="image"] > div {
+    min-width: 0;
+    max-width: 100%;
+}

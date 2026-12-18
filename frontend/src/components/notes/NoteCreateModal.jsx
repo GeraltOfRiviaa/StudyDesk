@@ -1,8 +1,10 @@
 import { useTranslation } from "react-i18next"
+import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { CreateNoteSchema } from "@/schemas";
 import { api } from "@/api/client";
+import { readApiError } from "@/api/errors";
 import { toast } from "@/lib/toast";
 
 import { NoteFields } from "@/components/notes/NoteFields";
@@ -19,6 +21,7 @@ import { useModalWork } from "@/hooks/useModalWork";
 export function NoteCreateModal({ onClose, initialTagIds = [] }) {
     const { t } = useTranslation()
     const { signal, write } = useModalWork();
+    const [imagePending, setImagePending] = useState(false);
     const form = useForm({
         resolver: zodResolver(CreateNoteSchema),
         defaultValues: {
@@ -29,6 +32,7 @@ export function NoteCreateModal({ onClose, initialTagIds = [] }) {
         },
     });
     async function onSubmit(data) {
+        if (imagePending) return;
         let created = false;
         const links = form.getValues("links") ?? [];
         try {
@@ -47,6 +51,13 @@ export function NoteCreateModal({ onClose, initialTagIds = [] }) {
             toast.add({ title: t("library:noteCreated"), type: "success" });
         } catch (error) {
             if (signal.aborted) return;
+            const payload = await readApiError(error);
+            if (signal.aborted) return;
+            if (payload?.code === "note_image_sync_interrupted") {
+                toast.add({ title: t("library:noteImageSyncPending"), description: t("library:retryNoteLinks"), type: "error" });
+                onClose?.();
+                return;
+            }
             console.error("Could not fully save note", error);
             toast.add({
                 title: created ? t("library:noteCreateLinkFailed") : t("library:noteCreateUnconfirmed"),
@@ -68,13 +79,13 @@ export function NoteCreateModal({ onClose, initialTagIds = [] }) {
                 footer={
                     <ItemModalFooter
                         submitLabel={t("shared:create")}
-                        submitDisabled={form.formState.isSubmitting}
+                        submitDisabled={form.formState.isSubmitting || imagePending}
                         actions={<Button type="button" size="sm" variant="outline" onClick={onClose}>{t("shared:cancel")}</Button>}
                     />
                 }
             >
                 <FieldGroup>
-                    <NoteFields control={form.control} prefix="create-note" />
+                    <NoteFields control={form.control} prefix="create-note" onImagePending={setImagePending} />
                     <ItemRelationsFields control={form.control} />
                 </FieldGroup>
             </ItemModalLayout>

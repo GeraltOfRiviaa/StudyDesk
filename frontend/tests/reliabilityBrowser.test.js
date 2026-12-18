@@ -8,11 +8,12 @@ import path from "node:path"
 import process from "node:process"
 import { after, test } from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
-import { createServer } from "vite"
+import { build, createServer, preview } from "vite"
 import { sameQuestions } from "../src/lib/questionBuilder.js"
 
 const executable = process.env.STUDYDESK_TEST_CHROME
 let dependencyCache
+let fixtureBuild
 
 after(async () => {
     if (!dependencyCache) return
@@ -150,10 +151,13 @@ function sessionBridge() {
             return `
                 import { useEffect } from "react"
                 import { useUser } from "@/context/AuthContext"
+                import { useTheme } from "@/context/ThemeContext"
                 import { api } from "@/api/client"
+                import i18n from "@/i18n/index.js"
                 export function SessionBridge() {
                     const { refreshUser, logout } = useUser()
-                    useEffect(() => { window.reliabilitySession = { refreshUser, logout, api } }, [refreshUser, logout])
+                    const { setTheme } = useTheme()
+                    useEffect(() => { window.reliabilitySession = { refreshUser, logout, api, i18n, setTheme } }, [refreshUser, logout, setTheme])
                     return null
                 }
             `
@@ -190,6 +194,186 @@ function openedInView(evaluate, dialog, title) {
             modal.querySelector(mode)?.getAttribute("aria-checked") === "true"
     }, dialog, title, itemViewSwitch), `${title} opens in View mode`)
 }
+
+test("Markdown editor round-trips existing formatting and inserts managed images in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
+    timeout: 180_000,
+}, async () => {
+    const fixture = makeFixture()
+    fixture.authStatus = 200
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=", "base64")
+    const asset = { id: id(3101), title: "Library image", mime_type: "image/png" }
+    const pdf = { id: id(3102), title: "PDF only", mime_type: "application/pdf" }
+    const missing = id(3103)
+    const original = [
+        "# Existing heading", "", "__Bold__ and *italic* with <u>underlined</u>, ~~struck~~ and `inline` text.",
+        "", "> Quote", "", "1. Ordered", "   - Nested", "", "- [x] Done", "", "---", "",
+        "| Left | Right |", "| --- | --- |", "| A | B |", "", "```python", "print('hello')", "```", "",
+        "[Safe link](https://example.test)", "", "![Missing][old]", "", `[old]: studydesk-file:${missing}`,
+        "", "![External](https://example.test/image.png)",
+    ].join("\n")
+    const note = { id: id(3100), type: "note", title: "Image notes", content: original,
+        tags: [], created_at: stamp, updated_at: stamp }
+    const saved = []
+    const uploaded = []
+    const filePages = []
+    fixture.libraryResponse = send => send({ items: [note], has_more: false })
+
+    function middleware(req, res, next) {
+        const url = new URL(req.url, "http://fixture")
+        const route = url.pathname.replace(/^\/fixture-api/, "")
+        function send(payload, status = 200, headers = {}) {
+            res.writeHead(status, { "Content-Type": "application/json", ...headers })
+            res.end(JSON.stringify(payload))
+        }
+        if (route === "/files/" && req.method === "GET") {
+            const cursor = url.searchParams.get("cursor")
+            filePages.push(cursor)
+            return cursor ? send([asset], 200, { "X-Has-More": "false" })
+                : send([pdf], 200, { "X-Has-More": "true", "X-Next-Cursor": "2" })
+        }
+        if (route === "/files/" && req.method === "POST") {
+            req.resume()
+            const image = { ...asset, id: id(3110 + uploaded.length) }
+            uploaded.push(image)
+            return send(image, 201)
+        }
+        if (route.startsWith("/files/") && route.endsWith("/preview")) {
+            if (route.includes(missing)) return send({}, 404)
+            res.writeHead(200, { "Content-Type": "image/png" })
+            return res.end(png)
+        }
+        if (route === `/notes/${note.id}`) {
+            if (req.method !== "PATCH") return send(note)
+            let body = ""
+            req.on("data", chunk => { body += chunk })
+            req.on("end", () => {
+                const patch = JSON.parse(body)
+                saved.push(patch)
+                send(Object.assign(note, patch))
+            })
+            return
+        }
+        if (route === `/links/note/${note.id}`) {
+            return send([asset, ...uploaded].filter(file => note.content.includes(file.id)).map(file => ({
+                link_id: file.id, item_id: file.id, item_type: "file", title: file.title, manual: false, automatic: true,
+            })))
+        }
+        return fixture.middleware(req, res, next)
+    }
+
+    await withReliabilityBrowser(middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const ui = dashboardActions(browser)
+        const editor = '#edit-note-content .mdxeditor-rich-text-editor [contenteditable="true"]'
+        await ui.viewport(360, 700)
+        await command("Page.navigate", { url: libraryUrl })
+        await ui.click(note.title, "button")
+        await openedInView(evaluate, ui.dialog, note.title)
+        await ui.text("Image unavailable: Missing")
+        assert.ok(await evaluate(dialog => {
+            const viewer = document.querySelector(`${dialog} .note-markdown`)
+            return ["h1", "strong", "em", "u", "del", "code", "pre", "blockquote", "ol ul", "hr", "table", "a", "input:checked:disabled"]
+                .every(selector => viewer.querySelector(selector))
+        }, ui.dialog))
+
+        const toggle = () => evaluate(selector => document.querySelector(selector).click(), itemViewSwitch)
+        await toggle()
+        await waitFor(() => evaluate(editor => !!document.querySelector(editor)?.querySelector("h1"), editor), "formatted draft")
+        const dialogWidth = (selector, width) => waitFor(() => evaluate((selector, width) => {
+            const dialog = document.querySelector(selector)
+            return dialog && Math.abs(dialog.getBoundingClientRect().width - width) < 1
+        }, selector, width), `dialog width ${width}px`)
+        await dialogWidth(ui.dialog, 328)
+        await ui.viewport(800, 700)
+        await dialogWidth(ui.dialog, 640)
+        await ui.viewport(1280, 800)
+        await dialogWidth(ui.dialog, 896)
+        await ui.viewport(360, 700)
+
+        for (const theme of ["light", "dark"]) {
+            await evaluate(theme => window.reliabilitySession.setTheme(theme), theme)
+            await waitFor(() => evaluate(theme => document.documentElement.classList.contains(theme), theme), `${theme} theme`)
+            const colors = await evaluate(editor => {
+                const probe = document.createElement("span")
+                probe.style.backgroundColor = "var(--muted)"
+                document.body.appendChild(probe)
+                const muted = getComputedStyle(probe).backgroundColor
+                probe.remove()
+                const popup = getComputedStyle(document.querySelector(".mdxeditor-popup-container"))
+                const text = getComputedStyle(document.querySelector(`${editor} p`)).color
+                const toolbar = getComputedStyle(document.querySelector(".mdxeditor-toolbar")).backgroundColor
+                const foreground = getComputedStyle(document.body).color
+                return { text, foreground, toolbar, muted,
+                    popupForeground: popup.getPropertyValue("--baseTextContrast"),
+                    themeForeground: popup.getPropertyValue("--foreground"),
+                }
+            }, editor)
+            assert.equal(colors.text, colors.foreground, `${theme} editor text`)
+            assert.equal(colors.toolbar, colors.muted, `${theme} toolbar background`)
+            assert.equal(colors.popupForeground, colors.themeForeground, `${theme} popup theme token`)
+        }
+        const buttons = ui.dialog + " button"
+        assert.ok(await evaluate(() => {
+            const toolbar = document.querySelector(".mdxeditor-toolbar")
+            return toolbar.scrollWidth <= toolbar.clientWidth + 1
+        }), "toolbar wraps without horizontal overflow")
+        await ui.click("Source mode", buttons)
+        await waitFor(() => evaluate(() => !!document.querySelector(".mdxeditor-source-editor .cm-content")), "source editor")
+        assert.ok(await evaluate(() => getComputedStyle(document.querySelector(".cm-content")).color ===
+            getComputedStyle(document.body).color), "dark Markdown source text")
+        await ui.click("Rich text", buttons)
+        await evaluate(() => { window.confirm = () => { throw new Error("Unchanged Markdown was dirty") } })
+        await toggle()
+        await openedInView(evaluate, ui.dialog, note.title)
+        await toggle()
+        await ui.viewport(800, 700)
+        await ui.click("Insert image", buttons)
+        await dialogWidth(`${ui.dialog}:has(input[type="file"])`, 640)
+        await ui.viewport(360, 700)
+        await ui.click("Load more files", buttons)
+        await ui.text("Library image")
+        assert.equal(await evaluate(() => [...document.querySelectorAll('button')].some(button => button.textContent.includes("PDF only"))), false)
+        await ui.click("Library image", buttons)
+        await waitFor(() => evaluate(editor => [...document.querySelectorAll(`${editor} img`)].some(img => img.naturalWidth === 1), editor), "picker image preview")
+        await evaluate((editor, bytes) => {
+            const area = document.querySelector(editor)
+            area.focus()
+            const clipboardData = new DataTransfer()
+            clipboardData.items.add(new File([Uint8Array.from(bytes)], "Pasted.png", { type: "image/png" }))
+            area.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }))
+        }, editor, Array.from(png))
+        await waitFor(() => evaluate(editor => [...document.querySelectorAll(`${editor} img`)].some(img => img.alt === "Pasted.png" && img.naturalWidth === 1), editor), "pasted image preview")
+        await evaluate((editor, bytes) => {
+            const area = document.querySelector(editor)
+            const { x, y } = area.getBoundingClientRect()
+            const dataTransfer = new DataTransfer()
+            dataTransfer.items.add(new File([Uint8Array.from(bytes)], "Dropped.png", { type: "image/png" }))
+            area.dispatchEvent(new DragEvent("drop", { dataTransfer, clientX: x + 8, clientY: y + 8, bubbles: true, cancelable: true }))
+        }, editor, Array.from(png))
+        await waitFor(() => evaluate(editor => [...document.querySelectorAll(`${editor} img`)].some(img => img.alt === "Dropped.png" && img.naturalWidth === 1), editor), "dropped image preview")
+        await ui.click("Insert image", buttons)
+        await waitFor(() => evaluate(bytes => {
+            const upload = document.querySelector('[data-slot="dialog-content"] input[type="file"]')
+            if (!upload) return false
+            const files = new DataTransfer()
+            files.items.add(new File([Uint8Array.from(bytes)], "Dialog.png", { type: "image/png" }))
+            upload.files = files.files
+            upload.dispatchEvent(new Event("change", { bubbles: true }))
+            return true
+        }, Array.from(png)), "picker upload control")
+        await waitFor(() => evaluate(editor => [...document.querySelectorAll(`${editor} img`)].some(img => img.alt === "Dialog.png" && img.naturalWidth === 1), editor), "uploaded image preview")
+        assert.equal(saved.length, 0)
+        assert.deepEqual(filePages.slice(0, 2), [null, "2"])
+        assert.equal(uploaded.length, 3)
+        await ui.click("Save changes", buttons)
+        await waitFor(() => saved.length === 1, "Markdown save")
+        for (const id of [missing, asset.id, ...uploaded.map(file => file.id)]) assert.ok(saved[0].content.includes(`studydesk-file:${id}`))
+        assert.match(saved[0].content, /<u>underlined<\/u>/)
+        assert.doesNotMatch(saved[0].content, /blob:|data:image/)
+        assert.equal(await evaluate(() => performance.getEntriesByType("resource").some(entry => entry.name.startsWith("https://example.test/"))), false)
+    })
+})
 
 async function openChrome(profile) {
     const child = spawn(executable, [
@@ -253,31 +437,36 @@ async function withReliabilityBrowser(middleware, run, browserLanguage = "en-US"
     const profile = await mkdtemp(path.join(os.tmpdir(), "studydesk-reliability-chrome-"))
     // Reuse Vite dependencies across disposable profiles in this test process.
     dependencyCache ??= mkdtemp(path.join(os.tmpdir(), "studydesk-browser-cache-"))
-    const server = await createServer({
+    const define = { "import.meta.env.VITE_API_URL": JSON.stringify("/fixture-api") }
+    const useBuild = process.env.STUDYDESK_TEST_BUILD === "1"
+    const script = `Object.defineProperty(navigator, "language", { get: () => ${JSON.stringify(browserLanguage)} });
+        addEventListener("error", event => { window.fixturePageError = event.message });`
+    const server = useBuild ? await startBuiltFixture(define, middleware, script) : await createServer({
         cacheDir: await dependencyCache,
-        define: { "import.meta.env.VITE_API_URL": JSON.stringify("/fixture-api") },
+        define,
         plugins: [sessionBridge(), {
             name: "reliability-fixture-api",
             configureServer(vite) { vite.middlewares.use(middleware) },
             transformIndexHtml() {
                 // Keep fixture text assertions independent of the host browser locale.
-                return [{ tag: "script", injectTo: "head-prepend", children:
-                    `Object.defineProperty(navigator, "language", { get: () => ${JSON.stringify(browserLanguage)} })
-                    addEventListener("error", event => { window.fixturePageError = event.message })`,
-                }]
+                return [{ tag: "script", injectTo: "head-prepend", children: script }]
             },
         }],
         server: { host: "127.0.0.1", port: 0, ws: false, watch: null },
     })
     let browser
     try {
-        await server.listen()
+        if (!useBuild) await server.listen()
         browser = await openChrome(profile)
         const libraryUrl = "http://127.0.0.1:" + server.httpServer.address().port + "/library"
         await run(browser, libraryUrl)
     } catch (error) {
         const detail = await browser?.evaluate(() => window.fixturePageError).catch(() => undefined)
         if (detail) throw new Error(`${error.message}. Browser error: ${detail}`, { cause: error })
+        if (useBuild) {
+            const visible = await browser?.evaluate(() => (document.querySelector('[data-slot="dialog-content"]') ?? document.body).innerText.slice(0, 400)).catch(() => undefined)
+            if (visible) throw new Error(`${error.message}. Fixture text: ${visible}`, { cause: error })
+        }
         throw error
     } finally {
         await browser?.close()
@@ -288,6 +477,28 @@ async function withReliabilityBrowser(middleware, run, browserLanguage = "en-US"
             await rm(resolved, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }).catch(() => {})
         }
     }
+}
+
+async function startBuiltFixture(define, middleware, script) {
+    // Building once avoids a cold dependency scan for each browser fixture and tests lazy chunks.
+    const outDir = path.join(await dependencyCache, "fixture-dist")
+    fixtureBuild ??= build({ define, plugins: [sessionBridge()], build: { outDir, emptyOutDir: false, reportCompressedSize: false }, logLevel: "warn" })
+    await fixtureBuild
+    const shell = (await readFile(path.join(outDir, "index.html"), "utf8")).replace("<head>", `<head><script>${script}</script>`)
+    return preview({
+        build: { outDir }, preview: { host: "127.0.0.1", port: 0 },
+        plugins: [{
+            name: "reliability-fixture-preview",
+            configurePreviewServer(server) {
+                server.middlewares.use(middleware)
+                server.middlewares.use((req, res, next) => {
+                    if (!req.headers.accept?.includes("text/html")) return next()
+                    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
+                    res.end(shell)
+                })
+            },
+        }],
+    })
 }
 
 test("Language controls preserve an unfinished sign-in and persist across auth routes in Chrome", {
@@ -1645,7 +1856,7 @@ test("Dashboard creation wizard validates choices and keeps immediate adds acros
         await ui.text("Choose an item type")
         assert.deepEqual(await cards("Item type"), [["Event", "false"], ["Note", "false"], ["File", "false"], ["Quiz", "false"]])
         const changeLanguage = language => evaluate(async language => {
-            const { default: i18n } = await import("/src/i18n/index.js")
+            const { i18n } = window.reliabilitySession
             await i18n.changeLanguage(language)
         }, language)
         await changeLanguage("cs")
@@ -2348,12 +2559,12 @@ test("Dashboard catalogs reuse safe filter drafts and refresh catalogs, tables a
             ui.dialog), "preselected creation tag")
         await waitFor(() => evaluate(() => {
             const title = document.querySelector("#create-note-title")
-            const content = document.querySelector("#create-note-content")
+            const content = document.querySelector('#create-note-content [contenteditable="true"]')
             if (!title || !content) return false
-            for (const [field, value] of [[title, "Created from catalog"], [content, "Fixture content"]]) {
-                Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, value)
-                field.dispatchEvent(new Event("input", { bubbles: true }))
-            }
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(title, "Created from catalog")
+            title.dispatchEvent(new Event("input", { bubbles: true }))
+            content.focus()
+            document.execCommand("insertText", false, "Fixture content")
             return true
         }), "fill the shared note modal")
         await ui.click("Create", ui.dialog + " button")
@@ -2361,6 +2572,7 @@ test("Dashboard catalogs reuse safe filter drafts and refresh catalogs, tables a
         await listed(second, "Created from catalog")
         await listed(table, "Created from catalog")
         assert.deepEqual(creation.tags, [id(2)])
+        assert.equal(creation.content, "Fixture content")
         assert.ok(reads.some(read => read.collections === "notes" && !read.include_description))
         await waitFor(() => evaluate(() => {
             const link = document.querySelector('a[href="/library"]')
@@ -2426,8 +2638,8 @@ test("Dashboard table reuses bulk actions and refreshes the other table and Libr
         await ui.click("Unlink tags", ui.dialog + " button")
         await waitFor(() => evaluate(observer =>
             !document.querySelector(observer + " [data-table-rows]").textContent.includes("Late tag"), observer), "other table tag removed")
-        await action("Remove links")
-        await ui.click("Remove links", ui.dialog + " button")
+        await action("Remove manual links")
+        await ui.click("Remove manual links", ui.dialog + " button")
         await action("Delete")
         await ui.click("Delete", ui.dialog + " button")
         await ui.text("1 of 2 targets completed")
@@ -2796,7 +3008,7 @@ test("Dashboard single picker searches, pages, replaces and clears items in Chro
     const { fixture, snapshot, writes } = editableDashboardFixture([tile])
     const old = { id: id(655), type: "note", title: "Original item", tags: [], content: "Original content" }
     const replacement = { id: id(656), type: "note", title: "Replacement item", tags: [],
-        content: "Replacement note body", description: "Existing note description" }
+        content: "Replacement note body", description: "**Existing note description**" }
     let releaseOriginal, deleted = false, failSearch = true
     const pickerReads = []
     fixture.libraryResponse = (send, url) => {
@@ -2899,6 +3111,8 @@ test("Dashboard single picker searches, pages, replaces and clears items in Chro
         await pick(replacement)
         await ui.click("Save", buttons)
         await ui.text("Existing note description")
+        assert.equal(await evaluate(selector => document.querySelector(selector + " strong")?.textContent,
+            selector), "Existing note description")
         releaseOriginal()
         // Change the server data while the shortcut still has an older cached detail.
         replacement.content = "Fresh replacement body"
@@ -2915,8 +3129,8 @@ test("Dashboard single picker searches, pages, replaces and clears items in Chro
             toggle.click()
             return true
         }), "switch to note editing")
-        await waitFor(() => evaluate(() =>
-            document.querySelector('[role=dialog] textarea')?.value === "Fresh replacement body"), "fresh editor draft")
+        await waitFor(() => evaluate(() => document.querySelector(
+            '#edit-note-content .mdxeditor-rich-text-editor [contenteditable="true"]')?.textContent === "Fresh replacement body"), "fresh editor draft")
         await ui.click("Delete", ui.dialog + " button")
         await waitFor(() => deleted, "existing note deletion endpoint")
         await waitFor(() => evaluate(selector => !!document.querySelector(selector + ' [data-single-state="empty"]'),
@@ -4346,7 +4560,7 @@ test("test taking preserves answers and makes abandonment win over the countdown
             await click('button[aria-label="Open quiz Test quiz"]')
             await dialog("Test quiz")
             if (savedAttempts.size) {
-                const formatted = await evaluate(() => new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(66.67) + "%")
+                const formatted = await evaluate(() => new Intl.NumberFormat(document.documentElement.lang, { maximumFractionDigits: 2 }).format(66.67) + "%")
                 await waitFor(() => evaluate(formatted =>
                     [...document.querySelectorAll('[role="dialog"] dl dd')].filter(value => value.textContent === formatted).length === 2,
                 formatted), "modal statistics refreshed after completing a test")
@@ -5144,7 +5358,7 @@ test("Forms Library and metadata modals reconcile writes in Chrome", {
 
 test("Note and File update modals view saved items and confirm discarded changes in Chrome", {
     skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
-    timeout: 65_000,
+    timeout: 120_000,
 }, async () => {
     const fixture = makeFixture()
     fixture.authStatus = 200
@@ -5168,7 +5382,7 @@ test("Note and File update modals view saved items and confirm discarded changes
     pdfContent += `xref\n0 4\n0000000000 65535 f \n${offsets.join("")}trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n${pdfContent.length}\n%%EOF\n`
     const pdf = { ...image, id: id(1101), title: "PDF fixture", filename: "fixture.pdf", mime_type: "application/pdf", size: pdfContent.length, tags: [] }
     const noteTag = fixture.tags[2]
-    const note = { id: id(1102), type: "note", title: "Linked reference", content: "**Saved note**",
+    const note = { id: id(1102), type: "note", title: "Linked reference", content: "__Saved note__\n\n+ Existing item",
         tags: [noteTag.id], created_at: stamp, updated_at: stamp }
     const pathFor = item => "/" + (item.type === "file" ? "files" : "notes") + "/" + item.id
     const linksFor = item => "/links/" + item.type + "/" + item.id
@@ -5374,7 +5588,7 @@ test("Note and File update modals view saved items and confirm discarded changes
         assert.ok(await assertReadOnly())
         await waitFor(() => evaluate((dialog, tag) => document.querySelector(`${dialog} [data-slot="dialog-header"]`)
             ?.textContent.includes(tag), dialog, noteTag.name), "saved Note tag in the header")
-        assert.equal(await evaluate(dialog => document.querySelector(dialog + " strong")?.textContent, dialog), "Saved note")
+        await waitFor(() => evaluate(dialog => document.querySelector(dialog + " strong")?.textContent === "Saved note", dialog), "saved Markdown viewer")
         await toggle()
         await titleValue(note.title)
         assert.deepEqual(await evaluate(dialog => [...document.querySelectorAll(dialog + ' [data-slot=dialog-footer] button')]
@@ -5383,6 +5597,15 @@ test("Note and File update modals view saved items and confirm discarded changes
             window.confirmations = []
             window.allowDiscard = false
         })
+        const editor = '#edit-note-content .mdxeditor-rich-text-editor [contenteditable="true"]'
+        await waitFor(() => evaluate(editor => !!document.querySelector(editor)?.querySelector("strong"), editor), "formatted note editor")
+        await ui.click("Source mode", buttons)
+        await waitFor(() => evaluate(() => !!document.querySelector(".mdxeditor-source-editor .cm-content")), "Markdown source editor")
+        await ui.click("Rich text", buttons)
+        await toggle()
+        await view(true)
+        assert.deepEqual(await evaluate(() => window.confirmations), [])
+        await toggle()
         await fill(titleInput, "Unsaved note title")
         await toggle()
         await ui.click("Close", buttons)
@@ -5403,13 +5626,25 @@ test("Note and File update modals view saved items and confirm discarded changes
         await toggle()
         await titleValue(note.title)
         assert.equal(await evaluate((dialog, title) => !!document.querySelector(dialog + ' [aria-label="Remove ' + title + '"]'), dialog, image.title), false)
-        await fill(dialog + ' textarea[name="content"]', "**Updated note**")
+        assert.equal(patches.find(patch => Object.hasOwn(patch, "content"))?.content, "__Saved note__\n\n+ Existing item")
+        await ui.click("Source mode", buttons)
+        await waitFor(() => evaluate(() => {
+            const content = document.querySelector(".mdxeditor-source-editor .cm-content")
+            if (!content) return false
+            content.focus()
+            return true
+        }), "focus Markdown source editor")
+        await command("Input.dispatchKeyEvent", { type: "keyDown", key: "a", code: "KeyA", modifiers: 2, windowsVirtualKeyCode: 65 })
+        await command("Input.dispatchKeyEvent", { type: "keyUp", key: "a", code: "KeyA", modifiers: 2, windowsVirtualKeyCode: 65 })
+        await command("Input.insertText", { text: "**Updated note**" })
+        await ui.click("Rich text", buttons)
+        await waitFor(() => evaluate(editor => document.querySelector(editor + " strong")?.textContent === "Updated note", editor), "source imported into rich text")
         await ui.click("Save changes", buttons)
         await closed()
         await ui.click(note.title, "button")
         await opened(note.title)
         await view(true)
-        assert.equal(await evaluate(dialog => document.querySelector(dialog + " strong")?.textContent, dialog), "Updated note")
+        await waitFor(() => evaluate(dialog => document.querySelector(dialog + " strong")?.textContent === "Updated note", dialog), "updated Markdown viewer")
         await toggle()
         await fill(titleInput, "Discarded note title")
         await ui.click("Close", buttons)
@@ -5947,7 +6182,7 @@ test("Event editor saves the series and preserves the draft across exclusions an
         await click(`${dialog} [aria-label="Choose start date"]`)
         const dateField = `${dialog} input[name="date"]`
         const changeLanguage = language => evaluate(async language => {
-            const { default: i18n } = await import("/src/i18n/index.js")
+            const { i18n } = window.reliabilitySession
             await i18n.changeLanguage(language)
         }, language)
         await changeLanguage("cs")

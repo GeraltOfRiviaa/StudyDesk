@@ -48,6 +48,15 @@ test("Czech item and tag counts use the correct grammatical forms", () => {
     assert.equal(t("library:confirmDeleteTags", { count: 8 }), "Trvale smazat 8 vybraných štítků?")
 })
 
+test("MDXEditor keys resolve in both languages and interpolate toolbar parameters", () => {
+    const english = i18n.getFixedT("en", "library")
+    const czech = i18n.getFixedT("cs", "library")
+    assert.equal(english("markdownEditor.toolbar.blockTypes.heading", { level: 2 }), "Heading 2")
+    assert.equal(czech("markdownEditor.toolbar.blockTypes.heading", { level: 2 }), "Nadpis 2")
+    assert.equal(czech("markdownEditor.toolbar.source"), "Zdrojový režim")
+    assert.equal(czech("markdownEditor.createLink.urlPlaceholder"), "Vložte adresu URL")
+})
+
 test("first visit detects the browser locale and an explicit choice takes priority", () => {
     assert.equal(detectLanguage(undefined, "cs-CZ"), "cs")
     assert.equal(detectLanguage(undefined, "en-GB"), "en")

@@ -3,6 +3,7 @@ import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { UpdateNoteSchema } from "@/schemas";
 import { api } from "@/api/client";
+import { readApiError } from "@/api/errors";
 import { toast } from "@/lib/toast";
 import { NoteFields } from "@/components/notes/NoteFields";
 import { ItemModalLayout } from "@/components/items/shared/ItemModalLayout";
@@ -11,14 +12,15 @@ import { ItemModalFooter } from "@/components/items/shared/ItemModalFooter";
 import { ItemRelationsFields } from "@/components/items/shared/ItemRelationsFields";
 import { ItemViewModeSwitch } from "@/components/items/shared/ItemViewModeSwitch";
 import { FieldGroup } from "@/components/ui/field";
-import Markdown from "react-markdown";
-import { useState, useEffect, useRef } from "react";
+import { lazy, Suspense, useState, useEffect, useRef } from "react";
 import { useItemModal } from "@/context/ItemsModalContext";
 import { useItemViewMode } from "@/hooks/useItemViewMode";
 import { useModalWork } from "@/hooks/useModalWork";
 import { getItemLinks, syncItemLinks } from "@/api/linkApi";
 import { deleteWithToast } from "@/utils/deleteWithToast";
 import { useTagLookup } from "@/hooks/useTagLookup";
+
+const MarkdownViewer = lazy(() => import("@/components/notes/MarkdownViewer"));
 
 // UPDATE NOTE FORM
 export function UpdateNote({
@@ -31,6 +33,7 @@ export function UpdateNote({
     const [linksError, setLinksError] = useState(null);
     const [linkAttempt, setLinkAttempt] = useState(0);
     const [deleting, setDeleting] = useState(false);
+    const [imagePending, setImagePending] = useState(false);
     const linksMayHaveChanged = useRef(false);
     const allowNavigation = useRef(false);
     const { registerNavigationGuard } = useItemModal();
@@ -96,7 +99,7 @@ export function UpdateNote({
     }
 
     async function onSubmit(data) {
-        if (viewMode || deleting || linksLoading || linksError) return;
+        if (viewMode || deleting || imagePending || linksLoading || linksError) return;
 
         let updatedNote;
         const links = form.getValues("links") ?? [];
@@ -112,6 +115,17 @@ export function UpdateNote({
             });
         } catch (error) {
             if (signal.aborted) return;
+            const payload = await readApiError(error);
+            if (signal.aborted) return;
+            if (payload?.code === "note_image_sync_interrupted") {
+                linksMayHaveChanged.current = true;
+                // Refresh the saved baseline without throwing away the manual link draft.
+                const saved = await api(`/notes/${note.id}`, { signal }).catch(() => null);
+                if (signal.aborted) return;
+                if (saved) onUpdated?.(saved);
+                toast.add({ title: t("library:noteImageSyncPending"), description: t("library:retrySaveLinks"), type: "error" });
+                return;
+            }
             console.error("Could not fully update note", error);
             if (updatedNote) {
                 linksMayHaveChanged.current = true;
@@ -163,7 +177,7 @@ export function UpdateNote({
                         viewMode={viewMode}
                         className="flex-row justify-center sm:justify-center"
                         submitLabel={t("library:saveChanges")}
-                        submitDisabled={working || linksLoading || !!linksError}
+                        submitDisabled={working || imagePending || linksLoading || !!linksError}
                         onDelete={handleDelete}
                         deleteDisabled={working}
                     />
@@ -171,14 +185,14 @@ export function UpdateNote({
             >
                 {viewMode ? (
                     <>
-                        <div className="prose prose-sm max-w-none dark:prose-invert">
-                            <Markdown>{note.content}</Markdown>
-                        </div>
+                        <Suspense fallback={<p role="status">{t("shared:loading")}</p>}>
+                            <MarkdownViewer content={note.content} />
+                        </Suspense>
                         {linkStatus}
                     </>
                 ) : (
                     linkStatus || <FieldGroup>
-                        <NoteFields control={form.control} prefix="edit-note" />
+                        <NoteFields control={form.control} prefix="edit-note" onImagePending={setImagePending} />
                         <ItemRelationsFields control={form.control} sourceType="note" sourceId={note.id} />
                     </FieldGroup>
                 )}

@@ -426,7 +426,11 @@ class AuthenticationTests(unittest.TestCase):
             count_documents=AsyncMock(return_value=1),
             delete_many=AsyncMock(return_value=deleted),
         )
-        link_store = SimpleNamespace(insert_one=AsyncMock(return_value=inserted), delete_one=AsyncMock(return_value=deleted))
+        link_store = SimpleNamespace(
+            insert_one=AsyncMock(return_value=inserted),
+            update_one=AsyncMock(return_value=SimpleNamespace(modified_count=0)),
+            delete_one=AsyncMock(return_value=deleted),
+        )
         with ExitStack() as stack, self.client(headers={"Origin": ORIGIN}) as (_, client):
             stack.enter_context(patch.object(notes, "notes_collection", note_store))
             stack.enter_context(patch.object(notes, "delete_item", AsyncMock(return_value=1)))

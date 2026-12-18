@@ -20,6 +20,7 @@ Start with the [project README](../README.md) for the feature overview and quick
 - [Dashboard](features/dashboard.md) — Container compatibility, layout editing, settings, and persistence.
 - [Library](features/library.md) — Search, tag filters, pagination, links, and bulk actions.
 - [Notes](features/notes.md) — Markdown content, ownership, editing, and link writes.
+- [Markdown editor](features/markdown-editor.md) — Rich editing, image uploads and previews, and automatic references.
 - [Files](features/files.md) — Uploads, preview, downloads, quotas, and recovery.
 - [Quizzes](features/forms.md) — Question editing, attempts, scoring, and result history.
 - [Events](features/events.md) — Event editor, recurrence, exclusions, calendar, and reminders.

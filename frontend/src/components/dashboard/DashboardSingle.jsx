@@ -1,6 +1,6 @@
 import { formatDate } from "@/i18n/regional"
 import { useTranslation } from "react-i18next"
-import { useCallback, useId, useState } from "react"
+import { lazy, Suspense, useCallback, useId, useState } from "react"
 import { RotateCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -10,13 +10,17 @@ import { fileFormat, formatFileSize } from "@/lib/fileSelection"
 import { formatResultScore } from "@/lib/formResults"
 import { ITEM_TYPES } from "@/lib/itemTypes"
 import { getContrastColor } from "@/utils/colors"
+const MarkdownViewer = lazy(() => import("@/components/notes/MarkdownViewer"))
 
 const graphemes = new Intl.Segmenter()
 
 function SingleSummary({ type, detail, summary, occurrenceExpired, id }) {
     const { t } = useTranslation()
     let content
-    if (type === "note") content = typeof detail.description === "string" && detail.description.trim()
+    if (type === "note" && typeof detail.description === "string") {
+        // The shortcut remains a single button, so its summary uses inline formatting only.
+        content = <Suspense fallback={null}><MarkdownViewer content={detail.description.trim()} inline /></Suspense>
+    }
     if (type === "file") content = `${fileFormat(detail.mime_type)} · ${formatFileSize(detail.size)}`
     if (type === "form") {
         content = summary.isError ? t("dashboard:loadResultFailed") :
