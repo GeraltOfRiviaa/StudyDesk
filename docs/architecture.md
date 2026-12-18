@@ -17,6 +17,8 @@ Notes, Files, Events, and Quizzes open in **View** from the Library, Dashboard, 
 
 Turn off **View** to edit fields, tags, and links or use **Save changes** and **Delete**. Use the header **X** to close in either mode. Closing or switching back to View prompts before discarding unsaved edits. Creation and confirmation dialogs still offer **Cancel**. [Item modal checkpoint log](progress/item-view-modes.md#cp4--final-frontend-verification)
 
+Shared dialogs use 16 px side margins on phones, 80% of the viewport width from 640 px, and 70% from 1024 px. The dedicated image viewer uses the full viewport. [Shared dialog](../frontend/src/components/ui/dialog.jsx) · [Item modal renderer](../frontend/src/components/items/ItemsModalRenderer.jsx)
+
 A protected API response with HTTP `401` triggers a shared session check. Confirmed expiration clears private state and redirects to Login. A temporary check failure offers Retry when the account is unknown and preserves the current view for a verified account. The server authorizes requests independently. Session teardown applies to the tab that observes it. [Auth provider](../frontend/src/providers/AuthProvider.jsx) · [Item modal provider](../frontend/src/providers/ItemModalProvider.jsx)
 
 ## Data integrity and retries
