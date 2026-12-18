@@ -375,6 +375,98 @@ test("Markdown editor round-trips existing formatting and inserts managed images
     })
 })
 
+test("Long notes keep the toolbar in view and editable table controls aligned in Chrome", {
+    skip: executable ? false : "Set STUDYDESK_TEST_CHROME to a Chromium executable",
+    timeout: 120_000,
+}, async () => {
+    const fixture = makeFixture()
+    fixture.authStatus = 200
+    const columns = Array.from({ length: 12 }, (_, index) => `Column ${index + 1}`)
+    const tableRow = cells => `| ${cells.join(" | ")} |`
+    const note = {
+        id: id(3120), type: "note", title: "Long layout note", tags: [], created_at: stamp, updated_at: stamp,
+        content: [
+            "# Scroll example", "", "| Short header | Notes |", "| --- | --- |",
+            "| First entry | This long cell wraps onto several lines on a phone. It makes the row taller than the rows on either side. |",
+            "| Second entry | Short cell |", "",
+            tableRow(columns), tableRow(columns.map(() => "---")), tableRow(columns.map(() => "A cell")), "",
+            ...Array.from({ length: 35 }, (_, index) => `Paragraph ${index + 1} of the long note.\n`),
+        ].join("\n"),
+    }
+    fixture.libraryResponse = send => send({ items: [note], has_more: false })
+    fixture.shortcutResponse = (send, route) => {
+        if (route !== `/notes/${note.id}`) return false
+        send(note)
+        return true
+    }
+
+    await withReliabilityBrowser(fixture.middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const ui = dashboardActions(browser)
+        const editor = '#edit-note-content .mdxeditor-rich-text-editor [contenteditable="true"]'
+        await ui.viewport(390, 650)
+        await command("Page.navigate", { url: libraryUrl })
+        await ui.click(note.title, "button")
+        await openedInView(evaluate, ui.dialog, note.title)
+        await evaluate(selector => document.querySelector(selector).click(), itemViewSwitch)
+        await waitFor(() => evaluate(editor => document.querySelectorAll(`${editor} table`).length === 2, editor), "editable tables")
+
+        function scrollPositions() {
+            const toolbar = document.querySelector(".mdxeditor-toolbar")
+            const pane = toolbar.closest(".overflow-y-auto")
+            const dialog = pane.closest('[data-slot="dialog-content"]')
+            const top = node => node.getBoundingClientRect().top
+            return {
+                toolbar: top(toolbar), pane: top(pane), scrollTop: pane.scrollTop,
+                header: top(dialog.querySelector('[data-slot="dialog-header"]')),
+                footer: top(dialog.querySelector('[data-slot="dialog-footer"]')),
+            }
+        }
+
+        const before = await evaluate(scrollPositions)
+        await evaluate(() => { document.querySelector(".mdxeditor-toolbar").closest(".overflow-y-auto").scrollTop = 500 })
+        const after = await evaluate(scrollPositions)
+        assert.ok(after.scrollTop >= 500, "scrolled within the long note")
+        assert.ok(Math.abs(after.toolbar - after.pane) < 1, "toolbar stays at the top of the scroll pane")
+        assert.ok(Math.abs(after.header - before.header) < 1, "modal header stays in place")
+        assert.ok(Math.abs(after.footer - before.footer) < 1, "modal footer stays in place")
+        assert.ok(after.toolbar > after.header && after.toolbar < after.footer)
+
+        const geometry = await evaluate(editor => {
+            const [table, wideTable] = document.querySelectorAll(`${editor} table`)
+            const menus = Array.from(table.querySelectorAll('tbody button[title="Row menu"]'), button => {
+                const menu = button.getBoundingClientRect()
+                const row = button.closest("tr").getBoundingClientRect()
+                return { x: menu.left + menu.width / 2, yOffset: menu.top + menu.height / 2 - (row.top + row.height / 2) }
+            })
+            const columnCell = table.querySelector("tbody th[rowspan]")
+            const rowCell = table.querySelector("tfoot th[colspan]")
+            const column = columnCell.querySelector("button").getBoundingClientRect()
+            const row = rowCell.querySelector("button").getBoundingClientRect()
+            return {
+                menus,
+                // Compare the hit areas to the space inside the collapsed table borders.
+                columnHeightGap: columnCell.clientHeight - column.height,
+                rowWidthGap: rowCell.clientWidth - row.width,
+                wideTableOverflows: wideTable.parentElement.scrollWidth > wideTable.parentElement.clientWidth,
+                dialogOverflows: table.closest('[data-slot="dialog-content"]').scrollWidth >
+                    table.closest('[data-slot="dialog-content"]').clientWidth + 1,
+            }
+        }, editor)
+        assert.equal(geometry.menus.length, 3)
+        assert.ok(geometry.menus.every(menu => Math.abs(menu.x - geometry.menus[0].x) < 1), "row menus share the same horizontal center")
+        assert.ok(geometry.menus.every(menu => Math.abs(menu.yOffset) < 1), "row menus are centered in their own rows")
+        assert.ok(Math.abs(geometry.columnHeightGap) < 1, "add-column control fills the row-spanning cell")
+        assert.ok(Math.abs(geometry.rowWidthGap) < 1, "add-row control fills the column-spanning cell")
+        assert.ok(geometry.wideTableOverflows && !geometry.dialogOverflows, "wide tables scroll inside the editor")
+
+        await evaluate(editor => document.querySelector(`${editor} table tbody th[rowspan] button`).click(), editor)
+        await waitFor(() => evaluate(editor => document.querySelector(`${editor} table colgroup`).children.length === 5, editor), "column added")
+        await evaluate(editor => document.querySelector(`${editor} table tfoot th[colspan] button`).click(), editor)
+        await waitFor(() => evaluate(editor => document.querySelector(`${editor} table tbody`).rows.length === 4, editor), "row added")
+    })
+})
+
 async function openChrome(profile) {
     const child = spawn(executable, [
         "--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1",

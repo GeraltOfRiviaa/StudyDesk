@@ -39,7 +39,8 @@
 }
 
 .study-markdown-editor .mdxeditor-toolbar {
-    position: static;
+    position: sticky;
+    inset-block-start: 0;
     flex-wrap: wrap;
     min-width: 0;
     border-bottom: 1px solid var(--border);
@@ -102,10 +103,34 @@
     overflow-x: auto;
 }
 
-.study-markdown-editor .note-markdown table {
-    display: block;
+/* Scroll the Lexical wrapper so the table can lay out its rows and columns natively. */
+.study-markdown-editor .note-markdown [data-lexical-decorator]:has(> table) {
     max-width: 100%;
     overflow-x: auto;
+}
+
+.study-markdown-editor .note-markdown [data-lexical-decorator] > table {
+    min-width: min-content;
+}
+
+/* Prose gives header and body cells different padding. Center every row menu in the same lane. */
+.study-markdown-editor .note-markdown table > tbody > tr > [data-tool-cell]:first-child {
+    padding: 0;
+    vertical-align: middle;
+}
+
+.study-markdown-editor .note-markdown table > tbody > tr > [data-tool-cell][rowspan] {
+    position: relative;
+    padding: 0;
+}
+
+/* The add-column cell spans the body. Stretch the hit area to the entire cell. */
+.study-markdown-editor .note-markdown table > tbody > tr > [data-tool-cell][rowspan] > button {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    width: 100%;
+    height: 100%;
 }
 
 .note-image,
