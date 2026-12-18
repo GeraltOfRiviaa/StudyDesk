@@ -1,8 +1,10 @@
 from bson import ObjectId
 from fastapi import APIRouter, Depends, Query, Response
 from core.collections import ITEM_COLLECTIONS
+from core.async_work import finish_on_cancel
 from core.items import delete_item, delete_items, get_item, prepare_item_create, prepare_item_update
 from core.notes import to_note
+from core.note_image_links import PENDING_IMAGE_LINKS, embedded_file_ids, finish_note_image_sync
 from core.pagination import HAS_MORE_HEADER, NEXT_CURSOR_HEADER
 from models.note import NoteCreate, NoteCreated, NoteUpdate, NoteListItem, NotePublic
 from models.users import UserPublic
@@ -28,8 +30,16 @@ notes_collection = db[ITEM_COLLECTIONS[TypesEnum.note]]
 async def create_note(note: NoteCreate, user: UserPublic = Depends(get_account_writer)):
     doc = await prepare_item_create(user.id, note.title, note.tags)
     doc["content"] = note.content
-    result = await notes_collection.insert_one(doc)
-    return {"inserted_id": str(result.inserted_id)}
+    if embedded_file_ids(note.content):
+        doc[PENDING_IMAGE_LINKS] = ObjectId()
+
+    async def save():
+        result = await notes_collection.insert_one(doc)
+        if PENDING_IMAGE_LINKS in doc:
+            await finish_note_image_sync(db, {**doc, "_id": result.inserted_id})
+        return {"inserted_id": str(result.inserted_id)}
+
+    return await finish_on_cancel(save())
 
 
 ########################################################
@@ -97,16 +107,24 @@ async def filtered_list_notes(
 @router.patch(path='/{note_id}', status_code=200, response_model=NotePublic)
 async def update_note(note_id: PyObjectId, data: NoteUpdate, user: UserPublic = Depends(get_account_writer)):
     changes = await prepare_item_update(user.id, data)
-    # Match the owner and return the updated Note in the same database operation.
-    result = await notes_collection.find_one_and_update(
-        {"_id": ObjectId(note_id), "user_id": ObjectId(user.id)},
-        {"$set": changes},
-        return_document=ReturnDocument.AFTER,
-    )
+    if "content" in changes:
+        # Replace the marker, even when the new content removes the last image.
+        changes[PENDING_IMAGE_LINKS] = ObjectId()
 
-    if result is None:
-        raise ApiError(status_code=404, detail="Note not found", code="note_not_found")
-    return to_note(result)
+    async def save():
+        # Match the owner and return the updated Note in the same database operation.
+        result = await notes_collection.find_one_and_update(
+            {"_id": ObjectId(note_id), "user_id": ObjectId(user.id)},
+            {"$set": changes},
+            return_document=ReturnDocument.AFTER,
+        )
+        if result is None:
+            raise ApiError(status_code=404, detail="Note not found", code="note_not_found")
+        if PENDING_IMAGE_LINKS in result:
+            await finish_note_image_sync(db, result)
+        return to_note(result)
+
+    return await finish_on_cancel(save())
 ########################################################
 
 

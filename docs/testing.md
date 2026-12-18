@@ -26,6 +26,8 @@ npm run build
 
 Set `VITE_API_URL` before building. Set `STUDYDESK_TEST_CHROME` to an installed Chromium executable for browser regressions. They use a temporary profile and a mock API. Use `node --test tests/bulkApi.test.js` for batching and partial progress, or `node --test tests/libraryPagination.test.js` for cursor recovery and selection. [Frontend configuration](configuration.md#frontend)
 
+To run the Chromium suite against optimized assets, set `STUDYDESK_TEST_BUILD=1` and `VITE_API_URL=/fixture-api`, then run `node --test tests/reliabilityBrowser.test.js` from `frontend`. The fixture builds once in a temporary directory, runs the same mocked API, and tests lazy editor and viewer loading through their production chunks.
+
 ## Production smoke test
 
 Use Docker Desktop in Linux container mode. The [smoke Compose file](../docker-compose.prod-smoke.yml) uses its own project, MongoDB 8.0 and named data volumes. It publishes only NGINX at `http://127.0.0.1:8080` and configures that exact origin with HTTP cookies. Generate a disposable JWT secret in the current PowerShell session:

@@ -153,7 +153,7 @@ export function ItemModalRenderer() {
 
     return (
         <Dialog open onOpenChange={open => { if (!open) close(); }}>
-            <DialogContent className="flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-xl md:max-w-2xl">
+            <DialogContent className="flex max-h-[90dvh] flex-col overflow-hidden">
                 <ItemModalContent
                     key={activeItem.opening}
                     activeItem={activeItem}

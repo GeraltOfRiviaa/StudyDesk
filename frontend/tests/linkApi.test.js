@@ -52,6 +52,17 @@ test("propagates an unrelated uniqueness conflict without retrying", async t => 
     assert.equal(calls.mock.callCount(), 2)
 })
 
+test("syncs manual origins without removing an automatic-only link", async t => {
+    const automatic = { ...selected, item_type: "file", link_id: "automatic", manual: false, automatic: true }
+    const both = { ...automatic, item_id: "000000000000000000000003", link_id: "both", manual: true }
+    const calls = t.mock.method(globalThis, "fetch", async (_url, { method }) => (
+        method === "GET" ? jsonResponse([automatic, both]) : jsonResponse({})
+    ))
+    await syncItemLinks("note", source, [{ ...automatic, manual: true }, { ...both, manual: false }])
+    assert.deepEqual(calls.mock.calls.map(call => call.arguments[1].method), ["GET", "POST", "DELETE"])
+    assert.match(calls.mock.calls[2].arguments[0], /\/links\/both$/)
+})
+
 test("preserves separate username and email conflict messages", async () => {
     for (const detail of ["Username already in use", "Email already in use"]) {
         assert.equal(await identityConflictMessage(jsonResponse({ detail }, 409)), detail)

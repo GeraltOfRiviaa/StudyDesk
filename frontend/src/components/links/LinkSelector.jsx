@@ -2,6 +2,8 @@ import { useTranslation } from "react-i18next"
 
 import { useEffect, useState } from "react";
 import { api } from "@/api/client";
+import { isManualLink } from "@/api/linkApi";
+import { LinkOrigin } from "./LinkTagBadge";
 import { X, Link2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -76,6 +78,7 @@ export function LinkSelector({
     // Exclude items already selected
     const suggestions = items.filter(item =>
         !value.some(link =>
+            isManualLink(link) &&
             link.item_id === item.id &&
             link.item_type === item.type
         )
@@ -84,12 +87,11 @@ export function LinkSelector({
 
     function selectLink(item) {
         if (disabled || modalSignal.aborted) return;
-        const exists = value.some(link =>
-            link.item_id === item.id &&
-            link.item_type === item.type
-        );
+        const existing = value.find(link => link.item_id === item.id && link.item_type === item.type);
 
-        if (!exists) {
+        if (existing && !isManualLink(existing)) {
+            onChange(value.map(link => link === existing ? { ...link, manual: true } : link));
+        } else if (!existing) {
             onChange([
                 ...value,
                 {
@@ -107,10 +109,10 @@ export function LinkSelector({
 
     function removeLink(link) {
         if (disabled || modalSignal.aborted) return;
-        onChange(value.filter(item =>
-            !(item.item_id === link.item_id &&
-                item.item_type === link.item_type)
-        ));
+        // Keep the automatic origin visible after deselecting a manual reference.
+        onChange(link.automatic
+            ? value.map(item => item === link ? { ...item, manual: false } : item)
+            : value.filter(item => item !== link));
     }
 
 
@@ -171,7 +173,7 @@ export function LinkSelector({
                             variant="outline"
                             className="min-w-0 shrink! gap-2"
                         >
-                            <Link2 className="size-3 shrink-0" aria-hidden="true" />
+                            <LinkOrigin link={link} />
                             {ITEM_TYPES[link.item_type]?.canOpen === false ? (
                                 <span className="truncate">{link.title}</span>
                             ) : (
@@ -191,15 +193,15 @@ export function LinkSelector({
                             </span>
                         </Badge>
 
-                        <button
+                        {isManualLink(link) && <button
                             type="button"
                             className="shrink-0 rounded-md"
                             onClick={() => removeLink(link)}
-                            aria-label={t("library:removeNamed", { name: link.title })}
+                            aria-label={t(link.automatic ? "library:removeManualReference" : "library:removeNamed", { name: link.title })}
                             disabled={disabled}
                         >
                             <X className="size-3" />
-                        </button>
+                        </button>}
                     </div>
                 ))}
             </div>

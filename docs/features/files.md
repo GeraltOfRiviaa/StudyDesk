@@ -6,6 +6,8 @@ Files V1 supports uploads, previews, downloads, title and tag edits, links, and 
 
 Choose **Add item → File** to upload a PDF, PNG, or JPEG. Open the File in View to see saved metadata and preview or download the content. Turn off **View** to edit the title, tags, or links. Deletion removes the binary along with the File record and its links. [File size and quota settings](../configuration.md#file-storage)
 
+PNG and JPEG Files can also be inserted or uploaded from the Note editor. These uploads use the same Files service and remain in the Library if the Note draft is discarded. Saving a Note adds an automatic reference for each embedded File. Deleting the File removes its references and leaves a placeholder wherever it was embedded. [Editor image flow](markdown-editor.md#image-selection-upload-and-rendering)
+
 ## Data flow
 
 1. `FileCreateModal` submits through `useFileUpload()`. `uploadFile()` sends a multipart request with the binary and metadata. The backend validates the request and hands the upload to `FileUploadService.upload()`. This service checks capacity and validates the content, reserves a MongoDB metadata row, stages the binary in managed storage, and marks the row ready after publishing the binary. The modal uses the returned ID to save typed links. If a link write fails after a confirmed upload, the modal reports partial success and closes. Reopen the stored File in the Library to retry the links. [Create modal](../../frontend/src/components/files/FileCreateModal.jsx) · [Upload hook](../../frontend/src/hooks/useFileUpload.js) · [API client](../../frontend/src/api/filesApi.js) · [Upload service](../../backend/core/files.py)
