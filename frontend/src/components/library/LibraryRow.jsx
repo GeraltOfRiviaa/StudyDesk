@@ -19,7 +19,7 @@ export function LibraryRow({ item, tags, selected, onToggle, openLabel, compact 
     </>;
 
     return (
-        <div role="row" className={compact
+        <div role="row" data-tour="library-row" data-tour-item={item.id} className={compact
             ? "dashboard-table-columns grid min-h-8 items-center gap-1 border-b px-2"
             : "grid grid-cols-[minmax(0,1fr)_7rem] md:grid-cols-[minmax(0,1fr)_11rem_7rem] lg:grid-cols-[minmax(0,1fr)_14rem_8rem_8rem] items-center gap-2 px-2 min-h-9 border-b"}>
             <div role="cell" className="flex min-w-0 items-center gap-2">
@@ -33,6 +33,7 @@ export function LibraryRow({ item, tags, selected, onToggle, openLabel, compact 
                 ) : (
                     <Button
                         type="button"
+                        data-tour="library-open"
                         variant="ghost"
                         size="sm"
                         onClick={() => openItem(type, id)}

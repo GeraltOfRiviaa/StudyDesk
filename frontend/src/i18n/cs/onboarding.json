@@ -1,0 +1,93 @@
+{
+  "open": "Otevřít průvodce",
+  "title": "Začínáme se StudyDesk",
+  "description": "Začněte libovolným návodem. Poprvé doporučujeme postupovat v tomto pořadí.",
+  "progress": "Dokončeno {{done}} z {{total}}",
+  "completed": "dokončeno",
+  "close": "Zavřít seznam návodů",
+  "skip": "Vypnout automatické zobrazení průvodce",
+  "next": "Další",
+  "finish": "Dokončit návod",
+  "exit": "Ukončit návod",
+  "loadFailed": "Průvodce se nepodařilo načíst. Otevřete seznam a zkuste to znovu.",
+  "saveFailed": "Postup se nepodařilo uložit. Zkuste návod dokončit znovu.",
+  "targetMissing": "Další ovládací prvek není dostupný. Pokračujte opětovným otevřením návodu.",
+  "requirementsMissing": "Požadované změny se nepodařilo potvrdit. Zkontrolujte uložené položky a zkuste návod dokončit znovu.",
+  "walkthroughs": {
+    "note_table": {
+      "title": "Vytvoření tabulky poznámek",
+      "description": "Přidejte na nástěnku kontejner pro poznámky."
+    },
+    "note": {
+      "title": "Vytvoření poznámky",
+      "description": "Napište poznámku, přiřaďte jí štítek a najděte ji na nástěnce."
+    },
+    "file_catalog": {
+      "title": "Vytvoření katalogu souborů",
+      "description": "Nahrajte soubor a propojte ho s poznámkou."
+    },
+    "calendar": {
+      "title": "Vytvoření kalendáře",
+      "description": "Přidejte událost s připomínkou."
+    },
+    "quiz": {
+      "title": "Vytvoření kvízu",
+      "description": "Napište otázky, vyzkoušejte test a přidejte zástupce na nástěnku."
+    }
+  },
+  "steps": {
+    "dashboard": "Na nástěnce si můžete uspořádat kontejnery s položkami, které používáte nejčastěji.",
+    "edit": "Začněte úpravy rozložení tlačítkem Upravit nástěnku.",
+    "addContainer": "Tlačítkem Přidat kontejner otevřete výběr typu položky a zobrazení.",
+    "type_note": "Vyberte Poznámku pro zobrazení poznámek.",
+    "type_file": "Vyberte Soubor pro zobrazení nahraných souborů.",
+    "type_event": "Vyberte Událost pro zobrazení naplánovaných událostí.",
+    "type_form": "Vyberte Formulář pro zástupce kvízu.",
+    "view_table": "Zvolte tabulku pro zobrazení poznámek v řádcích.",
+    "view_catalog": "Zvolte katalog pro zobrazení souborů na kartách.",
+    "view_calendar": "Zvolte kalendář pro zobrazení událostí podle data.",
+    "view_single": "Zvolte zobrazení jedné položky pro otevření konkrétního formuláře.",
+    "nameContainer": "Zadejte název a dokončete přidání kontejneru. Filtry štítků nechte prázdné.",
+    "moveResize": "Kontejner přesuňte tažením za úchyt. Velikost změníte tažením za dolní roh. Úchyt podporuje také klávesové zkratky.",
+    "saveLayout": "Výběrem Uložit potvrďte rozložení nástěnky.",
+    "savedContainer": "Tento kontejner už můžete používat.",
+    "noteTableReady": "Tabulka poznámek je připravená. Zobrazí poznámky vytvořené v knihovně.",
+    "library": "V knihovně najdete své poznámky, soubory, události a formuláře. Pokud vidíte štítky, přepněte zpět na položky.",
+    "addItem": "Otevřete nabídku Přidat položku a vyberte, co chcete vytvořit.",
+    "create_note": "Výběrem Poznámka otevřete editor.",
+    "create_file": "Výběrem Soubor otevřete dialog pro nahrání.",
+    "create_form": "Výběrem Formulář založíte kvíz.",
+    "noteEditor": "Zde napište poznámku. Panel nástrojů slouží k přidávání nadpisů, seznamů a základnímu formátování.",
+    "noteTags": "Pojmenujte poznámku. Do pole Štítky napište nový název a zvolte jeho vytvoření a přiřazení. Poznámku uložte tlačítkem Vytvořit.",
+    "openNote": "Otevřete v knihovně svou stávající poznámku.",
+    "editNote": "Přepnutím do režimu úprav otevřete editor a výběr štítků.",
+    "saveNoteTags": "Napište název a vytvořte nový štítek, nebo vyberte stávající. Poté uložte změny.",
+    "noteInTable": "Poznámka uložená v knihovně se zobrazí také v této tabulce poznámek.",
+    "tableControls": "Hledejte podle názvu, řaďte podle sloupce nebo pomocí filtrů omezte výsledky podle štítku.",
+    "chooseFile": "Vyberte podporovaný soubor ze zařízení. StudyDesk zobrazí jeho formát a případně náhled. Poté zvolte Nahrát.",
+    "fileInLibrary": "Otevřete v knihovně soubor „{{fileTitle}}“.",
+    "editFile": "Pro změnu štítků a odkazů přepněte do režimu úprav.",
+    "closePreview": "Zavřete soubor a vraťte se do katalogu na nástěnce.",
+    "fileRelations": "Přiřaďte štítek a v odkazech vyhledejte poznámku „{{noteTitle}}“. Vyberte ji a uložte změny.",
+    "fileInCatalog": "Soubor nahraný do knihovny se zobrazuje také v tomto katalogu na nástěnce.",
+    "filePreview": "Zde si soubor prohlédněte nebo stáhněte. Ve stejném dialogu najdete štítek a odkaz na poznámku.",
+    "addEvent": "V tomto kalendáři zvolte Přidat událost.",
+    "eventDate": "Zadejte název, datum a čas začátku. Délka a opakování jsou volitelné. Opakování plánuje další výskyty události.",
+    "eventReminder": "Přidejte připomínku s předvoleným nebo vlastním předstihem a vytvořte událost.",
+    "openEvent": "Otevřete v knihovně svou stávající událost.",
+    "editEvent": "Přepnutím do režimu úprav můžete změnit termín a připomínky události.",
+    "saveEventReminder": "Přidejte připomínku s předvoleným nebo vlastním předstihem a uložte změny.",
+    "calendarNavigation": "Pomocí šipek nebo výběru měsíce a roku najděte datum {{eventDate}}. Tlačítkem Dnes se vrátíte na aktuální měsíc.",
+    "eventInCalendar": "Tečka označuje den události. Otevřením data zobrazíte události daného dne.",
+    "formDetails": "Zadejte název a zvolte Vytvořit. Otázky přidáte v editoru otázek.",
+    "questions": "Přidejte otázku a vyberte typ. Jedna volba má jednu správnou možnost, více voleb jich může mít několik a pravda nebo nepravda má dvě možnosti. Vyplňte možnosti, označte správnou odpověď a uložte.",
+    "existingQuestions": "Tento formulář už má otázky. V editoru můžete zkontrolovat typy otázek, možnosti a správné odpovědi.",
+    "openTest": "Otevřete uložený kvíz tlačítkem Spustit kvíz.",
+    "beginTest": "Tlačítkem Zahájit test si kvíz vyzkoušíte.",
+    "submitTest": "Odpovězte na otázky a odevzdejte test. Průvodce pokračuje po potvrzení odevzdání.",
+    "results": "Zde najdete historii pokusů a statistiky. Otevřením pokusu zobrazíte skóre a odpovědi.",
+    "selectForm": "Otevřete výběr položky pro tento kontejner.",
+    "assignForm": "Vyhledejte formulář „{{formTitle}}“, vyberte ho a uložte nastavení kontejneru.",
+    "quizReady": "Tímto zástupcem na nástěnce otevřete kvíz."
+  }
+}

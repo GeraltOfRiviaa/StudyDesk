@@ -1927,6 +1927,544 @@ test("Dashboard fills a visible gap and scrolls to a container added below it in
     })
 })
 
+test("Onboarding waits for a saved Note Table and supports close, skip, and replay in Chrome", {
+    skip: !executable, timeout: 75_000,
+}, async () => {
+    const { fixture, snapshot, writes } = editableDashboardFixture([])
+    const progress = { completed: [], skipped: false }
+    let rejectCompletion = true
+    fixture.shortcutResponse = (send, route, _url, method) => {
+        if (route === "/auth/onboarding") {
+            send(fixture.owner === "alice" ? progress : { skipped: true, completed: [] })
+        } else if (method === "POST" && route === "/auth/onboarding/skip") {
+            progress.skipped = true
+            send(progress)
+        } else if (method === "POST" && route === "/auth/onboarding/complete") {
+            if (rejectCompletion) {
+                rejectCompletion = false
+                send({ detail: "Fixture progress failure" }, 503)
+                return true
+            }
+            if (!progress.completed.includes("note_table")) progress.completed.push("note_table")
+            send(progress)
+        } else return false
+        return true
+    }
+    await withReliabilityBrowser(fixture.middleware, async ({ command, evaluate }, libraryUrl) => {
+        const click = async selector => {
+            const point = await waitFor(() => evaluate(selector => {
+                const button = [...document.querySelectorAll(selector)].find(node => node.checkVisibility() && !node.disabled)
+                if (!button) return false
+                const { x, y, width, height } = button.getBoundingClientRect()
+                const point = { x: x + width / 2, y: y + height / 2 }
+                return button.contains(document.elementFromPoint(point.x, point.y)) && point
+            }, selector), selector)
+            await command("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount: 1 })
+            await command("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount: 1 })
+        }
+        const highlight = selector => waitFor(() => evaluate(selector =>
+            document.querySelector(selector)?.classList.contains("driver-active-element"), selector), `highlight ${selector}`)
+        const intro = '.studydesk-checklist [data-item-id="note_table"]'
+        const next = ".studydesk-tour .driver-popover-next-btn"
+        const dashboardUrl = new URL("/", libraryUrl).href
+        await command("Page.navigate", { url: dashboardUrl })
+        await click(".studydesk-checklist .driver-checklist-close-btn")
+        assert.deepEqual(progress, { completed: [], skipped: false })
+        await click('header button[aria-label="Toggle theme"]')
+        await waitFor(() => evaluate(() => {
+            const light = [...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim() === "Light")
+            light?.click()
+            return !!light
+        }), "select light theme")
+        await waitFor(() => evaluate(() => document.documentElement.matches(".light")), "light theme applied")
+        await click('header button[aria-label="Open onboarding"]')
+        await click(intro)
+        await highlight('[data-tour="dashboard"]')
+        assert.equal(await evaluate(() => getComputedStyle(document.querySelector(".driver-overlay path")).fill), "rgba(0, 0, 0, 0.28)")
+        await click(next)
+        await highlight('[data-tour="dashboard-edit"]')
+        await click('[data-tour="dashboard-edit"]')
+        await highlight('[data-tour="dashboard-add"]')
+        await click('[data-tour="dashboard-add"]')
+        await highlight('[data-tour="container-type-note"]')
+        await click('[data-tour="container-type-note"]')
+        await highlight('[data-tour="container-view-table"]')
+        await click('[data-tour="container-view-table"]')
+        await highlight('[data-tour="container-details"]')
+        assert.equal(await evaluate(() => !!document.querySelector('[data-slot="dialog-content"] .studydesk-tour')), true)
+        assert.deepEqual(progress.completed, [])
+        assert.equal(writes.length, 0)
+        await evaluate(() => {
+            const input = document.querySelector('[data-tour="container-details"] input')
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "Physics notes")
+            input.dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        await click('[data-slot="dialog-content"] button[type="submit"]')
+        await highlight('[data-tour="note-table"]')
+        assert.equal(snapshot.items.length, 1)
+        assert.deepEqual(progress.completed, [])
+        await click(next)
+        await highlight('[data-tour="dashboard-save"]')
+        await click('[data-tour="dashboard-save"]')
+        await highlight('[data-tour="note-table"]')
+        assert.deepEqual(progress.completed, [])
+        await click(next)
+        await waitFor(() => evaluate(() => document.querySelector(".studydesk-tour")?.textContent.includes("Progress could not be saved")),
+            "retry message after a failed progress write")
+        assert.deepEqual(progress.completed, [])
+        await click(next)
+        await click(".studydesk-checklist-skip")
+        assert.deepEqual(progress, { completed: ["note_table"], skipped: true })
+        await command("Page.reload")
+        await waitFor(() => evaluate(() => !!document.querySelector(".driver-checklist-panel[hidden]")), "skipped checklist stays closed")
+        await click('header button[aria-label="Open onboarding"]')
+        await click(intro)
+        await click(next)
+        await highlight('[data-tour="note-table"]')
+        await click(".studydesk-tour .driver-popover-close-btn")
+        assert.equal(writes.length, 1)
+        assert.deepEqual(progress.completed, ["note_table"])
+        await evaluate(async () => {
+            await window.reliabilitySession.i18n.changeLanguage("cs")
+            localStorage.setItem("vite-ui-theme", "dark")
+        })
+        await command("Page.reload")
+        await waitFor(() => evaluate(() => document.documentElement.matches(".dark[lang=cs]")), "Czech dark theme")
+        await click('header button[aria-label="Otevřít průvodce"]')
+        for (const width of [320, 768, 1440]) {
+            await command("Emulation.setDeviceMetricsOverride", { width, height: 600, deviceScaleFactor: 1, mobile: false })
+            await waitFor(() => evaluate(width => {
+                if (innerWidth !== width) return false
+                const panel = document.querySelector(".driver-checklist-panel")
+                const info = [...document.querySelectorAll('header button[aria-label="Otevřít průvodce"]')]
+                    .find(node => node.checkVisibility())
+                if (!info || !panel?.checkVisibility() || !panel.textContent.includes("Začínáme") ||
+                    !panel.closest(".driver-checklist-bottom-left") || panel.getBoundingClientRect().left > 24) return false
+                return [panel, info].every(node => {
+                    const box = node.getBoundingClientRect()
+                    return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight
+                })
+            }, width), `checklist and info button fit at ${width}px`)
+        }
+        const rowPoint = await evaluate(selector => {
+            const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect()
+            return { x: x + width / 2, y: y + height / 2 }
+        }, intro)
+        await command("Input.dispatchMouseEvent", { type: "mouseMoved", ...rowPoint })
+        await waitFor(() => evaluate(selector => {
+            const trigger = document.querySelector(selector)
+            const row = trigger.closest(".driver-checklist-item")
+            const probe = document.createElement("span")
+            probe.style.backgroundColor = "var(--accent)"
+            probe.style.color = "var(--accent-foreground)"
+            row.appendChild(probe)
+            const { backgroundColor, color } = getComputedStyle(probe)
+            const accentMatches = getComputedStyle(row).backgroundColor === backgroundColor &&
+                [...trigger.querySelectorAll(".driver-checklist-item-title, .driver-checklist-item-description")]
+                    .every(node => getComputedStyle(node).color === color)
+            probe.remove()
+            return trigger.matches(":hover") && accentMatches
+        }, intro), "completed dark-mode row uses the accent surface and matching text on hover")
+        progress.completed.push("calendar")
+        await evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
+        await waitFor(() => evaluate(() => !!document.querySelector('.driver-checklist-item-done [data-item-id="calendar"]')),
+            "returning to the tab refreshes progress written elsewhere")
+        await click(intro)
+        await highlight('[data-tour="dashboard"]')
+        assert.equal(await evaluate(() => getComputedStyle(document.querySelector(".driver-overlay path")).fill), "rgba(0, 0, 0, 0.68)")
+        assert.equal(await evaluate(() => getComputedStyle(document.querySelector('[data-tour="dashboard"]')).outlineWidth), "2px")
+        fixture.owner = "bob"
+        await evaluate(() => window.reliabilitySession.refreshUser())
+        await waitFor(() => evaluate(() => !document.querySelector(".studydesk-tour") &&
+            !!document.querySelector(".driver-checklist-panel[hidden]")), "account switch retires the active tour")
+        await click('header button[aria-label="Otevřít průvodce"]')
+        assert.equal(await evaluate(() => document.querySelectorAll(".driver-checklist-item-done").length), 0)
+    })
+})
+
+test("Onboarding reuses an existing Note Table and follows note creation across routes in Chrome", {
+    skip: !executable, timeout: 75_000,
+}, async () => {
+    const table = dashboardItem(94, "Study notes", "table", gridRect(0, 0, 4, 3),
+        gridRect(0, 0, 4, 3), gridRect(0, 0, 2, 3))
+    const { fixture, writes } = editableDashboardFixture([table])
+    let note
+    const submitted = []
+    let completed = []
+    fixture.libraryResponse = send => send({ items: note ? [note] : [], has_more: false, next_cursor: null })
+    fixture.shortcutResponse = (send, route) => {
+        if (route === "/auth/onboarding") return send({ skipped: true, completed }) ?? true
+        if (route === "/auth/onboarding/complete") {
+            completed = ["note"]
+            return send({ skipped: true, completed }) ?? true
+        }
+        if (note && route === "/notes/" + note.id) return send(note) ?? true
+        return false
+    }
+    const middleware = (req, res, next) => {
+        if (req.method !== "POST" || req.url !== "/fixture-api/notes/") return fixture.middleware(req, res, next)
+        let body = ""
+        req.on("data", chunk => { body += chunk })
+        req.on("end", () => {
+            const draft = JSON.parse(body)
+            submitted.push(draft)
+            res.setHeader("Content-Type", "application/json")
+            if (submitted.length === 1) {
+                res.statusCode = 422
+                res.end(JSON.stringify({ detail: "Fixture validation failure" }))
+                return
+            }
+            note = { ...draft, id: id(1050), type: "note", created_at: stamp, updated_at: stamp }
+            res.statusCode = 201
+            res.end(JSON.stringify({ inserted_id: note.id }))
+        })
+    }
+    await withReliabilityBrowser(middleware, async ({ command, evaluate }, libraryUrl) => {
+        const click = selector => waitFor(() => evaluate(selector => {
+            const node = [...document.querySelectorAll(selector)].find(node => node.checkVisibility() && !node.disabled)
+            if (!node) return false
+            node.click()
+            return true
+        }, selector), selector)
+        const highlight = selector => waitFor(() => evaluate(selector =>
+            document.querySelector(selector)?.classList.contains("driver-active-element"), selector), `highlight ${selector}`)
+        const next = ".studydesk-tour .driver-popover-next-btn"
+        await command("Page.navigate", { url: libraryUrl })
+        await waitFor(() => evaluate(() => !!document.querySelector(".driver-checklist-panel[hidden]")), "legacy checklist is hidden")
+        await click('header button[aria-label="Open onboarding"]')
+        await click('.studydesk-checklist [data-item-id="note"]')
+        await highlight('[data-tour="note-table"]')
+        await click(next)
+        await highlight('[data-tour="library"]')
+        await click(next)
+        await highlight('[data-tour="library-add"]')
+        await click('[data-tour="library-add"]')
+        await highlight('[data-tour="library-create-note"]')
+        await click('[data-tour="library-create-note"]')
+        await highlight('[data-tour="note-editor"]')
+        await click(next)
+        await highlight('[data-tour="note-create"]')
+        await evaluate(() => {
+            const input = document.querySelector("#create-note-title")
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "Optics study notes")
+            input.dispatchEvent(new Event("input", { bubbles: true }))
+        })
+        await waitFor(() => evaluate(() => {
+            const editor = document.querySelector('[data-tour="note-editor"] [contenteditable="true"]')
+            editor?.focus()
+            return !!editor && document.activeElement === editor
+        }), "focus rich-text editor")
+        await command("Input.insertText", { text: "Reflection and refraction" })
+        await click('[data-tour="note-create"] [cmdk-item]:not([aria-disabled="true"])')
+        await click('[data-tour="note-create"] button[type="submit"]')
+        await waitFor(() => submitted.length === 1, "failed note submit")
+        assert.deepEqual(completed, [])
+        await highlight('[data-tour="note-create"]')
+        await click('[data-tour="note-create"] button[type="submit"]')
+        await highlight('[data-tour="note-table"] [data-tour="library-row"]')
+        assert.ok(note.tags.length)
+        assert.deepEqual(completed, [])
+        await click(next)
+        await highlight('[data-tour="listing-toolbar"]')
+        await click(next)
+        await waitFor(() => completed.includes("note"), "note progress persists")
+        assert.equal(writes.length, 0)
+    })
+})
+
+function tourControls({ evaluate }) {
+    const active = name => waitFor(() => evaluate(name =>
+        [...document.querySelectorAll(`[data-tour="${name}"]`)].some(node => node.classList.contains("driver-active-element")), name), name)
+    const click = selector => waitFor(() => evaluate(selector => {
+        const node = [...document.querySelectorAll(selector)].find(node => node.checkVisibility() && !node.disabled)
+        if (!node) return false
+        node.click()
+        return true
+    }, selector), selector)
+    const input = (selector, value) => waitFor(() => evaluate((selector, value) => {
+        const node = document.querySelector(selector)
+        if (!node || node.disabled) return false
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(node, value)
+        node.dispatchEvent(new Event("input", { bubbles: true }))
+        return true
+    }, selector, value), selector)
+    return {
+        active, click, input,
+        start: async id => { await click('header button[aria-label="Open onboarding"]'); await click(`[data-item-id="${id}"]`) },
+        next: () => click(".studydesk-tour .driver-popover-next-btn"),
+        tap: async name => { await active(name); await click(`[data-tour="${name}"]`) },
+    }
+}
+
+test("Onboarding File Catalog uses the file picker, tag and link editors before finishing in Chrome", {
+    skip: !executable, timeout: 75_000,
+}, async () => {
+    const catalog = dashboardItem(94, "Study files", "catalog", gridRect(0, 0, 4, 3),
+        gridRect(0, 0, 4, 3), gridRect(0, 0, 2, 3), "file")
+    const { fixture, writes } = editableDashboardFixture([catalog])
+    const note = { id: id(1050), type: "note", title: "Optics note", tags: [], created_at: stamp, updated_at: stamp }
+    const file = {
+        id: id(1051), type: "file", title: "worksheet", filename: "worksheet.pdf",
+        tags: [], mime_type: "application/pdf", size: 12, created_at: stamp, updated_at: stamp,
+    }
+    let uploaded = false
+    let completed = []
+    let links = []
+    fixture.libraryResponse = (send, url) => send({
+        items: url.searchParams.get("collections") === "files" ? (uploaded ? [file] : []) : [note],
+        has_more: false, next_cursor: null,
+    })
+    fixture.shortcutResponse = (send, route) => {
+        if (route === "/auth/onboarding") send({ skipped: true, completed })
+        else if (route === "/auth/onboarding/complete") {
+            completed = ["file_catalog"]
+            send({ skipped: true, completed })
+        } else if (route === `/files/${file.id}/preview`) send(null, 200, { "Content-Type": "application/pdf" })
+        else if (route === `/files/${file.id}`) send(file)
+        else if (route === `/links/file/${file.id}`) send(links)
+        else if (route === "/links/items") send([note])
+        else return false
+        return true
+    }
+    const middleware = (req, res, next) => {
+        const route = new URL(req.url, "http://fixture").pathname
+        const upload = req.method === "POST" && route === "/fixture-api/files/"
+        const metadata = req.method === "PATCH" && route === `/fixture-api/files/${file.id}`
+        const link = req.method === "POST" && route === "/fixture-api/links/"
+        if (!upload && !metadata && !link) return fixture.middleware(req, res, next)
+        let body = ""
+        req.on("data", chunk => { body += chunk })
+        req.on("end", () => {
+            if (upload) uploaded = body.includes("worksheet.pdf")
+            else if (metadata) Object.assign(file, JSON.parse(body))
+            else {
+                const payload = JSON.parse(body)
+                if (payload.item_b_id === note.id) links = [{ item_type: "note", item_id: note.id, title: note.title, manual: true }]
+            }
+            res.writeHead(upload || link ? 201 : 200, { "Content-Type": "application/json" })
+            res.end(JSON.stringify(link ? { id: id(1052) } : file))
+        })
+    }
+    await withReliabilityBrowser(middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const tour = tourControls(browser)
+        await command("Page.navigate", { url: libraryUrl })
+        await tour.start("file_catalog")
+        await tour.active("file-catalog")
+        await tour.next()
+        await tour.active("library")
+        await tour.next()
+        await tour.tap("library-add")
+        await tour.tap("library-create-file")
+        await tour.active("file-picker")
+        assert.equal(uploaded, false)
+        await evaluate(() => {
+            const input = document.querySelector('input[type="file"]')
+            const selection = new DataTransfer()
+            selection.items.add(new File(["%PDF-1.7"], "worksheet.pdf", { type: "application/pdf" }))
+            input.files = selection.files
+            input.dispatchEvent(new Event("change", { bubbles: true }))
+        })
+        await tour.click('[data-tour="file-create"] button[type="submit"]')
+        await tour.active("library-open")
+        await tour.click(".studydesk-tour .driver-popover-close-btn")
+        assert.equal(uploaded, true)
+        assert.deepEqual(completed, [])
+        await tour.start("file_catalog")
+        await tour.active("file-catalog")
+        await tour.next()
+        await tour.tap("library-open")
+        await tour.active("file-preview")
+        assert.equal(uploaded, true)
+        await tour.next()
+        await tour.tap("file-view-switch")
+        await tour.active("file-relations")
+        await tour.click('[data-tour="file-relations"] [cmdk-item]')
+        await tour.input('[data-tour="file-relations"] [cmdk-input]:not([aria-label])', note.title)
+        await tour.click(`[data-tour="file-relations"] [cmdk-item][data-value="note-${note.id}"]`)
+        await tour.click('[data-slot="dialog-content"] button[type="submit"]')
+        await tour.active("catalog-card")
+        assert.deepEqual(completed, [])
+        assert.equal(file.tags.length, 1)
+        assert.equal(links[0].item_id, note.id)
+        await tour.next()
+        await waitFor(() => completed.includes("file_catalog"), "catalog progress persists")
+        assert.equal(writes.length, 0)
+    })
+})
+
+test("Onboarding Calendar saves an event with its reminder and highlights its occurrence in Chrome", {
+    skip: !executable, timeout: 75_000,
+}, async () => {
+    const calendar = dashboardItem(94, "Study calendar", "calendar", gridRect(0, 0, 5, 6),
+        gridRect(0, 0, 5, 6), gridRect(0, 0, 2, 6), "event")
+    const { fixture } = editableDashboardFixture([calendar])
+    let event
+    let completed = []
+    fixture.libraryResponse = send => send({ items: [], has_more: false, next_cursor: null })
+    fixture.shortcutResponse = (send, route) => {
+        if (route === "/auth/onboarding") send({ skipped: true, completed })
+        else if (route === "/auth/onboarding/complete") {
+            completed = ["calendar"]
+            send({ skipped: true, completed })
+        } else if (route === "/events/occurrences") {
+            send(event ? [{ ...event, event_id: event.id, end_time: null, occurrence_date: event.start_time.slice(0, 10), is_repeating: false }] : [],
+                200, { "X-Has-More": "false" })
+        } else if (event && route === `/events/${event.id}`) send(event)
+        else return false
+        return true
+    }
+    const middleware = (req, res, next) => {
+        if (req.method !== "POST" || req.url !== "/fixture-api/events/") return fixture.middleware(req, res, next)
+        let body = ""
+        req.on("data", chunk => { body += chunk })
+        req.on("end", () => {
+            event = { ...JSON.parse(body), id: id(1053), exceptions: [], created_at: stamp, updated_at: stamp }
+            res.writeHead(201, { "Content-Type": "application/json" })
+            res.end(JSON.stringify({ inserted_id: event.id }))
+        })
+    }
+    await withReliabilityBrowser(middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const tour = tourControls(browser)
+        await command("Page.navigate", { url: libraryUrl })
+        await tour.start("calendar")
+        await tour.active("event-calendar")
+        await tour.next()
+        await tour.tap("listing-add")
+        await tour.active("event-fields")
+        await tour.next()
+        await tour.active("event-create")
+        await tour.input('[data-tour="event-create"] input[name="title"]', "Review session")
+        const date = await evaluate(() => {
+            const now = new Date(Date.now() + 24 * 60 * 60 * 1000)
+            return `${now.getMonth() + 1}/${now.getDate()}/${now.getFullYear()}`
+        })
+        await tour.input('[data-tour="event-create"] input[id$="-date"]', date)
+        await tour.input('[data-tour="event-create"] input[name="time"]', "14:00")
+        await evaluate(() => {
+            const select = document.querySelector('[data-tour="event-create"] select[id$="-reminder"]')
+            select.value = "15"
+            select.dispatchEvent(new Event("change", { bubbles: true }))
+        })
+        await tour.click('[data-tour="event-create"] button[type="submit"]')
+        await tour.active("calendar-navigation")
+        assert.deepEqual(event.reminders, [15])
+        assert.deepEqual(completed, [])
+        if (!await evaluate(id => !!document.querySelector(`[data-tour-events~="${id}"]`), event.id)) {
+            const nextMonth = '[data-tour="calendar-navigation"] button[aria-label="Next month"]'
+            // Wait for the initial month refresh before moving to the next month on a month boundary.
+            if (await evaluate(date => new Date(date).getMonth() !== new Date().getMonth(), event.start_time)) await tour.click(nextMonth)
+        }
+        await tour.next()
+        await tour.active("calendar-day")
+        await tour.next()
+        await waitFor(() => completed.includes("calendar"), "calendar progress persists")
+    })
+})
+
+test("Onboarding Quiz saves questions, records a test and assigns its Single View in Chrome", {
+    skip: !executable, timeout: 75_000,
+}, async () => {
+    const shortcut = dashboardItem(94, "Quiz shortcut", "single", gridRect(0, 0, 2, 1),
+        gridRect(0, 0, 2, 1), gridRect(0, 0, 1, 1), "form")
+    const { fixture, snapshot } = editableDashboardFixture([shortcut])
+    let completed = ["note_table", "note", "file_catalog", "calendar"]
+    let form
+    let result
+    const formId = id(1054)
+    const attemptId = id(1055)
+    const formPath = "/forms/" + formId
+    fixture.libraryResponse = send => send({ items: form ? [form] : [], has_more: false, next_cursor: null })
+    fixture.shortcutResponse = (send, route, _url, method) => {
+        if (route === "/auth/onboarding") send({ skipped: true, completed })
+        else if (route === "/auth/onboarding/complete") {
+            completed = [...completed, "quiz"]
+            send({ skipped: true, completed })
+        } else if (route === formPath) send(form)
+        else if (route === "/forms/" && method === "GET") send(form ? [form] : [])
+        else if (route === formPath + "/responses") {
+            const items = result ? [result] : []
+            send({ items, has_more: false, next_cursor: null, results_revision: 0 })
+        } else if (route === formPath + "/attempts") {
+            const now = Date.now()
+            send({
+                attempt_id: attemptId, form_id: formId, title: form.title, description: null,
+                questions_version: form.questions_version, started_at: new Date(now).toISOString(),
+                deadline: null, expires_at: new Date(now + 600000).toISOString(),
+                questions: form.questions.map(({ id, title, input_type, options }) => ({ id, title, input_type, options })),
+            }, 201)
+        } else return false
+        return true
+    }
+    const middleware = (req, res, next) => {
+        const path = new URL(req.url, "http://fixture").pathname.slice("/fixture-api".length)
+        const create = path === "/forms/" && req.method === "POST"
+        const save = path === formPath + "/questions" && req.method === "PUT"
+        const submit = path === formPath + `/attempts/${attemptId}/submit` && req.method === "POST"
+        if (!create && !save && !submit) return fixture.middleware(req, res, next)
+        let body = ""
+        req.on("data", chunk => { body += chunk })
+        req.on("end", () => {
+            const input = JSON.parse(body)
+            if (create) form = { ...input, type: "form", id: formId, questions: [],
+                questions_version: 1, created_at: stamp, updated_at: stamp }
+            if (save) form = { ...form, questions: input.questions, questions_version: 2 }
+            if (submit) {
+                result = { id: attemptId, form_id: formId, score: 100, earned_points: 1, max_points: 1,
+                    finish_time: 2, created_at: stamp, questions: form.questions.map(question => ({
+                        ...question, selected_option_ids: input.answers[0].option_ids, earned_points: 1, max_points: 1,
+                    })) }
+            }
+            res.writeHead(save ? 200 : 201, { "Content-Type": "application/json" })
+            res.end(JSON.stringify(submit ? result : create ? { inserted_id: formId } : form))
+        })
+    }
+    await withReliabilityBrowser(middleware, async (browser, libraryUrl) => {
+        const { command, evaluate } = browser
+        const tour = tourControls(browser)
+        const ui = dashboardActions(browser)
+        await command("Page.navigate", { url: libraryUrl })
+        await tour.start("quiz")
+        await tour.active("library")
+        await tour.next()
+        await tour.tap("library-add")
+        await tour.tap("library-create-form")
+        await tour.active("form-create")
+        await tour.input('[data-tour="form-create"] input[name="title"]', "Optics quiz")
+        await tour.click('[data-tour="form-create"] button[type="submit"]')
+        await tour.active("question-builder")
+        await tour.click('[data-tour="question-builder"] button[aria-label="Add question"]')
+        await tour.input('[data-tour="question-builder"] li input[placeholder="Question"]', "What is reflected?")
+        await tour.input('input[aria-label="Answer 1"]', "Light")
+        await tour.input('input[aria-label="Answer 2"]', "Mass")
+        await tour.click('[data-tour="question-builder"] input[type="radio"]')
+        await ui.click("Save questions", '[data-tour="question-builder"] button')
+        await tour.tap("questions-test")
+        await tour.tap("test-begin")
+        await tour.active("form-test")
+        await tour.click('[data-tour="form-test"] fieldset[data-active] input')
+        await ui.click("Submit", '[data-tour="form-test"] button')
+        await tour.active("form-results")
+        assert.ok(result)
+        assert.equal(completed.includes("quiz"), false)
+        await tour.next()
+        await tour.active("form-single")
+        await tour.next()
+        await tour.tap("single-settings")
+        await tour.active("single-picker")
+        await tour.input('[data-tour="single-picker"] [cmdk-input]', form.title)
+        await tour.click(`[data-tour="single-picker"] [cmdk-item][aria-label="${form.title}"]`)
+        await tour.click('[data-slot="dialog-content"] button[type="submit"]')
+        await tour.active("form-single")
+        assert.equal(await evaluate(() => location.pathname), "/")
+        assert.equal(snapshot.items[0].item_id, formId)
+        await tour.next()
+        await waitFor(() => completed.includes("quiz"), "quiz progress persists")
+        await waitFor(() => evaluate(() => !!document.querySelector(".driver-checklist-panel[hidden]")), "completed checklist hides")
+    })
+})
+
 test("Dashboard creation wizard validates choices and keeps immediate adds across Cancel in Chrome", {
     skip: !executable, timeout: 75_000,
 }, async () => {

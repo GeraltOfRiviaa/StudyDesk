@@ -80,7 +80,7 @@ function CalendarNavigation({ title, month, mobile, changeMonth, today, filters,
 
     return (
         <div className="dashboard-calendar-navigation flex shrink-0 flex-wrap items-center justify-between gap-1 px-2 py-1"
-            role="group" aria-label={t("events:navigateTitle", { title })}>
+            role="group" data-tour="calendar-navigation" aria-label={t("events:navigateTitle", { title })}>
             <div className="dashboard-calendar-pickers flex items-center gap-1">
                 <Select items={months} value={String(current.month)} modal={false} onValueChange={value => {
                     if (value) changeMonth(current.with({ month: Number(value) }).toString())
@@ -124,6 +124,7 @@ function CalendarDayButton({ day, modifiers, children, ...props }) {
     const hidden = Math.max(0, total - previewLimit)
     return (
         <DayButton {...props} day={day} modifiers={modifiers} data-calendar-day={day.isoDate}
+            data-tour="calendar-day" data-tour-events={occurrences.map(({ item }) => item.event_id).join(" ")}
             aria-haspopup="dialog" aria-current={modifiers.today ? "date" : undefined}
             aria-label={ready ? `${props["aria-label"]}, ${t("events:dayEventCount", { count: total })}` : props["aria-label"]}>
             <span className="shrink-0 text-xs leading-4 font-medium">{children}</span>

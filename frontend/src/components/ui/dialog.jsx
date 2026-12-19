@@ -70,6 +70,7 @@ function DialogContent({
             render={
               <Button
                 variant="overlay"
+                data-tour="item-dialog-close"
                 className="absolute top-4 right-4"
                 size="icon-sm"
               />

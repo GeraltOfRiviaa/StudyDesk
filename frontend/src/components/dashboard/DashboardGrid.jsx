@@ -204,7 +204,7 @@ function EditingGrid({ items, width, breakpoint, editing, working, onChange, onR
                 onResizeStop={enabled ? commitPlacement : undefined}
             >
                 {items.map(item => (
-                    <div key={item.id} data-container-id={item.id}
+                    <div key={item.id} data-container-id={item.id} data-tour-container={item.id} data-tour={`${item.type}-${item.view}`}
                         onPointerDownCapture={event => captureGesture(event, item)}>
                         <DashboardContainer item={item} breakpoint={breakpoint} editing={editing} disabled={working}
                             titleValue={editing ? titleFor(item) : undefined} onRename={value => onRename(item, value)}

@@ -175,7 +175,7 @@ function Home() {
     const atCapacity = (items?.length ?? 0) >= MAX_CONTAINERS_PER_USER
 
     return (
-        <section aria-label={t("dashboard:dashboard")} data-dashboard-scroll className="dashboard-scroll">
+        <section aria-label={t("dashboard:dashboard")} data-tour="dashboard" data-dashboard-scroll className="dashboard-scroll">
             <div className="dashboard-scroll-content">
                 {/* Let status messages fill the available space while the empty grid still measures its width. */}
                 <div className={items?.length ? "dashboard-scroll-body" : "dashboard-scroll-body flex flex-col"}>
@@ -287,14 +287,14 @@ function Home() {
                             )}
                             {editor.editing ? (
                                 <>
-                                    <Button type="button" size="sm" variant="overlay" ref={addButton}
+                                    <Button type="button" size="sm" variant="overlay" ref={addButton} data-tour="dashboard-add"
                                         aria-describedby={atCapacity ? "dashboard-capacity" : undefined}
                                         onClick={event => openDialog("add", null, event)} disabled={frozen || atCapacity || !width}>
                                         <Plus aria-hidden="true" /> {t("dashboard:addContainer")}
                                     </Button>
                                     <Button type="button" size="sm" variant="overlay" ref={cancelButton}
                                         onClick={cancelLayout} disabled={editor.working}>{t("shared:cancel")}</Button>
-                                    <Button type="button" size="sm" variant="overlay-primary" onClick={() => {
+                                    <Button type="button" size="sm" variant="overlay-primary" data-tour="dashboard-save" onClick={() => {
                                         focusEditingControl.current = true
                                         editor.save()
                                     }}
@@ -303,7 +303,7 @@ function Home() {
                                     </Button>
                                 </>
                             ) : (
-                                <Button type="button" variant="overlay-primary" size="icon-lg" ref={pencilButton}
+                                <Button type="button" variant="overlay-primary" size="icon-lg" ref={pencilButton} data-tour="dashboard-edit"
                                     aria-label={t("dashboard:editDashboard")} title={t("dashboard:editDashboard")} onClick={beginEditing}
                                     disabled={editor.working || !!dialog}>
                                     <Pencil aria-hidden="true" />

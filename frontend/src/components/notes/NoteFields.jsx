@@ -51,8 +51,10 @@ export function NoteFields({ control, prefix, onImagePending }) {
                         </span>
 
                         <Suspense fallback={<p role="status">{t("library:loadingMarkdownEditor")}</p>}>
-                            <MarkdownEditor id={`${prefix}-content`} value={field.value} onChange={field.onChange}
-                                onBlur={field.onBlur} invalid={fieldState.invalid} onImagePending={onImagePending} />
+                            <div data-tour="note-editor">
+                                <MarkdownEditor id={`${prefix}-content`} value={field.value} onChange={field.onChange}
+                                    onBlur={field.onBlur} invalid={fieldState.invalid} onImagePending={onImagePending} />
+                            </div>
                         </Suspense>
 
                         {fieldState.invalid && (

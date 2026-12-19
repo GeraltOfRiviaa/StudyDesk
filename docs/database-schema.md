@@ -23,6 +23,7 @@ The diagram's container types are `note`, `archive`, `calendar`, and `form`. The
 | `username` | string | Unique, case-sensitive |
 | `email` | string | Unique, stored entirely in lowercase |
 | `password_hash` | string | Password hash |
+| `onboarding` | object, optional | Walkthrough IDs in `completed` and an automatic display opt-out in `skipped`. New accounts start with an empty list and `skipped: false`. Missing progress defaults to skipped. |
 | `created_at` | date | Creation date |
 | `updated_at` | date | Last update |
 

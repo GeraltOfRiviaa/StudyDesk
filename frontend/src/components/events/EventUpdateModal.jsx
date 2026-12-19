@@ -27,6 +27,7 @@ import { useTagLookup } from "@/hooks/useTagLookup"
 import { eventDefaults, eventFormSchema, remainingEventPatch } from "@/lib/eventFields"
 import { rebaseItemLinks, sameItemLinks } from "@/lib/itemLinks"
 import { toast } from "@/lib/toast"
+import { reportTourAction } from "@/onboarding/tourActions"
 
 function EventEditor({ initialEvent, linkDraft, onClose }) {
     const { t } = useTranslation()
@@ -151,7 +152,10 @@ function EventEditor({ initialEvent, linkDraft, onClose }) {
             return applied
         } else {
             const applied = reconcileMetadata(current.value, pending.fields)
-            if (applied && !pending.links) close(t("events:updated"))
+            if (applied && !pending.links) {
+                reportTourAction("event-saved", current.value)
+                close(t("events:updated"))
+            }
             else setError(applied ? t("events:savedLinksPending") : t("events:reviewChanges"))
         }
         return false
@@ -189,7 +193,10 @@ function EventEditor({ initialEvent, linkDraft, onClose }) {
             }).catch(error => ({ kind: "event", error }))
             if (signal.aborted) return
             if (!outcome.kind) {
-                if (outcome.latest) queryClient.setQueryData(eventKey(session.userId, id, "detail"), outcome.latest)
+                if (outcome.latest) {
+                    queryClient.setQueryData(eventKey(session.userId, id, "detail"), outcome.latest)
+                    reportTourAction("event-saved", outcome.latest)
+                }
                 close(t("events:updated"))
                 return
             }
@@ -273,7 +280,9 @@ function EventEditor({ initialEvent, linkDraft, onClose }) {
                     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
                     {review && <Button type="button" size="sm" variant="outline" disabled={working} className="self-start"
                         onClick={() => run(() => readBack(review))}>{review.kind === "links" ? t("events:reloadLinks") : t("events:reloadEvent")}</Button>}
-                    <EventFields form={form} anchor={anchor} onAnchorChange={setAnchor} disabled={blocked} />
+                    <div className="grid gap-4" data-tour="event-update">
+                        <EventFields form={form} anchor={anchor} onAnchorChange={setAnchor} disabled={blocked} />
+                    </div>
                     {savedSchedule.repetition && <>
                         {!draftRepeats && saved.exceptions.length > 0 && <p className="text-sm text-muted-foreground">
                             {t("events:exclusionsCleared")}

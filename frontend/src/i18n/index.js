@@ -23,6 +23,8 @@ import csEvents from "./cs/events.json" with { type: "json" }
 
 import enDashboard from "./en/dashboard.json" with { type: "json" }
 import csDashboard from "./cs/dashboard.json" with { type: "json" }
+import enOnboarding from "./en/onboarding.json" with { type: "json" }
+import csOnboarding from "./cs/onboarding.json" with { type: "json" }
 
 const browser = typeof window === "undefined" ? undefined : window
 const language = readLanguage(browser)
@@ -34,8 +36,8 @@ i18n.use(initReactI18next).init({
     fallbackLng: fallbackLanguage,
     supportedLngs: supportedLanguages,
     resources: {
-        en: { shared: enShared, errors: enErrors, auth: enAuth, library: enLibrary, files: enFiles, forms: enForms, events: enEvents, dashboard: enDashboard },
-        cs: { shared: csShared, errors: csErrors, auth: csAuth, library: csLibrary, files: csFiles, forms: csForms, events: csEvents, dashboard: csDashboard },
+        en: { shared: enShared, errors: enErrors, auth: enAuth, library: enLibrary, files: enFiles, forms: enForms, events: enEvents, dashboard: enDashboard, onboarding: enOnboarding },
+        cs: { shared: csShared, errors: csErrors, auth: csAuth, library: csLibrary, files: csFiles, forms: csForms, events: csEvents, dashboard: csDashboard, onboarding: csOnboarding },
     },
     defaultNS: "shared",
     initAsync: false,

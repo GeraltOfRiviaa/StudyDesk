@@ -86,6 +86,20 @@ class MemoryUsers:
     async def delete_data(self, user_id, file_deletions, file_uploads):
         del self.rows[user_id]
 
+    async def find_one_and_update(self, query, changes, **kwargs):
+        row = self.rows.get(query["_id"])
+        if row is None:
+            return None
+        onboarding = row.setdefault("onboarding", {})
+        if "$addToSet" in changes:
+            completed = onboarding.setdefault("completed", [])
+            walkthrough = changes["$addToSet"]["onboarding.completed"]
+            if walkthrough not in completed:
+                completed.append(walkthrough)
+        else:
+            onboarding["skipped"] = changes["$set"]["onboarding.skipped"]
+        return row.copy()
+
 
 class AuthenticationTests(unittest.TestCase):
     def setUp(self):
@@ -183,6 +197,23 @@ class AuthenticationTests(unittest.TestCase):
                 self.assertEqual(self.login(client, password=password).status_code, 401)
 
             self.assertEqual(self.login(client, "passwordless").status_code, 401)
+
+    def test_onboarding_progress_is_account_scoped_and_repeatable(self):
+        with self.client(headers={"Origin": ORIGIN}) as (_, client):
+            self.assertEqual(client.get("/auth/onboarding").status_code, 401)
+            self.assertEqual(client.post("/auth/register", json=signup("newstudent")).status_code, 201)
+            self.assertEqual(self.login(client, "newstudent").status_code, 200)
+            self.assertEqual(client.get("/auth/onboarding").json(), {"completed": [], "skipped": False})
+            self.assertEqual(client.post("/auth/onboarding/complete", json={"walkthrough": "unknown"}).status_code, 422)
+            for walkthrough in ["quiz", "note", "quiz"]:
+                self.assertEqual(client.post("/auth/onboarding/complete", json={"walkthrough": walkthrough}).status_code, 200)
+            self.assertEqual(client.post("/auth/onboarding/skip").json(), {"completed": ["quiz", "note"], "skipped": True})
+            self.assertEqual(self.login(client).status_code, 200)
+            self.assertEqual(client.get("/auth/onboarding").json(), {"completed": [], "skipped": True})
+            self.assertEqual(client.post("/auth/onboarding/complete", json={"walkthrough": "calendar"}).json(),
+                             {"completed": ["calendar"], "skipped": True})
+            self.assertEqual(self.login(client, "newstudent").status_code, 200)
+            self.assertEqual(client.get("/auth/onboarding").json(), {"completed": ["quiz", "note"], "skipped": True})
 
     def test_password_change_logout_and_deletion(self):
         with self.client(headers={"Origin": ORIGIN}) as (_, client):

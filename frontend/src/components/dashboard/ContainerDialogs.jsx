@@ -32,11 +32,11 @@ const creationSteps = ["dashboard:chooseWidget", "dashboard:chooseView", "dashbo
 const typeChoices = ["event", "note", "file", "form"]
 const viewIcons = { table: Table2, catalog: LayoutGrid, single: MousePointer2, calendar: CalendarDays }
 
-function ChoiceCards({ options, label, value, onChange }) {
+function ChoiceCards({ options, label, value, onChange, tour }) {
     return (
         <div role="group" aria-label={label} className="mx-auto flex max-w-72 flex-wrap justify-center gap-3 sm:gap-4">
             {options.map(({ value: option, label, Icon }) => (
-                <Button key={option} type="button" variant="outline" aria-pressed={option === value}
+                <Button key={option} type="button" variant="outline" aria-pressed={option === value} data-tour={`container-${tour}-${option}`}
                     className="aspect-square h-auto w-[calc(50%-0.5rem)] flex-col gap-2 rounded-xl bg-transparent text-base
                         aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground"
                     onClick={() => onChange(option)}>
@@ -94,7 +94,7 @@ export function CreateContainerDialog({ working, trigger, onClose, onAdd }) {
 
     return (
         <Dialog open onOpenChange={open => { if (!open && !working) onClose() }}>
-            <DialogContent showCloseButton={false} finalFocus={trigger} initialFocus={heading}
+            <DialogContent showCloseButton={false} finalFocus={trigger} initialFocus={heading} data-tour="container-wizard"
                 className="block overflow-hidden rounded-xl border p-0">
                 <form onSubmit={submit} className="grid max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto]">
                     <DialogHeader className="relative px-4 pt-12 pb-4 text-center sm:px-6 sm:pb-6">
@@ -112,17 +112,17 @@ export function CreateContainerDialog({ working, trigger, onClose, onAdd }) {
                     <div ref={body} className="min-w-0 overflow-y-auto overscroll-contain px-4 pb-5 sm:px-6 sm:pb-6">
                         <fieldset disabled={working} className="grid min-w-0 gap-4">
                             {step === 0 && (
-                                <ChoiceCards label={t("dashboard:itemType")} value={type}
+                                <ChoiceCards label={t("dashboard:itemType")} value={type} tour="type"
                                     options={typeChoices.map(value => ({ value, label: t(`shared:${value}`), Icon: ITEM_TYPES[value].Icon }))}
                                     onChange={chooseType} />
                             )}
                             {step === 1 && (
-                                <ChoiceCards label={t("dashboard:viewType")} value={view} onChange={chooseView}
+                                <ChoiceCards label={t("dashboard:viewType")} value={view} onChange={chooseView} tour="view"
                                     options={containerViews(type).map(value => ({ value, label: t(VIEW_LABELS[value]), Icon: viewIcons[value] }))} />
                             )}
                             {step === 2 && (
                                 <>
-                                    <label className="grid gap-2 font-medium">
+                                    <label className="grid gap-2 font-medium" data-tour="container-details">
                                         {t("library:title")}
                                         <span className="font-normal text-muted-foreground">{t("dashboard:nameHelp")}</span>
                                         <Input aria-label={t("dashboard:containerTitle")} required maxLength={MAX_CONTAINER_TEXT} placeholder={t("dashboard:titlePlaceholder")}
@@ -208,7 +208,7 @@ function SingleItemPicker({ type, value, onChange, disabled }) {
     }
 
     return (
-        <fieldset className="grid min-w-0 gap-2" disabled={disabled}>
+        <fieldset className="grid min-w-0 gap-2" disabled={disabled} data-tour="single-picker">
             <legend className="mb-1.5 font-medium">{t("dashboard:item")}</legend>
             <Command shouldFilter={false} onPointerMove={() => setUsingKeyboard(false)} onBlur={() => setUsingKeyboard(false)}
                 onKeyDown={event => {

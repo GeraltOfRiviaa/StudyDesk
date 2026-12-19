@@ -12,6 +12,7 @@ import { readQuestionForm, useQuestionSave } from "@/hooks/useQuestionSave"
 import { withBackLocation } from "@/lib/backNavigation"
 import { createQuestionIds, MAX_QUESTIONS, moveFormEntry, questionPayload, reorderTarget, sameQuestions, validateQuestions } from "@/lib/questionBuilder"
 import { toast } from "@/lib/toast"
+import { reportTourAction } from "@/onboarding/tourActions"
 
 function BuilderConfirmation({ title, description, cancel, action, confirm }) {
     const { t } = useTranslation()
@@ -131,6 +132,7 @@ function BuilderEditor({ initialForm, session, signal }) {
             case "loaded":
                 setReview(null)
                 replaceDraft(result.form)
+                if (result.kind === "saved") reportTourAction("questions-saved", result.form)
                 toast.add({ title: result.kind === "loaded" ? t("forms:questionsReloaded") : t("forms:questionsSaved"), type: "success" })
                 break
             case "confirm":
@@ -192,13 +194,13 @@ function BuilderEditor({ initialForm, session, signal }) {
     }
 
     return (
-        <section className="flex h-full flex-col overflow-y-auto [scrollbar-color:var(--border)_transparent]" aria-busy={working}>
+        <section data-tour="question-builder" className="flex h-full flex-col overflow-y-auto [scrollbar-color:var(--border)_transparent]" aria-busy={working}>
             <header className="mx-auto w-full max-w-6xl sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 bg-background p-2 sm:p-4">
                 <div className="min-w-0">
                     <BackButton />
                 </div>
                 <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-                    <Button type="button" variant="outline" disabled={!canTakeTest} onClick={openTest}>{t("forms:takeTest")}</Button>
+                    <Button type="button" variant="outline" data-tour="questions-test" disabled={!canTakeTest} onClick={openTest}>{t("forms:takeTest")}</Button>
                     <Button type="button" onClick={startSave} disabled={!dirty || working || !!review}>
                         {working ? t("forms:working") : t("forms:saveQuestions")}
                     </Button>

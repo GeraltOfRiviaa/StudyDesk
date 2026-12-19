@@ -17,6 +17,7 @@ import { useFileUpload } from "@/hooks/useFileUpload"
 import { FILE_ACCEPT, formatFileSize, getFileSelection, replaceFilePreview, suggestFileTitle } from "@/lib/fileSelection"
 import { toast } from "@/lib/toast"
 import { CreateFileSchema } from "@/schemas"
+import { reportTourAction } from "@/onboarding/tourActions"
 
 const REJECTED_UPLOAD_STATUSES = new Set([400, 401, 403, 408, 409, 413, 415, 422, 429])
 
@@ -88,6 +89,7 @@ export function FileCreateModal({ onClose, initialTagIds = [] }) {
         try {
             const result = await submit(selection.file, { ...metadata, links: form.getValues("links") })
             if (!result || signal.aborted) return
+            reportTourAction("file-created", result.file)
             toast.add({ title: t("files:uploaded"), type: "success" })
             if (result.linksFailed) {
                 toast.add({
@@ -111,7 +113,7 @@ export function FileCreateModal({ onClose, initialTagIds = [] }) {
     }
 
     return (
-        <form onSubmit={form.handleSubmit(onSubmit, showValidationError)} className="flex min-h-0 flex-1 flex-col" aria-busy={isPending}>
+        <form data-tour="file-create" onSubmit={event => form.handleSubmit(onSubmit, showValidationError)(event)} className="flex min-h-0 flex-1 flex-col" aria-busy={isPending}>
             <ItemModalLayout
                 header={<ItemModalHeader title={t("files:uploadTitle")} />}
                 footer={<ItemModalFooter
@@ -171,6 +173,7 @@ export function FileCreateModal({ onClose, initialTagIds = [] }) {
                             <div className="flex flex-wrap gap-2">
                                 <Button
                                     type="button"
+                                data-tour="file-picker"
                                     variant="outline"
                                     size="sm"
                                     disabled={isPending}

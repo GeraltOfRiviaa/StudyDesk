@@ -16,6 +16,7 @@ import { ItemRelationsFields } from "@/components/items/shared/ItemRelationsFiel
 import { FieldGroup } from "@/components/ui/field";
 import { syncItemLinks } from "@/api/linkApi";
 import { useModalWork } from "@/hooks/useModalWork";
+import { reportTourAction } from "@/onboarding/tourActions";
 
 // CREATE NOTE MODAL
 export function NoteCreateModal({ onClose, initialTagIds = [] }) {
@@ -46,6 +47,7 @@ export function NoteCreateModal({ onClose, initialTagIds = [] }) {
                 // The note write may outlive this modal. Link writes need its live scope.
                 signal.throwIfAborted();
                 await syncItemLinks("note", note.inserted_id, links, { signal, writeSignal: sessionSignal });
+                reportTourAction("note-created", { id: note.inserted_id, title: data.title, tags: data.tags });
             });
             if (signal.aborted) return;
             toast.add({ title: t("library:noteCreated"), type: "success" });
@@ -73,7 +75,7 @@ export function NoteCreateModal({ onClose, initialTagIds = [] }) {
     }
 
     return (
-        <form onSubmit={form.handleSubmit(onSubmit)} className="flex min-h-0 flex-1 flex-col">
+        <form data-tour="note-create" onSubmit={form.handleSubmit(onSubmit)} className="flex min-h-0 flex-1 flex-col">
             <ItemModalLayout
                 header={<ItemModalHeader title={t("library:createNote")} />}
                 footer={

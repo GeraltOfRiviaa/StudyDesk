@@ -1,0 +1,93 @@
+{
+  "open": "Open onboarding",
+  "title": "Get started with StudyDesk",
+  "description": "Start anywhere. We recommend following this order for your first walkthrough.",
+  "progress": "{{done}} of {{total}} completed",
+  "completed": "completed",
+  "close": "Close checklist",
+  "skip": "Skip automatic onboarding",
+  "next": "Next",
+  "finish": "Finish walkthrough",
+  "exit": "Exit walkthrough",
+  "loadFailed": "Onboarding could not load. Open the checklist to try again.",
+  "saveFailed": "Progress could not be saved. Try finishing again.",
+  "targetMissing": "The next control is unavailable. Reopen the walkthrough to continue.",
+  "requirementsMissing": "The required changes could not be confirmed. Review the saved items and finish again.",
+  "walkthroughs": {
+    "note_table": {
+      "title": "Create a Note Table",
+      "description": "Set up a Dashboard container for notes."
+    },
+    "note": {
+      "title": "Create a Note",
+      "description": "Write a note, assign a tag, and find it on the Dashboard."
+    },
+    "file_catalog": {
+      "title": "Create a File Catalog",
+      "description": "Upload a file and connect it to a note."
+    },
+    "calendar": {
+      "title": "Create a Calendar",
+      "description": "Add an event with a reminder."
+    },
+    "quiz": {
+      "title": "Create a Quiz",
+      "description": "Write questions, take a test, and add a Dashboard shortcut."
+    }
+  },
+  "steps": {
+    "dashboard": "The Dashboard lets you arrange containers for the items you use most.",
+    "edit": "Select Edit Dashboard to start changing its layout.",
+    "addContainer": "Select Add container to choose an item type and view.",
+    "type_note": "Choose Note to display notes.",
+    "type_file": "Choose File to display uploaded files.",
+    "type_event": "Choose Event to display scheduled events.",
+    "type_form": "Choose Form for your quiz shortcut.",
+    "view_table": "Choose Table to display notes in rows.",
+    "view_catalog": "Choose Catalog to display files as cards.",
+    "view_calendar": "Choose Calendar to display events on their dates.",
+    "view_single": "Choose Single View to open one form from this container.",
+    "nameContainer": "Enter a name and finish adding the container. Leave the tag filters empty.",
+    "moveResize": "Drag the handle to move this container. Drag the bottom corner to resize it. You can also use the handle’s keyboard shortcuts.",
+    "saveLayout": "Select Save to confirm the Dashboard layout.",
+    "savedContainer": "This existing container is ready to use.",
+    "noteTableReady": "Your Note Table is ready. It displays the notes you create in the Library.",
+    "library": "The Library brings together your notes, files, events, and forms. If the Library shows tags, switch back to Items.",
+    "addItem": "Open Add item to choose what to create.",
+    "create_note": "Choose Note to open the editor.",
+    "create_file": "Choose File to open the upload dialog.",
+    "create_form": "Choose Form to set up a quiz.",
+    "noteEditor": "Write your note here. Use the toolbar for headings, lists, and basic formatting.",
+    "noteTags": "Name the note. Type a new tag name in Tags and choose the create option to attach it. Select Create to save the note.",
+    "openNote": "Open your existing note in the Library.",
+    "editNote": "Switch to Edit mode to work with the editor and tags.",
+    "saveNoteTags": "Type a tag name and choose the create option to attach a new tag, or select an existing tag. Save your changes.",
+    "noteInTable": "The note you saved in the Library also appears here because this table displays your notes.",
+    "tableControls": "Search by title, sort by a column or open the filters to narrow the results by tag.",
+    "chooseFile": "Choose a supported file from your device. StudyDesk shows its format and a preview when available. Select Upload when ready.",
+    "fileInLibrary": "Open “{{fileTitle}}” in the Library.",
+    "editFile": "Switch to Edit mode to change tags and links.",
+    "closePreview": "Close the file to return to its Dashboard catalog.",
+    "fileRelations": "Assign a tag and search Links for the note “{{noteTitle}}”. Select the note, then save changes.",
+    "fileInCatalog": "The file you uploaded in the Library also appears here in your Dashboard catalog.",
+    "filePreview": "Preview the file here or download a copy. Its tag and note link are in this same dialog.",
+    "addEvent": "Select Add event in this Calendar.",
+    "eventDate": "Enter an event name, date, and start time. Duration and recurrence are optional. Recurrence repeats the event on a schedule.",
+    "eventReminder": "Add a reminder using a preset or a custom offset, then create the event.",
+    "openEvent": "Open your existing event in the Library.",
+    "editEvent": "Switch to Edit mode to change the event’s schedule and reminders.",
+    "saveEventReminder": "Add a reminder using a preset or a custom offset, then save your changes.",
+    "calendarNavigation": "Use the arrows or month and year controls to find {{eventDate}}. Select Today to return to the current month.",
+    "eventInCalendar": "The dot marks the date of your event. Open the date to see its events.",
+    "formDetails": "Enter a title and select Create. You’ll add questions in the question builder.",
+    "questions": "Add a question and choose a type. Single choice has one correct option, multiple choice can have several, and true or false has two choices. Fill in the options, mark the correct answer, and save.",
+    "existingQuestions": "This form already has questions. Use the builder to review question types, options, and correct answers.",
+    "openTest": "Open the saved quiz using Take quiz.",
+    "beginTest": "Select Begin test to try answering the quiz.",
+    "submitTest": "Answer the questions and submit the test. The next step opens once StudyDesk confirms your submission.",
+    "results": "This page shows attempt history and statistics. You can open a submission to review its score and answers.",
+    "selectForm": "Open the Single View’s item picker.",
+    "assignForm": "Search for the form “{{formTitle}}”, select it, and save the container settings.",
+    "quizReady": "This Dashboard shortcut opens your quiz."
+  }
+}

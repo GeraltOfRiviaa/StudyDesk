@@ -112,6 +112,7 @@ function Library() {
     return (
         <div
             id="library-mobile"
+            data-tour="library"
             className="flex flex-col h-full overflow-hidden px-4 gap-2 mx-auto md:max-w-200 lg:max-w-250"
         >
             {/* Library controls */}

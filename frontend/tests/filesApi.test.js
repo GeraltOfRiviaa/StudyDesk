@@ -144,7 +144,7 @@ test("blocks duplicate submissions, keeps binary out of mutation state, and repo
     assert.equal(await submit(values), null)
     assert.deepEqual(observer.getCurrentResult().variables, values)
     finishUpload(Response.json({ id: fileId }, { status: 201 }))
-    assert.deepEqual(await first, { linksFailed: true })
+    assert.deepEqual(await first, { file: { id: fileId }, linksFailed: true })
     assert.equal(pendingFile.current, null)
     assert.deepEqual(writes.map(write => [write.item_a_type, write.item_a_id, write.item_b_type, write.item_b_id]),
         links.map(link => ["file", fileId, link.item_type, link.item_id]))

@@ -15,6 +15,7 @@ import { useItemModal } from "@/context/ItemsModalContext"
 import { definiteEventFailure, eventErrorMessage, useEventWork } from "@/hooks/useEventWork"
 import { eventDefaults, eventFormSchema } from "@/lib/eventFields"
 import { toast } from "@/lib/toast"
+import { reportTourAction } from "@/onboarding/tourActions"
 
 export function EventCreateModal({ onClose, initialDate = "", initialTagIds = [] }) {
     const { t } = useTranslation()
@@ -59,6 +60,7 @@ export function EventCreateModal({ onClose, initialDate = "", initialTagIds = []
                     toast.add({ title: t("events:createdLinksPending"), type: "error" })
                     openItem("event", result.id, "update", { linkDraft: links })
                 } else {
+                    reportTourAction("event-created", { id: result.id, ...fields })
                     toast.add({ title: t("events:created"), type: "success" })
                     onClose()
                 }
@@ -81,7 +83,7 @@ export function EventCreateModal({ onClose, initialDate = "", initialTagIds = []
     }
 
     return (
-        <form noValidate onSubmit={event => form.handleSubmit(submit)(event)} className="flex min-h-0 flex-1 flex-col" aria-busy={working}>
+        <form data-tour="event-create" noValidate onSubmit={event => form.handleSubmit(submit)(event)} className="flex min-h-0 flex-1 flex-col" aria-busy={working}>
             <ItemModalLayout header={<ItemModalHeader title={t("events:createEvent")} titleClassName="text-xl font-semibold sm:text-2xl" />}
                 footer={<ItemModalFooter submitLabel={working ? t("events:creating") : t("shared:create")} submitDisabled={working || uncertain}
                     actions={<Button type="button" size="sm" variant="outline" onClick={onClose} disabled={working}>{t("shared:cancel")}</Button>}
@@ -89,7 +91,9 @@ export function EventCreateModal({ onClose, initialDate = "", initialTagIds = []
                 <FieldGroup className="mx-auto max-w-xl px-1 pb-1">
                     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
                     {uncertain && <Button type="button" size="sm" variant="outline" className="self-start" onClick={onClose}>{t("events:backLibrary")}</Button>}
-                    <EventFields form={form} anchor={anchor} onAnchorChange={setAnchor} disabled={working || uncertain} />
+                    <div className="grid gap-4" data-tour="event-fields">
+                        <EventFields form={form} anchor={anchor} onAnchorChange={setAnchor} disabled={working || uncertain} />
+                    </div>
                     <ItemRelationsFields control={form.control} disabled={working || uncertain} />
                 </FieldGroup>
             </ItemModalLayout>

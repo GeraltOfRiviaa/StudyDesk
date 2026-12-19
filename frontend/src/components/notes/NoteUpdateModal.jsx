@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next"
+import { reportTourAction } from "@/onboarding/tourActions"
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { UpdateNoteSchema } from "@/schemas";
@@ -143,6 +144,7 @@ export function UpdateNote({
         toast.add({ title: t("library:noteUpdated"), type: "success" });
         allowNavigation.current = true;
         onUpdated?.(updatedNote);
+        reportTourAction("note-saved", updatedNote);
         onClose?.();
     }
 
@@ -164,7 +166,7 @@ export function UpdateNote({
         : linksError && <p role="alert">{t(linksError)}</p>;
 
     return (
-        <form onSubmit={event => form.handleSubmit(onSubmit)(event)} className="flex min-h-0 flex-1 flex-col">
+        <form data-tour="note-update" onSubmit={event => form.handleSubmit(onSubmit)(event)} className="flex min-h-0 flex-1 flex-col">
             <ItemModalLayout
                 header={
                     <ItemModalHeader title={note.title} tags={noteTags} links={linkStatus ? undefined : selectedLinks} titleClassName="text-2xl">

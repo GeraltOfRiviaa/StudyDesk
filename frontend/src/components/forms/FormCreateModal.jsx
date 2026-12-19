@@ -13,6 +13,7 @@ import { useItemModal } from "@/context/ItemsModalContext"
 import { definiteCreateFailure, useFormCreation } from "@/hooks/useFormManagement"
 import { formDefaults, formMetadata, FormMetadataSchema } from "@/lib/formMetadata"
 import { toast } from "@/lib/toast"
+import { reportTourAction } from "@/onboarding/tourActions"
 
 export function FormCreateModal({ onClose, initialTagIds = [] }) {
     const { t } = useTranslation()
@@ -43,6 +44,7 @@ export function FormCreateModal({ onClose, initialTagIds = [] }) {
                 return
             }
             toast.add({ title: t("forms:created"), type: "success" })
+            reportTourAction("form-created", { id: result.id, title: fields.title })
             onClose()
         } catch (error) {
             if (signal.aborted) return
@@ -62,7 +64,7 @@ export function FormCreateModal({ onClose, initialTagIds = [] }) {
     }
 
     return (
-        <form noValidate onSubmit={event => handleSubmit(onSubmit)(event)} className="flex min-h-0 flex-1 flex-col" aria-busy={creating}>
+        <form data-tour="form-create" noValidate onSubmit={event => handleSubmit(onSubmit)(event)} className="flex min-h-0 flex-1 flex-col" aria-busy={creating}>
             <ItemModalLayout
                 header={<ItemModalHeader title={t("forms:createForm")} />}
                 footer={<ItemModalFooter

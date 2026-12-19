@@ -122,7 +122,7 @@ export function DashboardSingle({ item, compact, actions, editing, disabled, onS
                             <span className="max-w-full truncate text-muted-foreground" title={title}>
                                 {missing ? t("dashboard:itemUnavailable") : title}
                             </span>
-                            <Button type="button" size="xs" variant="ghost" disabled={disabled}
+                            <Button type="button" size="xs" variant="ghost" disabled={disabled} data-tour="single-settings"
                                 aria-label={t("dashboard:selectFor", { title })} onClick={onSettings}>{t("dashboard:selectItem")}</Button>
                         </>
                     )}

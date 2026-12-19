@@ -11,6 +11,7 @@ import { useUser } from "@/context/AuthContext"
 import { useTestAttempt } from "@/hooks/useTestAttempt"
 import { formatTestTime } from "@/lib/formTest"
 import { withBackLocation } from "@/lib/backNavigation"
+import { reportTourAction } from "@/onboarding/tourActions"
 
 const workingStages = ["starting", "submitting", "abandoning"]
 const guardedStages = [...workingStages, "active", "uncertain"]
@@ -42,6 +43,9 @@ function TestPage({ id, session, location }) {
     const registerLogoutGuard = useOutletContext()
     const { stage, attempt, selections, deadlineAt } = state
     const working = workingStages.includes(stage)
+    useLayoutEffect(() => {
+        if (stage === "complete") reportTourAction("attempt-submitted", id)
+    }, [stage, id])
     const blocker = useBlocker(({ currentLocation, nextLocation }) =>
         !signal.aborted && currentLocation.pathname !== nextLocation.pathname && guardedStages.includes(getStage()))
 
@@ -87,7 +91,7 @@ function TestPage({ id, session, location }) {
     }
 
     return (
-        <section data-form-scroll className="h-full overflow-y-auto [scrollbar-color:var(--border)_transparent]" aria-busy={working}>
+        <section data-form-scroll data-tour="form-test" className="h-full overflow-y-auto [scrollbar-color:var(--border)_transparent]" aria-busy={working}>
             <div className="mx-auto flex min-h-full max-w-3xl flex-col gap-4 p-2 sm:p-6">
                 <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 bg-background pb-3">
                     <BackButton />
@@ -108,7 +112,7 @@ function TestPage({ id, session, location }) {
                     {state.message && <p role="alert" className="text-sm">{state.message}</p>}
                     {stage === "ready" && typeof timeToFinish === "number" &&
                         <p className="text-sm">{t("forms:timeLimitHint", { time: formatTestTime(timeToFinish) })}</p>}
-                    <Button type="button" onClick={() => begin()}>{stage === "ended" ? t("forms:newAttempt") : t("forms:beginTest")}</Button>
+                    <Button type="button" data-tour="test-begin" onClick={() => begin()}>{stage === "ended" ? t("forms:newAttempt") : t("forms:beginTest")}</Button>
                 </div>}
                 {stage === "starting" && <p role="status">{t("forms:startingTest")}</p>}
                 {stage === "submitting" && <p role="status">{t("forms:submittingAnswers")}</p>}

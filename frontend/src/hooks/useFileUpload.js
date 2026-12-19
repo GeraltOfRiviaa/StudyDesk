@@ -17,16 +17,16 @@ export function uploadWithLinks(file, { title, tags, links }, { signal, write })
         const created = await uploadFile(file, { title, tags }, { signal: writeSignal })
         signal.throwIfAborted()
         if (typeof created?.id !== "string" || !created.id) throw new Error("Missing uploaded file ID")
-        if (!links.length) return { linksFailed: false }
+        if (!links.length) return { file: created, linksFailed: false }
 
         try {
             await syncItemLinks("file", created.id, links, { signal, writeSignal })
             signal.throwIfAborted()
-            return { linksFailed: false }
+            return { file: created, linksFailed: false }
         } catch {
             // A failed link write does not undo the already confirmed upload.
             signal.throwIfAborted()
-            return { linksFailed: true }
+            return { file: created, linksFailed: true }
         }
     })
 }

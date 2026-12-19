@@ -30,7 +30,7 @@ export function DashboardCatalog({ item, slot, headerSlot, listingDrafts, workin
                             const cardTags = (row.tags ?? []).map(id => tagsById.get(id)).filter(Boolean)
                             return (
                                 <div key={key} role="listitem" data-catalog-card={key} className="@container/catalog-card min-w-0">
-                                    <button type="button" className="flex h-full min-h-16 w-full min-w-0 cursor-pointer flex-col justify-center gap-1 rounded-xl border bg-card px-2 py-1.5 text-card-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+                                    <button type="button" data-tour="catalog-card" data-tour-item={row.id} className="flex h-full min-h-16 w-full min-w-0 cursor-pointer flex-col justify-center gap-1 rounded-xl border bg-card px-2 py-1.5 text-card-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
                                         aria-label={t("dashboard:openNamed", { type: t(`shared:object_${row.type}`), title: row.title })}
                                         onClick={() => openItem(row.type, row.id)}>
                                         <span title={row.title} className="w-full truncate text-center text-sm font-semibold">{row.title}</span>

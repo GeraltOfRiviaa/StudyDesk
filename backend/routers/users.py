@@ -4,6 +4,7 @@ from bson import ObjectId
 from fastapi import HTTPException, Depends, APIRouter, Cookie, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordRequestForm
+from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
 from database import db
 from core.accounts import delete_account_data
@@ -11,6 +12,7 @@ from core.file_deletion import FileDeletionError
 from core.indexes import SIMPLE_COLLATION
 from core.security import SESSION_DURATION, hash_password, generate_token, auth_user, get_account_writer, get_current_user, verify_password
 from models.users import UserChangePassword, UserCreate, UserDelete, UserPublic, UserUpdate
+from models.onboarding import OnboardingCompletion, OnboardingProgress
 from urllib.parse import urlencode
 import secrets
 import os
@@ -111,6 +113,7 @@ async def register(request: Request, data: UserCreate):
     doc = {
         **identity,
         "password_hash": password_hash,
+        "onboarding": OnboardingProgress(skipped=False).model_dump(),
         "created_at": now,
         "updated_at": now,
     }
@@ -366,3 +369,34 @@ def google_login(request: Request):
 @router.get("/user", response_model=UserPublic)
 async def get_user(user=Depends(get_current_user)):
     return user
+
+
+def _read_onboarding(account: dict | None) -> OnboardingProgress:
+    if account is None:
+        raise ApiError(404, "User not found", code="user_not_found")
+    return OnboardingProgress.model_validate(account.get("onboarding", {}))
+
+
+@router.get("/onboarding", response_model=OnboardingProgress)
+async def get_onboarding(user: UserPublic = Depends(get_current_user)):
+    account = await users_collection.find_one({"_id": ObjectId(user.id)}, {"onboarding": 1})
+    return _read_onboarding(account)
+
+
+async def _update_onboarding(user: UserPublic, update: dict) -> OnboardingProgress:
+    # Atomic field updates preserve progress from concurrent tabs and devices.
+    account = await users_collection.find_one_and_update(
+        {"_id": ObjectId(user.id)}, update,
+        projection={"onboarding": 1}, return_document=ReturnDocument.AFTER,
+    )
+    return _read_onboarding(account)
+
+
+@router.post("/onboarding/complete", response_model=OnboardingProgress)
+async def complete_onboarding(data: OnboardingCompletion, user: UserPublic = Depends(get_current_user)):
+    return await _update_onboarding(user, {"$addToSet": {"onboarding.completed": data.walkthrough}})
+
+
+@router.post("/onboarding/skip", response_model=OnboardingProgress)
+async def skip_onboarding(user: UserPublic = Depends(get_current_user)):
+    return await _update_onboarding(user, {"$set": {"onboarding.skipped": True}})

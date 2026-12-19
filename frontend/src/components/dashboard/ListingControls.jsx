@@ -10,7 +10,7 @@ export function ListingToolbar({ title, listing, children }) {
     const { t } = useTranslation()
     const { draft, disabled } = listing
     return (
-        <div className="flex shrink-0 items-center gap-1 px-2 py-1">
+        <div className="flex shrink-0 items-center gap-1 px-2 py-1" data-tour="listing-toolbar">
             <Search value={draft.filter_query} onChange={listing.setSearch}
                 label={t("dashboard:searchContainer", { title })} placeholder={t("dashboard:filterTitle")} maxLength={150} compact disabled={disabled} />
             {children}
@@ -28,7 +28,7 @@ export function ListingAddButton({ item, slot, disabled, initialTagIds, getIniti
     if (!slot) return null
     // Render in the tile header while the listing retains its filter and calendar state.
     return createPortal(
-        <Button type="button" size="icon-sm" disabled={disabled}
+        <Button type="button" size="icon-sm" disabled={disabled} data-tour="listing-add"
             aria-label={t(item.view === "calendar" ? "dashboard:addEventTo" : "dashboard:addItemTo", { title: item.title })}
             onClick={() => openItem(item.type, null, "create", { initialTagIds, initialDate: getInitialDate?.() })}>
             <Plus aria-hidden="true" />

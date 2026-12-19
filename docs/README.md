@@ -17,6 +17,9 @@ Start with the [project README](../README.md) for the feature overview and quick
 
 ## Features
 
+- [Onboarding V1](onboarding-v1.md) — Account progress, checklist, and walkthrough execution.
+- [Create a walkthrough](create-a-walkthrough.md) — Step-by-step tutorial with a File Table example.
+
 - [Dashboard](features/dashboard.md) — Container compatibility, layout editing, settings, and persistence.
 - [Library](features/library.md) — Search, tag filters, pagination, links, and bulk actions.
 - [Notes](features/notes.md) — Markdown content, ownership, editing, and link writes.

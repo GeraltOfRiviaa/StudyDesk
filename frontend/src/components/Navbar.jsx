@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next"
+import { useContext } from "react"
 import { AvatarWithBadge } from "@/components/ui/avatar-with-badge"
-import { Menu } from "lucide-react";
+import { Info, Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
     DropdownMenu,
@@ -18,12 +19,14 @@ import { Spinner } from "./ui/spinner";
 import { ITEM_TYPES } from "@/lib/itemTypes"
 import { toast } from "@/lib/toast"
 import { AppearanceControls } from '@/components/AppearanceControls'
+import { OnboardingContext } from "@/onboarding/OnboardingContext"
 
 const createItems = [ITEM_TYPES.note, ITEM_TYPES.form, ITEM_TYPES.file, ITEM_TYPES.event]
     .filter(({ canCreate }) => canCreate)
 
 function Navbar({ canLogout }) {
     const { t } = useTranslation()
+    const openOnboarding = useContext(OnboardingContext)
     const { user, loading, session, logout } = useUser()
     const { openItem } = useItemModal()
     const openCreate = type => openItem(type, null, "create")
@@ -38,13 +41,19 @@ function Navbar({ canLogout }) {
     }
 
     const user_username = user?.username ?? ""
+    const info = (
+        <Button type="button" variant="ghost" size="icon-sm" onClick={openOnboarding}
+            aria-label={t("onboarding:open")} title={t("onboarding:open")}>
+            <Info aria-hidden="true" />
+        </Button>
+    )
     
 
     return (
 
         <header className="flex justify-between items-center lg:grid lg:grid-cols-[1fr_auto_1fr] h-fit min-h-12.5 shrink-0  border-2 p-2 rounded-md bg-card ">
             {/* Left: logo */}
-            <div className="min-w-0">
+            <div className="min-w-0 shrink-0">
                 <Button variant="ghost" size="sm" type="button">
                     <Link to="/">
                         <div className="flex flex-row font-bold text-lg">
@@ -56,9 +65,10 @@ function Navbar({ canLogout }) {
             </div>
 
             {/* Mobile menu (hidden on md+) */}
-            <div className="flex flex-row gap-2.5 items-center lg:hidden">
-                {!loading ? <p className="max-w-30 truncate">{t("shared:createdByUser", { name: user_username })}</p> : <Spinner />}
+            <div className="flex min-w-0 flex-row gap-1.5 items-center sm:gap-2.5 lg:hidden">
+                {!loading ? <p className="min-w-0 max-w-30 truncate">{t("shared:createdByUser", { name: user_username })}</p> : <Spinner />}
                 <AppearanceControls />
+                {info}
                 <DropdownMenu>
                     <DropdownMenuTrigger render={<Button type="button" variant="default" size="sm" className="px-2" aria-label={t("shared:navigationMenu")}>
                         <Menu aria-hidden="true" />
@@ -110,6 +120,7 @@ function Navbar({ canLogout }) {
             <div className="hidden lg:flex min-w-0 flex-row gap-2.5 items-center justify-end">
                 {!loading ? <p className="max-w-60 truncate">{t("shared:createdByUser", { name: user_username })}</p> : <Spinner />}
                 <AppearanceControls />
+                {info}
                 <DropdownMenu>
                     <DropdownMenuTrigger render={<Button variant="ghost" size="icon" type="button" aria-label={t("shared:accountMenu")}><AvatarWithBadge username={user_username}></AvatarWithBadge></Button>} />
                     <DropdownMenuContent className="w-32">

@@ -68,6 +68,7 @@ export function DashboardContainer({ item, breakpoint, editing, disabled, grip, 
             )}
             {single && !editing && (
                 <Button type="button" size="icon-sm" variant="overlay" aria-label={t("dashboard:settingsFor", { title: item.title })}
+                    data-tour="single-settings"
                     disabled={disabled} onClick={onSettings}>
                     <Settings variant="secondary" aria-hidden="true" />
                 </Button>

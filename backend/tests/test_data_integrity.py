@@ -277,11 +277,30 @@ class MongoIntegrityTests(ApiTests):
         for module, name, collection in (
             (note_routes, "notes_collection", "notes"),
             (tag_routes, "tags_collection", "tags"),
+            (user_routes, "users_collection", "users"),
             (tags, "tags_collection", "tags"),
             (link_routes, "links_collection", "links"),
             (links, "links_collection", "links"),
         ):
             self.enterContext(patch.object(module, name, self.db[collection]))
+
+    async def test_concurrent_onboarding_writes_preserve_all_progress(self):
+        await self.db.users.insert_many([
+            {"_id": OWNER, "username": "onboarding-owner", "email": "onboarding-owner@example.com"},
+            {"_id": FOREIGN, "username": "onboarding-other", "email": "onboarding-other@example.com",
+             "onboarding": {"completed": ["calendar"], "skipped": False}},
+        ])
+        completions = ["quiz", "note", "note_table", "note", "file_catalog"]
+        responses = await asyncio.gather(
+            self.client.post("/auth/onboarding/skip"),
+            *(self.client.post("/auth/onboarding/complete", json={"walkthrough": key}) for key in completions),
+        )
+        self.assertTrue(all(result.status_code == 200 for result in responses))
+        latest = (await self.client.get("/auth/onboarding")).json()
+        self.assertCountEqual(latest["completed"], set(completions))
+        self.assertTrue(latest["skipped"])
+        other = await self.db.users.find_one({"_id": FOREIGN})
+        self.assertEqual(other["onboarding"], {"completed": ["calendar"], "skipped": False})
 
     async def add_note(self, item_id, tag_ids, owner=OWNER):
         await self.db.notes.insert_one({

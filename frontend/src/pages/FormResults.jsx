@@ -18,7 +18,7 @@ const DISPLAY_PAGE_SIZE = 30
 function HistoryTable({ results, path, returnState }) {
     const { t } = useTranslation()
     return (
-        <Table aria-label={t("forms:attemptHistory")}>
+        <Table aria-label={t("forms:attemptHistory")} data-tour="form-results">
             <TableHeader>
                 <TableRow><TableHead>{t("forms:completed")}</TableHead><TableHead>{t("forms:score")}</TableHead><TableHead>{t("forms:time")}</TableHead><TableHead>{t("forms:review")}</TableHead></TableRow>
             </TableHeader>

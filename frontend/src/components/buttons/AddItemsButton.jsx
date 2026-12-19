@@ -13,7 +13,8 @@ export function AddItemButton({ size, onSelectType, items }) {
     return (
         <DropdownMenu>
             <DropdownMenuTrigger render={
-                <Button size={size} variant="outline" aria-label={t("library:addItem")}>
+                <Button size={size} variant="outline" aria-label={t("library:addItem")}
+                    data-tour={items.some(({ type }) => type !== "tag") ? "library-add" : undefined}>
                     <PlusIcon />
                 </Button>
             }>
@@ -23,6 +24,7 @@ export function AddItemButton({ size, onSelectType, items }) {
                 {items.map(({ type, disabled }) => (
                     <DropdownMenuItem
                         key={type}
+                        data-tour={`library-create-${type}`}
                         disabled={disabled}
                         onClick={() => onSelectType(type)}
                     >

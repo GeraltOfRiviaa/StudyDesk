@@ -7,6 +7,7 @@ import { useUser } from '@/context/AuthContext'
 import { ItemModalProvider } from "@/providers/ItemModalProvider"
 import { Button } from "@/components/ui/button"
 import { EventReminderManager } from "@/components/events/EventReminderManager"
+import { Onboarding } from "@/onboarding/Onboarding"
 
 const Layout = () => {
   const { t } = useTranslation()
@@ -30,14 +31,16 @@ const Layout = () => {
 
   return (
     <ItemModalProvider key={session.version}>
-      <div className="flex flex-col h-dvh gap-[var(--app-inset)] p-[var(--app-inset)] overflow-hidden [--app-inset:0.5rem]">
-        <Navbar canLogout={() => logoutGuard.current?.() ?? true} />
-        <main className="flex-1 min-h-0">
-          <Outlet context={registerLogoutGuard} />
-        </main>
-        <Toaster />
-        <EventReminderManager />
-      </div>
+      <Onboarding session={session}>
+        <div className="flex flex-col h-dvh gap-[var(--app-inset)] p-[var(--app-inset)] overflow-hidden [--app-inset:0.5rem]">
+          <Navbar canLogout={() => logoutGuard.current?.() ?? true} />
+          <main className="flex-1 min-h-0">
+            <Outlet context={registerLogoutGuard} />
+          </main>
+          <Toaster />
+          <EventReminderManager />
+        </div>
+      </Onboarding>
     </ItemModalProvider>
   )
 }

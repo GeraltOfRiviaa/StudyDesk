@@ -1,4 +1,5 @@
 import { formatDate } from "@/i18n/regional"
+import { reportTourAction } from "@/onboarding/tourActions"
 import { useTranslation } from "react-i18next"
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import { useForm, useWatch } from "react-hook-form"
@@ -37,7 +38,7 @@ function FilePreview({ file, content, disabled }) {
     const message = fileContentMessages[preview.status] ? t(fileContentMessages[preview.status]) : null
 
     return (
-        <section aria-label={t("files:preview")} className="space-y-3">
+        <section data-tour="file-preview" aria-label={t("files:preview")} className="space-y-3">
             <div className="grid min-h-32 place-items-center rounded-lg border bg-muted/40 p-3">
                 {canOpen && !isPdf ? (
                     <img src={preview.url} alt={file.filename} onError={imageFailed} className="max-h-56 w-full object-contain" />
@@ -156,6 +157,7 @@ export function FileUpdateModal({ file, onUpdated, onClose }) {
                 if (result.file) onUpdated(result.file)
                 toast.add({ title: t("files:updated"), type: "success" })
                 allowClose.current = true
+                reportTourAction("file-saved", { id: file.id, tags: fields.tags, links: draft.links })
                 onClose()
                 return
             }
@@ -242,14 +244,14 @@ export function FileUpdateModal({ file, onUpdated, onClose }) {
                     </dl>
                 </FieldGroup>
                 {viewMode ? linkStatus : (
-                    <ItemRelationsFields
+                    <div className="grid gap-4" data-tour="file-relations"><ItemRelationsFields
                         control={control}
                         sourceType="file"
                         sourceId={file.id}
                         disabled={working}
                         linksDisabled={linksStatus !== "ready"}
                         linksStatus={linkStatus}
-                    />
+                    /></div>
                 )}
             </ItemModalLayout>
         </form>

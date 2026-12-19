@@ -6,6 +6,7 @@ import {
 } from "@/api/containersApi"
 import { findUnavailableTags } from "@/api/tagLookup"
 import { containersKey } from "@/hooks/useContainers"
+import { reportTourAction } from "@/onboarding/tourActions"
 import {
     changeDraft, dashboardDraft, dismissLayoutConflict, draftConflicts, draftItems, layoutBatch, rebaseDashboardDraft,
 } from "@/lib/dashboardDraft"
@@ -139,6 +140,7 @@ export function useDashboardEditor(session, snapshot, width) {
 
     function finishLayout(withTitles = false) {
         closeEditor()
+        reportTourAction("layout-saved")
         notify(withTitles ? t("dashboard:dashboardSaved") : t("dashboard:layoutSaved"), "success")
     }
 
@@ -246,12 +248,14 @@ export function useDashboardEditor(session, snapshot, width) {
         const renames = titleChanges.filter(item => titles[item.id].value.trim() !== titles[item.id].base)
         if (!submittedBatch.items.length && !renames.length) {
             closeEditor()
+            reportTourAction("layout-saved")
             return
         }
         return run(async signal => {
             if (!await saveTitles(renames, signal)) return
             if (!submittedBatch.items.length) {
                 closeEditor()
+                reportTourAction("layout-saved")
                 notify(t("dashboard:titlesSaved"), "success")
                 return
             }
@@ -336,7 +340,7 @@ export function useDashboardEditor(session, snapshot, width) {
     async function reviewMembership(operation, signal) {
         try {
             const latest = await readSnapshot(signal)
-            const found = latest.items.some(item => item.id === operation.id)
+            const found = latest.items.find(item => item.id === operation.id)
             const verified = operation.kind === "add" ? found : !found
             const removedId = operation.kind === "remove" && verified ? operation.id : undefined
             rebaseMembership(latest, removedId)
@@ -344,6 +348,7 @@ export function useDashboardEditor(session, snapshot, width) {
                 setPending(null)
                 if (operation.kind === "add") {
                     setAddedContainerId(operation.id)
+                    reportTourAction("container-added", found)
                     notify(t("dashboard:containerAdded"), "success")
                 } else notify(t("dashboard:containerRemoved"), "success", t("dashboard:displayedItemsKept"))
             } else {
@@ -491,6 +496,7 @@ export function useDashboardEditor(session, snapshot, width) {
             }
         }
         await updateMetadata(saved, signal)
+        if (item.view === "single") reportTourAction("single-saved", saved)
         if (!quiet) notify(t("dashboard:settingsSaved"), "success")
         return { close: true }
     }

@@ -57,6 +57,23 @@ test("MDXEditor keys resolve in both languages and interpolate toolbar parameter
     assert.equal(czech("markdownEditor.createLink.urlPlaceholder"), "Vložte adresu URL")
 })
 
+test("Onboarding checklist IDs and tour message parameters resolve in both languages", () => {
+    const ids = ["note_table", "note", "file_catalog", "calendar", "quiz"]
+    for (const lng of ["en", "cs"]) {
+        const t = i18n.getFixedT(lng, "onboarding")
+        for (const id of ids) {
+            assert.ok(i18n.exists(`onboarding:walkthroughs.${id}.title`, { lng, fallbackLng: false }))
+            assert.ok(i18n.exists(`onboarding:walkthroughs.${id}.description`, { lng, fallbackLng: false }))
+        }
+        assert.match(t("steps.fileRelations", { noteTitle: "Optics" }), /Optics/)
+        assert.match(t("steps.assignForm", { formTitle: "Study quiz" }), /Study quiz/)
+        // Driver.js supplies the counts when it renders the checklist.
+        const progress = t("progress", { done: "{{done}}", total: "{{total}}" })
+        assert.match(progress, /\{\{done\}\}/)
+        assert.match(progress, /\{\{total\}\}/)
+    }
+})
+
 test("first visit detects the browser locale and an explicit choice takes priority", () => {
     assert.equal(detectLanguage(undefined, "cs-CZ"), "cs")
     assert.equal(detectLanguage(undefined, "en-GB"), "en")
