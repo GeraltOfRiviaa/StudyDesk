@@ -14,6 +14,43 @@ Results show points, percentage, completion time, and question detail when avail
 
 The interface uses Quiz in English and Kvíz in Czech. The item type is `form`, and the collection and API paths continue to use `forms`.
 
+## Moodle GIFT interchange
+
+Choose **Import GIFT** in the Library's add-item menu. Select a UTF-8 `.gift` or `.txt` file of up to 4 MiB. The preview shows the questions, answer keys, source lines for skipped questions, and omitted fields. The suggested name is the filename without its extension. A file with skipped questions requires a separate confirmation to create the supported subset. At least one supported question must remain.
+
+Open a quiz and choose **Export GIFT** alongside its other actions. The download dialog shows the answer-key notice, skipped questions, and omitted fields before downloading. The UTF-8 file uses the quiz title as its filename, with filesystem-reserved characters replaced. The file contains questions and answer keys. Quiz metadata, relations, and attempt history are left out.
+
+### Format mapping
+
+| StudyDesk type | GIFT representation |
+| --- | --- |
+| Single choice | One `=correct` entry and at least one `~incorrect` entry |
+| Multiple choice | Two or more positive `~%weight%answer` entries of equal weight summing to approximately 100%. Import accepts ordinary incorrect answers of weight zero and incorrect answers with the corresponding equal negative weight. |
+| True/false | `{TRUE}` or `{FALSE}`. Import also accepts `{T}` and `{F}`. |
+
+The importer preserves question and option order in the file. It assigns new integer IDs and maps the answer keys to those IDs. StudyDesk grades the saved questions through its existing scoring rules. Custom weighting the quiz cannot represent is reported as a skipped question. Standard GIFT true/false has native labels and no answer-order field. StudyDesk recognizes English and Czech true/false labels and stores their authored spelling and order in an optional GIFT comment when they differ from `True`, `False`. Moodle ignores this comment and uses its native labels and order. The export dialog reports this difference. True/false questions with other labels are skipped because their answer meanings are ambiguous.
+
+Feedback, Moodle question names, categories, IDs and tags, and answer option descriptions are outside the interchange and are reported when present. Rich formatting, media, and additional question types are skipped. A format marker around plain content can be dropped, with the omission reported when applicable. Escape sequences preserve GIFT control characters and internal line breaks. Export reports text with surrounding ASCII whitespace, carriage returns, or NUL characters because Moodle's GIFT reader can lose or change those values.
+
+### Execution flow
+
+1. `frontend/src/pages/Library.jsx` opens the shared item modal with action `importGift`. `GiftImportModal` in `frontend/src/components/forms/GiftImportModal.jsx` decodes the file using a strict UTF-8 decoder and sends its text to `parseGift(source)` in `frontend/src/lib/gift.js`. The parser uses blank lines to identify questions, separates escaped text from GIFT controls, and validates the converted questions with `validateQuestions`. It returns questions, line-numbered skips, and omissions for the preview.
+2. On confirmation, `useGiftImport` in `frontend/src/hooks/useGiftImport.js` calls the existing `createFormWithLinks(metadata, [], …)` to create one empty quiz through `POST /forms/`. It retains the confirmed ID, then calls `saveQuestions` with that ID, the full question payload and expected version `1`. The existing `PUT /forms/{form_id}/questions` performs ownership, version and question validation before storing the questions.
+3. If POST cannot be confirmed, the modal blocks another POST and directs the user to the Library. If a question write is uncertain, the existing save flow reads back the new quiz. A deliberate retry reads it again and retries the PUT only if version `1` still holds and the quiz is empty. Matching saved questions complete the import. Changed or missing quizzes stop recovery. The Library refreshes through the existing account cache mechanism, and a confirmed question response updates the owned detail cache.
+4. `FormUpdateModal` opens `GiftExportDialog` with the saved quiz detail. The dialog calls `exportGift(questions)` and `giftFilename(title)` in `frontend/src/lib/gift.js`. The serializer returns GIFT text and diagnostics. On confirmation, the existing browser download mechanism creates one UTF-8 text file. Export uses the quiz's loaded question data and makes no save request.
+
+### Verification
+
+`frontend/tests/gift.test.js` covers the three supported question types, stable prompt and answer order, correct keys, accented text, escape sequences, invalid UTF-8, malformed syntax, unsupported types, weighting, file naming, and limits. It includes a synthetic fixture shaped like Moodle's exporter output. The Chromium scenario in `frontend/tests/reliabilityBrowser.test.js` covers the Library actions, subset confirmation, retrying against the same quiz, and re-importing the downloaded UTF-8 data.
+
+The public Moodle 5.3.1 sandbox imported three questions serialized by StudyDesk into an isolated synthetic question bank. Moodle exported the same bank to `frontend/tests/fixtures/moodle-5.3.1-export.gift`. The automated fixture test verified all three types, prompt text, answer order and answer keys from that export. Moodle used native true/false labels when it generated the fixture.
+
+Verification passed across 42 targeted frontend tests, the Chromium scenario with a disposable API fixture, ESLint, and the production build. The build reported a chunk-size warning. The full regression suite and a browser test with a live StudyDesk backend were outside these checks.
+
+For manual visual review, check the import and export dialogs at narrow phone and desktop widths in both themes. Use a mixed file with a long prompt, skipped questions, and omitted fields, then check the preview scrolling and the confirmation and download controls.
+
+Format references are the [Moodle GIFT guide](https://docs.moodle.org/503/en/GIFT) and the [Moodle GIFT formatter](https://raw.githubusercontent.com/moodle/moodle/MOODLE_500_STABLE/question/format/gift/format.php).
+
 ## Data flow
 
 1. The item modal uses `useFormManagement()` to read or edit metadata through `formsApi.js`. The backend form router scopes the request to the account, reads or updates the `forms` document, and returns metadata with the question version. The modal loads typed links separately and saves them after a confirmed metadata write. [Form management hook](../../frontend/src/hooks/useFormManagement.js) · [Forms API client](../../frontend/src/api/formsApi.js) · [Forms router](../../backend/routers/forms.py)

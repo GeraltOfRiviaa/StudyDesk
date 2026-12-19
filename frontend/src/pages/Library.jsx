@@ -231,6 +231,7 @@ function Library() {
                         <AddItemButton
                             size="sm"
                             onSelectType={type => openItem(type, null, "create")}
+                            onImportGift={itemsMode ? () => openItem("form", null, "importGift") : undefined}
                             items={itemsMode ? itemCreateOptions : tagCreateOptions}
                         />
                     </div>

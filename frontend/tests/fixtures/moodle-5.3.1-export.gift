@@ -1,0 +1,24 @@
+// question: 0  name: Switch category to $module$/top/Default for StudyDesk GIFT compatibility test
+$CATEGORY: $module$/top/Default for StudyDesk GIFT compatibility test
+
+
+// question: 21  name: StudyDesk test: Co znamená dům? {a} # = ~
+::StudyDesk test\: Co znamená dům? \{a\} \# \= \~::[plain]StudyDesk test\: Co znamená dům? \{a\} \# \= \~{
+	~tree
+	=house
+	~road
+}
+
+
+// question: 22  name: StudyDesk test: Vyberte červené plody.
+::StudyDesk test\: Vyberte červené plody.::[plain]StudyDesk test\: Vyberte červené plody.{
+	~%50%jahoda
+	~mrkev
+	~%50%malina
+}
+
+
+// question: 23  name: StudyDesk test: Dva je liché číslo.
+::StudyDesk test\: Dva je liché číslo.::[plain]StudyDesk test\: Dva je liché číslo.{FALSE}
+
+

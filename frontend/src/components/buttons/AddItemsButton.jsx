@@ -8,7 +8,7 @@ import {
     DropdownMenuItem
 } from "@/components/ui/dropdown-menu";
 
-export function AddItemButton({ size, onSelectType, items }) {
+export function AddItemButton({ size, onSelectType, items, onImportGift }) {
     const { t } = useTranslation()
     return (
         <DropdownMenu>
@@ -31,6 +31,9 @@ export function AddItemButton({ size, onSelectType, items }) {
                         {t(`shared:${type}`)}
                     </DropdownMenuItem>
                 ))}
+                {onImportGift && <DropdownMenuItem onClick={onImportGift}>
+                    {t("forms:gift.import")}
+                </DropdownMenuItem>}
             </DropdownMenuContent>
         </DropdownMenu>
     );

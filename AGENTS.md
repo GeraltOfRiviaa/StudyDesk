@@ -281,3 +281,11 @@ All subjective visual verification and design approval are delegated to the deve
 - Treat visual feedback from the developer as authoritative.
 
 Do not claim that a design visually matches its reference until the developer has confirmed it.
+
+## Reuse existing code
+
+Before adding a component, function, hook, type, or utility, search the codebase for something that already serves the same purpose. Check how it’s used and which behavior existing callers rely on.
+
+Reuse existing code when it fits. Extend it when a small, backward-compatible change serves both the existing and new use cases. Create something new only when there’s no suitable match or when reusing existing code would require unrelated changes, special cases, or extra configuration that makes the code harder to understand.
+
+Avoid extracting a shared abstraction until the call sites have a clear, common purpose.

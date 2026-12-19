@@ -48,6 +48,22 @@ test("Czech item and tag counts use the correct grammatical forms", () => {
     assert.equal(t("library:confirmDeleteTags", { count: 8 }), "Trvale smazat 8 vybraných štítků?")
 })
 
+test("GIFT diagnostics and preview counts are localized", () => {
+    const reasons = ["titleSyntax", "description", "braces", "missingWord", "essay", "numerical", "matching",
+        "shortAnswer", "answerSyntax", "weightSyntax", "customWeights", "richText", "validation", "questionLimit",
+        "unsupportedExport", "trueFalseLabels", "textBoundaries"]
+    const fields = ["questionName", "format", "answerFeedback", "generalFeedback", "category", "metadata",
+        "optionDescriptions", "moodleTrueFalseLabels"]
+    for (const lng of ["en", "cs"]) {
+        for (const reason of reasons) assert.ok(i18n.exists(`forms:gift.reason.${reason}`, { lng, fallbackLng: false }))
+        for (const field of fields) assert.ok(i18n.exists(`forms:gift.field.${field}`, { lng, fallbackLng: false }))
+    }
+    const t = i18n.getFixedT("cs")
+    assert.equal(t("forms:gift.skipped", { count: 1 }), "Vynechá se 1 otázka")
+    assert.equal(t("forms:gift.skipped", { count: 3 }), "Vynechají se 3 otázky")
+    assert.equal(t("forms:gift.skipped", { count: 5 }), "Vynechá se 5 otázek")
+})
+
 test("MDXEditor keys resolve in both languages and interpolate toolbar parameters", () => {
     const english = i18n.getFixedT("en", "library")
     const czech = i18n.getFixedT("cs", "library")

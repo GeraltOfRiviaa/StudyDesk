@@ -551,7 +551,7 @@ async function withReliabilityBrowser(middleware, run, browserLanguage = "en-US"
         if (!useBuild) await server.listen()
         browser = await openChrome(profile)
         const libraryUrl = "http://127.0.0.1:" + server.httpServer.address().port + "/library"
-        await run(browser, libraryUrl)
+        await run(browser, libraryUrl, profile)
     } catch (error) {
         const detail = await browser?.evaluate(() => window.fixturePageError).catch(() => undefined)
         if (detail) throw new Error(`${error.message}. Browser error: ${detail}`, { cause: error })
@@ -7199,5 +7199,121 @@ test("Event reminders wait for complete pages, open the editor, and recover afte
         const afterLogout = returned
         await evaluate(() => window.dispatchEvent(new Event("focus")))
         assert.equal(returned, afterLogout)
+    })
+})
+
+test("GIFT Library import requires subset consent, retries the new quiz, and downloads its answer key", { skip: !executable }, async () => {
+    const fixture = makeFixture()
+    fixture.authStatus = 200
+    const newId = id(787)
+    const existing = { id: id(788), type: "form", title: "Existing quiz", tags: [], created_at: stamp, updated_at: stamp }
+    let form
+    let posts = 0
+    const puts = []
+    const writes = (req, res, next) => {
+        const route = new URL(req.url, "http://fixture").pathname
+        const send = (payload, status = 200) => {
+            res.writeHead(status, { "Content-Type": "application/json" })
+            res.end(JSON.stringify(payload))
+        }
+        if (route === "/fixture-api/forms/" && req.method === "POST") {
+            posts++
+            let raw = ""
+            req.on("data", part => { raw += part })
+            req.on("end", () => {
+                form = { ...JSON.parse(raw), id: newId, type: "form", questions: [], questions_version: 1,
+                    created_at: stamp, updated_at: stamp }
+                send({ inserted_id: newId }, 201)
+            })
+            return
+        }
+        const formRoute = `/fixture-api/forms/${newId}`
+        if (route === `${formRoute}/questions` && req.method === "PUT") {
+            let raw = ""
+            req.on("data", part => { raw += part })
+            req.on("end", () => {
+                const input = JSON.parse(raw)
+                puts.push(input)
+                if (puts.length === 1) return send({ detail: "Temporary failure before save" }, 503)
+                form = { ...form, questions: input.questions, questions_version: 2 }
+                send(form)
+            })
+            return
+        }
+        if (route === formRoute && req.method === "GET") return send(form)
+        if (route === `${formRoute}/responses`) return send({ items: [], has_more: false, results_revision: 0 })
+        fixture.middleware(req, res, next)
+    }
+    fixture.libraryResponse = send => send({ items: [existing, ...(form ? [form] : [])], has_more: false })
+
+    await withReliabilityBrowser(writes, async ({ command, evaluate }, libraryUrl, profile) => {
+        const dialog = '[data-slot="dialog-content"]'
+        const click = (selector, label) => waitFor(() => evaluate((selector, label) => {
+            const element = [...document.querySelectorAll(selector)].find(el =>
+                !el.matches(":disabled") && (!label || el.textContent.trim() === label))
+            if (!element) return false
+            element.click()
+            return true
+        }, selector, label), `click ${label ?? selector}`)
+        const text = value => waitFor(() => evaluate(value => document.body.textContent.includes(value), value), value)
+        const disabled = label => evaluate((dialog, label) =>
+            [...document.querySelectorAll(`${dialog} button`)].find(button => button.textContent.trim() === label)?.disabled,
+        dialog, label)
+        const file = (source, name) => evaluate((source, name, dialog) => {
+            const input = document.querySelector(`${dialog} input[type=file]`)
+            const transfer = new DataTransfer()
+            transfer.items.add(new File([source], name))
+            input.files = transfer.files
+            input.dispatchEvent(new Event("change", { bubbles: true }))
+        }, source, name, dialog)
+        await command("Page.navigate", { url: libraryUrl })
+        await click('button[aria-label="Add item"]')
+        await click('[role="menuitem"]', "Import GIFT")
+        await text("Choose a UTF-8 .gift or .txt file")
+        await file("Essay {}", "unsupported.gift")
+        await text("No supported questions are available to import.")
+        assert.equal(await disabled("Create quiz"), true)
+        await file("Dům {~household =house}\n\nBroken {T\n\nDva je liché. {FALSE}\n\nSelect both {~%50%a ~c ~%50%b}", "Český kvíz.txt")
+        await text("1 question will be skipped")
+        await text("Line 3")
+        const name = `${dialog} input:not([type=file])`
+        assert.equal(await evaluate(name => document.querySelector(name).value, name), "Český kvíz")
+        assert.equal(await evaluate(dialog => [...document.querySelectorAll(`${dialog} ol li span`)]
+            .filter(span => span.textContent === "(Correct)").length, dialog), 4)
+        assert.equal(await disabled("Create quiz"), true)
+        assert.equal(posts, 0)
+        await evaluate(name => {
+            const input = document.querySelector(name)
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "Český kvíz – nový")
+            input.dispatchEvent(new Event("input", { bubbles: true }))
+        }, name)
+        await click(`${dialog} [role="checkbox"]`)
+        await click(`${dialog} button`, "Create quiz")
+        await text("The new quiz was created, but its questions could not be confirmed.")
+        await click(`${dialog} button`, "Check and retry save")
+        await text("Quiz imported.")
+        assert.equal(posts, 1)
+        assert.equal(puts.length, 2)
+        assert.deepEqual(puts[0], puts[1])
+        assert.equal(form.title, "Český kvíz – nový")
+        assert.deepEqual(form.questions.map(({ input_type, correct_options }) => [input_type, correct_options]), [
+            ["single_choice", [2]], ["true_false", [2]], ["multiple_choice", [1, 3]],
+        ])
+        await command("Emulation.setDeviceMetricsOverride", { width: 390, height: 720, deviceScaleFactor: 1, mobile: false })
+        await click('button[aria-label="Open quiz Český kvíz – nový"]')
+        await click(`${dialog} button`, "Export GIFT")
+        await text("The downloaded GIFT file includes the correct answers.")
+        await text("Quiz settings, descriptions, tags, links, and attempt history are left out.")
+        assert.ok(await evaluate(dialog => {
+            const button = [...document.querySelectorAll(`${dialog} button`)].find(button => button.textContent === "Download GIFT")
+            const bounds = button.getBoundingClientRect()
+            return bounds.top >= 0 && bounds.bottom <= innerHeight && bounds.left >= 0 && bounds.right <= innerWidth
+        }, dialog))
+        await command("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: profile })
+        await click(`${dialog} button`, "Download GIFT")
+        const downloaded = await waitFor(() => readFile(path.join(profile, "Český kvíz – nový.gift")), "UTF-8 GIFT download")
+        const source = new TextDecoder("utf-8", { fatal: true }).decode(downloaded)
+        const { parseGift } = await import("../src/lib/gift.js")
+        assert.ok(sameQuestions(parseGift(source).questions, form.questions))
     })
 })

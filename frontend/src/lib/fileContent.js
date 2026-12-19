@@ -1,4 +1,5 @@
 import { checkPdfPreview, downloadFile, fetchFilePreview } from "@/api/filesApi"
+import { downloadBlob } from "./downloadBlob.js"
 
 export async function fileContentFailure(error) {
     if (error instanceof Response) {
@@ -28,17 +29,5 @@ export async function downloadFileToBrowser(file, previewBlob, signal) {
     const blob = previewBlob ?? await downloadFile(file.id, { signal })
     signal.throwIfAborted()
     if (blob.type !== file.mime_type) throw new Error("Unexpected download content type")
-
-    const link = document.createElement("a")
-    const url = URL.createObjectURL(blob)
-    link.href = url
-    link.download = file.filename
-    try {
-        document.body.append(link)
-        link.click()
-    } finally {
-        link.remove()
-        // Give the browser time to consume the URL independently of the editor's lifecycle.
-        setTimeout(() => URL.revokeObjectURL(url), 1000)
-    }
+    downloadBlob(blob, file.filename)
 }

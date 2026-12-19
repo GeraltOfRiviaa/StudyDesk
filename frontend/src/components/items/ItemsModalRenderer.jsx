@@ -12,6 +12,7 @@ import { FileCreateModal } from "@/components/files/FileCreateModal";
 import { FileUpdateModal } from "@/components/files/FileUpdateModal";
 import { FormCreateModal } from "@/components/forms/FormCreateModal";
 import { FormUpdateModal } from "@/components/forms/FormUpdateModal";
+import { GiftImportModal } from "@/components/forms/GiftImportModal";
 import { UpdateNote } from "@/components/notes/NoteUpdateModal";
 import { TagCreateModal } from "@/components/tags/TagsCreateModal";
 import { UpdateTag } from "@/components/tags/TagsUpdateModal";
@@ -89,6 +90,10 @@ function ItemModalContent({ activeItem, onClose }) {
 
     if (type === ITEM_TYPES.form.type && action === "update") {
         return <FormUpdateModal id={id} onClose={onClose} linkDraft={activeItem.linkDraft} />;
+    }
+
+    if (type === ITEM_TYPES.form.type && action === "importGift") {
+        return <GiftImportModal onClose={onClose} />;
     }
 
     if (type === ITEM_TYPES.event.type) {

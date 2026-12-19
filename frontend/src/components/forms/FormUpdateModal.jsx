@@ -6,6 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import { FormHistoryStatus } from "@/components/forms/FormHistoryStatus"
 import { FormMetadataFields } from "@/components/forms/FormMetadataFields"
 import { FormView } from "@/components/forms/FormView"
+import { GiftExportDialog } from "@/components/forms/GiftExportDialog"
 import { ItemDetailsState } from "@/components/items/shared/ItemDetailsState"
 import { ItemModalFooter } from "@/components/items/shared/ItemModalFooter"
 import { ItemModalHeader } from "@/components/items/shared/ItemModalHeader"
@@ -51,6 +52,7 @@ function FormEditor({ detail, linkDraft, onClose }) {
     const [confirmRevision, setConfirmRevision] = useState(null)
     const [recoveryRevision, setRecoveryRevision] = useState(null)
     const [resetNotice, setResetNotice] = useState(null)
+    const [exportOpen, setExportOpen] = useState(false)
     const allowClose = useRef(false)
     const savedForm = useRef(form)
     const savedLinks = useRef(null)
@@ -255,6 +257,8 @@ function FormEditor({ detail, linkDraft, onClose }) {
                         </Button>
                         <Button type="button" size="sm" variant="outline" disabled={blocked || !form.questions?.length}
                             onClick={() => openFormPage("test")}>{t("forms:takeTest")}</Button>
+                        <Button type="button" size="sm" variant="outline" disabled={blocked || isSubmitting}
+                            onClick={() => setExportOpen(true)}>{t("forms:gift.export")}</Button>
                         {!viewMode && canReset && <Button type="button" size="sm" variant="destructive" disabled={blocked || isSubmitting}
                             onClick={() => setConfirmRevision(history.revision)}>{t("forms:resetResults")}</Button>}
                     </>}
@@ -292,6 +296,7 @@ function FormEditor({ detail, linkDraft, onClose }) {
                     {questionsHint}
                 </FieldGroup>}
             </ItemModalLayout>
+            {exportOpen && <GiftExportDialog form={form} onClose={() => setExportOpen(false)} />}
             {confirmRevision !== null && <Dialog open onOpenChange={open => { if (!open) setConfirmRevision(null) }}>
                 <DialogContent showCloseButton={false}>
                     <DialogHeader>
